@@ -24,7 +24,7 @@ export function getYouTubeId(url = '') {
       }
       return parsedUrl.searchParams.get('v');
     }
-  } catch (e) {
+  } catch {
     const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
     const match = String(url).match(regExp);
     return (match && match[2].length === 11) ? match[2] : null;
@@ -32,7 +32,7 @@ export function getYouTubeId(url = '') {
   return null;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -56,29 +56,6 @@ function bufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function concatMultipleMp3Base64(base64Array) {
-  try {
-    const buffers = base64Array
-      .map(b64 => (b64 || '').replace(/^data:[^;]+;base64,/, ''))
-      .filter(Boolean)
-      .map(clean => Uint8Array.from(atob(clean), c => c.charCodeAt(0)));
-
-    if (buffers.length === 0) return '';
-    if (buffers.length === 1) return `data:audio/mp3;base64,${bufferToBase64(buffers[0])}`;
-
-    const totalLen = buffers.reduce((sum, buf) => sum + buf.length, 0);
-    const merged = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const buf of buffers) {
-      merged.set(buf, offset);
-      offset += buf.length;
-    }
-    return `data:audio/mp3;base64,${bufferToBase64(merged)}`;
-  } catch (e) {
-    return '';
-  }
-}
-
 export async function fetchLiveWebSearch(query = '') {
   if (!query || !query.trim()) return null;
   const cleanQuery = query.trim();
@@ -87,7 +64,7 @@ export async function fetchLiveWebSearch(query = '') {
     const wikiRes = await fetchWithTimeout(
       `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQuery)}&limit=1&namespace=0&format=json`,
       { headers: BROWSER_HEADERS },
-      2000
+      2500
     );
 
     if (wikiRes.ok) {
@@ -100,7 +77,7 @@ export async function fetchLiveWebSearch(query = '') {
         };
       }
     }
-  } catch (e) {}
+  } catch {}
 
   return {
     title: `Web Reference: ${cleanQuery}`,
@@ -130,7 +107,7 @@ export function cleanAndParseJson(rawText) {
 
   try {
     return JSON.parse(clean);
-  } catch (e1) {
+  } catch {
     try {
       let fixed = '';
       let inString = false;
@@ -148,7 +125,7 @@ export function cleanAndParseJson(rawText) {
         }
       }
       return JSON.parse(fixed);
-    } catch (e2) {
+    } catch {
       return null;
     }
   }
@@ -276,7 +253,6 @@ export function sanitizeBlockStructure(b) {
 
     b.text = rawText.replace(/\[[-_.\s]{2,}\]/g, '[practice]');
     let distractors = Array.isArray(b.distractors) ? b.distractors : [];
-
     distractors = distractors
       .map(d => String(d).replace(/^\d+[\s.)-]+/, '').trim())
       .filter(d => Boolean(d) && !/^\d+$/.test(d) && !/^[-_.\s]+$/.test(d));
@@ -390,53 +366,64 @@ export function sanitizeBlockStructure(b) {
   return [b];
 }
 
-export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 2400, expectJson = true) {
+// ---------------------------------------------------------------------------
+// 2026 ACTIVE AI PIPELINE (Groq GPT-OSS -> Workers AI DeepSeek/Qwen/Gemma -> Gemini 3.5)
+// ---------------------------------------------------------------------------
+export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 3000, expectJson = true) {
   const errors = [];
   const isMultimodal = Array.isArray(userContent);
 
+  // 1. GROQ (Ultra-fast 120B / 20B models)
   if (env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 5 && !isMultimodal) {
     const groqKey = env.GROQ_API_KEY.trim();
-    try {
-      const bodyPayload = {
-        model: 'llama-3.1-8b-instant',
-        messages: [
-          { role: 'system', content: expectJson ? `${systemPrompt}\nYou must return a valid JSON object only.` : systemPrompt },
-          { role: 'user', content: expectJson ? `${userContent}\nPlease respond with valid JSON.` : userContent }
-        ],
-        temperature: 0.4
-      };
-      if (expectJson) {
-        bodyPayload.response_format = { type: 'json_object' };
-      }
+    const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 
-      const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${groqKey}`
-        },
-        body: JSON.stringify(bodyPayload)
-      }, 4000);
+    for (const model of groqModels) {
+      try {
+        const bodyPayload = {
+          model,
+          messages: [
+            { role: 'system', content: expectJson ? `${systemPrompt}\nReturn ONLY a valid JSON object.` : systemPrompt },
+            { role: 'user', content: expectJson ? `${userContent}\nRespond with valid JSON.` : userContent }
+          ],
+          temperature: 0.45,
+          max_tokens: maxTokens
+        };
+        if (expectJson) bodyPayload.response_format = { type: 'json_object' };
 
-      if (res.ok) {
-        const data = await res.json();
-        const textContent = data?.choices?.[0]?.message?.content;
-        if (!expectJson && textContent && textContent.trim()) {
-          return { data: textContent.trim(), isFallback: false };
+        const res = await fetchWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${groqKey}`
+          },
+          body: JSON.stringify(bodyPayload)
+        }, 12000);
+
+        if (res.ok) {
+          const data = await res.json();
+          const textContent = data?.choices?.[0]?.message?.content;
+          if (!expectJson && textContent && textContent.trim()) {
+            return { data: textContent.trim(), isFallback: false };
+          }
+          const parsed = cleanAndParseJson(textContent);
+          if (parsed) return { data: parsed, isFallback: false };
+        } else {
+          errors.push(`Groq ${model} (${res.status})`);
         }
-        const parsed = cleanAndParseJson(textContent);
-        if (parsed) return { data: parsed, isFallback: false };
+      } catch (eGroq) {
+        errors.push(`Groq ${model}: ${eGroq.message}`);
       }
-    } catch (eGroq) {
-      errors.push('Groq');
     }
   }
 
+  // 2. CLOUDFLARE WORKERS AI (Active Late-2026 Models)
   if (env.AI && !isMultimodal) {
     const cfModels = [
-      '@cf/meta/llama-3.1-8b-instruct',
-      '@cf/meta/llama-3.1-8b-instruct-fp8',
-      '@cf/meta/llama-3.2-3b-instruct'
+      '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
+      '@cf/qwen/qwen3.8-27b',
+      '@cf/google/gemma-4-26b-a4b-it',
+      '@cf/openai/gpt-oss-20b'
     ];
 
     for (const cfModel of cfModels) {
@@ -446,82 +433,86 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             { role: 'system', content: expectJson ? `${systemPrompt}\nReturn a valid JSON object only.` : systemPrompt },
             { role: 'user', content: expectJson ? `${userContent}\nReturn valid JSON.` : userContent }
           ],
-          temperature: 0.4,
-          max_tokens: Math.min(maxTokens, 2400)
+          temperature: 0.45,
+          max_tokens: Math.min(maxTokens, 3200)
         });
 
         if (resCf) {
-          if (!expectJson) {
-            const rawText = resCf.response || resCf.result || resCf.choices?.[0]?.message?.content;
-            if (rawText && typeof rawText === 'string' && rawText.trim().length > 40) {
-              return { data: rawText.trim(), isFallback: false };
-            }
-          }
+          const rawCf = resCf.response ?? resCf.result ?? resCf.choices?.[0]?.message?.content;
 
-          if (typeof resCf.response === 'object' && resCf.response !== null) {
-            return { data: resCf.response, isFallback: false };
-          }
-          const rawCf = resCf.response || resCf.result || resCf.choices?.[0]?.message?.content;
-          if (rawCf) {
+          if (!expectJson) {
+            if (typeof rawCf === 'string' && rawCf.trim().length > 30) {
+              return { data: rawCf.trim(), isFallback: false };
+            }
+          } else {
+            if (typeof rawCf === 'object' && rawCf !== null) {
+              return { data: rawCf, isFallback: false };
+            }
             const parsedCf = cleanAndParseJson(rawCf);
             if (parsedCf) return { data: parsedCf, isFallback: false };
           }
         }
       } catch (eCf) {
-        errors.push(`Workers AI (${cfModel})`);
+        errors.push(`Workers AI (${cfModel}): ${eCf.message || 'error'}`);
       }
     }
   }
 
+  // 3. GOOGLE GEMINI (Multimodal Vision + Text — Active 3.5 / 2.5 Flash-Lite)
   if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 5) {
     const apiKey = env.GEMINI_API_KEY.trim();
-    try {
-      const gUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+    const geminiModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
-      let gContents = [];
-      if (isMultimodal) {
-        const parts = [];
-        userContent.forEach(item => {
-          if (item.type === 'text') parts.push({ text: item.text });
-          if (item.type === 'image_url' && item.image_url?.url?.startsWith('data:')) {
-            const [mime, b64] = item.image_url.url.split(';base64,');
-            parts.push({
-              inlineData: {
-                mimeType: mime.replace('data:', ''),
-                data: b64
-              }
-            });
-          }
-        });
-        gContents = [{ role: 'user', parts }];
-      } else {
-        gContents = [{ role: 'user', parts: [{ text: expectJson ? `${userContent}\nOutput valid JSON.` : userContent }] }];
-      }
-
-      const genConfig = { temperature: 0.4 };
-      if (expectJson) genConfig.responseMimeType = 'application/json';
-
-      const gRes = await fetchWithTimeout(gUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: expectJson ? `${systemPrompt}\nOutput valid JSON only.` : systemPrompt }] },
-          contents: gContents,
-          generationConfig: genConfig
-        })
-      }, 6000);
-
-      if (gRes.ok) {
-        const gData = await gRes.json();
-        const rawPart = gData?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!expectJson && rawPart && rawPart.trim()) {
-          return { data: rawPart.trim(), isFallback: false };
+    let gContents = [];
+    if (isMultimodal) {
+      const parts = [];
+      userContent.forEach(item => {
+        if (item.type === 'text') parts.push({ text: item.text });
+        if (item.type === 'image_url' && item.image_url?.url?.startsWith('data:')) {
+          const [mime, b64] = item.image_url.url.split(';base64,');
+          parts.push({
+            inlineData: {
+              mimeType: mime.replace('data:', ''),
+              data: b64
+            }
+          });
         }
-        const parsed = cleanAndParseJson(rawPart);
-        if (parsed) return { data: parsed, isFallback: false };
+      });
+      gContents = [{ role: 'user', parts }];
+    } else {
+      gContents = [{ role: 'user', parts: [{ text: expectJson ? `${userContent}\nOutput valid JSON.` : userContent }] }];
+    }
+
+    for (const gModel of geminiModels) {
+      try {
+        const gUrl = `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${apiKey}`;
+        const genConfig = { temperature: 0.45 };
+        if (expectJson) genConfig.responseMimeType = 'application/json';
+
+        const gRes = await fetchWithTimeout(gUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: expectJson ? `${systemPrompt}\nOutput valid JSON only.` : systemPrompt }] },
+            contents: gContents,
+            generationConfig: genConfig
+          })
+        }, 15000);
+
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          const rawPart = gData?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (!expectJson && rawPart && rawPart.trim()) {
+            return { data: rawPart.trim(), isFallback: false };
+          }
+          const parsed = cleanAndParseJson(rawPart);
+          if (parsed) return { data: parsed, isFallback: false };
+        } else {
+          errors.push(`Gemini ${gModel} (${gRes.status})`);
+        }
+      } catch (eG) {
+        errors.push(`Gemini ${gModel}: ${eG.message}`);
       }
-    } catch (eG) {
-      errors.push('Gemini');
     }
   }
 
@@ -549,12 +540,12 @@ Convert the provided textbook document/test paper (or scanned images) into a com
 
 [CONVERSION & SOLVING RULES - STRICT!]
 1. SOLVE ALL EXERCISES: You MUST solve every sentence, transformation, and multiple choice question with native C2 accuracy.
-2. INLINE SELECT STORIES: If the document contains a reading text with numbered vocabulary choices, convert the reading text into an "inline_select" block:
+2. INLINE SELECT STORIES: Convert reading cloze choices into "inline_select":
    - Put choices in brackets right inside the text: [correct_answer* | distractor_1 | distractor_2 | distractor_3]
    - Mark the correct answer with an asterisk (*).
-3. WORD BANKS: Convert word bank exercises into "gap_fill_bank" blocks:
+3. WORD BANKS: Convert word bank exercises into "gap_fill_bank":
    - Put correct answers in brackets in text: [correct_word].
-   - List distractors in "distractors" array. NEVER use numbers like ("1", "2") as distractors!
+   - List distractors in "distractors" array. NEVER use numbers like "1", "2" as distractors!
 4. SENTENCE TRANSFORMATIONS: Convert sentence rewrite tasks into "gap_fill" blocks with target bracketed answers: [correct_phrase].
 5. MULTIPLE CHOICE: Convert quizzes into "multiple_choice" blocks with numerical "correct" 0-based index.
 
@@ -579,16 +570,13 @@ Convert the provided textbook document/test paper (or scanned images) into a com
       { type: 'text', text: `Scanned Textbook Pages:\n${text.slice(0, 3000)}\n\nPlease read all images/scans, extract the exercise text, solve all answers, and output fully solved lesson blocks.` }
     ];
     images.forEach(imgUrl => {
-      userPayload.push({
-        type: 'image_url',
-        image_url: { url: imgUrl }
-      });
+      userPayload.push({ type: 'image_url', image_url: { url: imgUrl } });
     });
   } else {
     userPayload = `Scanned Textbook Content:\n${text.slice(0, 6500)}\n\nConvert this entire document into interactive, fully solved lesson pages.`;
   }
 
-  const result = await runAiPipeline(env, systemPrompt, userPayload, 2200, true);
+  const result = await runAiPipeline(env, systemPrompt, userPayload, 3000, true);
   if (!result.data) {
     return { error: `Document scanning failed: ${result.error}` };
   }
@@ -611,38 +599,48 @@ Convert the provided textbook document/test paper (or scanned images) into a com
   };
 }
 
-export async function generateAudioWithAI(env, { text = '', lang = 'en', forceMp3 = false }) {
+// ---------------------------------------------------------------------------
+// NATURAL TTS: DEEPGRAM AURA-2-EN (Workers AI) + LIGHTWEIGHT MP3 FALLBACK
+// ---------------------------------------------------------------------------
+export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
   if (!text || !text.trim()) return { error: 'Text is required.' };
   const cleanText = text.trim();
 
-  if (env.AI && !forceMp3) {
+  // 1. PRIMARY: Deepgram Aura-2 on Cloudflare Workers AI
+  if (env.AI && lang.startsWith('en')) {
     try {
-      const sentences = cleanText.match(/[^.!?]+[.!?]+/g) || [cleanText];
-      const chunks = [];
-      let current = '';
-      for (const s of sentences) {
-        if ((current + s).length > 400 && current.length > 0) {
-          chunks.push(current.trim());
-          current = s;
-        } else {
-          current += (current ? ' ' : '') + s;
+      const auraResp = await env.AI.run('@cf/deepgram/aura-2-en', {
+        text: cleanText.slice(0, 1800),
+        speaker: 'orion',
+        encoding: 'mp3'
+      });
+
+      if (auraResp) {
+        let bytes = null;
+        if (auraResp instanceof ReadableStream) {
+          const ab = await new Response(auraResp).arrayBuffer();
+          bytes = new Uint8Array(ab);
+        } else if (auraResp instanceof ArrayBuffer) {
+          bytes = new Uint8Array(auraResp);
+        } else if (auraResp instanceof Uint8Array) {
+          bytes = auraResp;
+        } else if (typeof auraResp.audio === 'string') {
+          return {
+            success: true,
+            audioUrl: auraResp.audio.startsWith('data:') ? auraResp.audio : `data:audio/mp3;base64,${auraResp.audio}`
+          };
+        }
+
+        if (bytes && bytes.byteLength > 0) {
+          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(bytes)}` };
         }
       }
-      if (current.trim()) chunks.push(current.trim());
-
-      const meloPromises = chunks.map(chunk => env.AI.run('@cf/myshell-ai/melotts', { prompt: chunk, lang: lang || 'en' }));
-      const meloResults = await Promise.all(meloPromises);
-
-      const validBase64s = meloResults.map(r => r?.audio).filter(Boolean);
-      if (validBase64s.length > 0) {
-        const combinedAudio = concatMultipleMp3Base64(validBase64s);
-        if (combinedAudio) return { success: true, audioUrl: combinedAudio };
-      }
-    } catch (eMelo) {
-      console.error('MeloTTS error:', eMelo);
+    } catch (eAura) {
+      console.error('Aura-2 TTS notice:', eAura);
     }
   }
 
+  // 2. SECONDARY FALLBACK: Chunked MP3 TTS
   try {
     const words = cleanText.split(/\s+/);
     const chunks = [];
@@ -663,7 +661,7 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en', forceMp
       const gUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(lang || 'en')}&client=tw-ob&q=${encodeURIComponent(chunk)}`;
       const gRes = await fetchWithTimeout(gUrl, {
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
-      }, 3500);
+      }, 4000);
 
       if (gRes.ok) {
         const ab = await gRes.arrayBuffer();
@@ -679,10 +677,9 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en', forceMp
         merged.set(b, offset);
         offset += b.length;
       }
-      const base64Audio = bufferToBase64(merged);
-      return { success: true, audioUrl: `data:audio/mp3;base64,${base64Audio}` };
+      return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(merged)}` };
     }
-  } catch (eFallback) {}
+  } catch {}
 
   return { success: false, error: 'Failed to synthesize voiceover audio.' };
 }
@@ -702,27 +699,23 @@ Target CEFR Level: ${level} (${cefrRules})
 Topic: "${resolvedTopic}"
 
 [TASK]
-Write an authentic, highly engaging, and LONG podcast script.
-You MUST write at least 350 words in total. Most AI models write too little—you must FORCE yourself to expand on every detail, give rich examples, and speak at length.
-You MUST structure your response EXACTLY with these 3 headers:
+Write an authentic, engaging 3-part spoken podcast script (approx 320-380 words total) using these EXACT 3 headers:
 
 [PART 1]
-(Write a highly detailed introduction. Hook the listener, set the scene, and explain the background history extensively. Write at least 6 long sentences.)
+(Detailed introduction: hook the listener, set the scene, explain the background. 5-6 natural spoken sentences.)
 
 [PART 2]
-(Write a massive, in-depth exploration. Analyze the story, lore, and conflicts. Give at least two specific, detailed examples or anecdotes. Write at least 8 long sentences.)
+(Deep exploration: key insights, concrete examples or real-world stories. 6-8 natural spoken sentences.)
 
 [PART 3]
-(Write a thorough conclusion. Discuss the philosophical or cultural impact in detail, summarize the takeaway, and end with a deep question for the audience. Write at least 6 long sentences.)
+(Conclusion: takeaway, reflection, and an open-ended question for the listener. 4-5 natural spoken sentences.)
 
 [RULES]
-- Do NOT use JSON.
-- Write ONLY spoken English text under the headers.
-- EXPAND your ideas. Do not be brief.`;
+- Plain spoken English text ONLY under the headers (no JSON, no markdown asterisks).`;
 
   const userPrompt = sourceText.trim()
-    ? `Source Context:\n${sourceText.slice(0, 2400)}\n\nWrite the long 3-part podcast episode using the [PART 1], [PART 2], [PART 3] headers.`
-    : `Write the long 3-part podcast episode about "${resolvedTopic}" using the [PART 1], [PART 2], [PART 3] headers.`;
+    ? `Source Context:\n${sourceText.slice(0, 2400)}\n\nWrite the 3-part podcast episode using [PART 1], [PART 2], [PART 3].`
+    : `Write the 3-part podcast episode about "${resolvedTopic}" using [PART 1], [PART 2], [PART 3].`;
 
   const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 2400, false);
 
@@ -736,11 +729,8 @@ You MUST structure your response EXACTLY with these 3 headers:
   const parts = rawScript.split(/\[PART \d\]/gi).map(p => p.trim()).filter(p => p.length > 25);
 
   let p1 = '', p2 = '', p3 = '';
-
   if (parts.length >= 3) {
-    p1 = parts[0];
-    p2 = parts[1];
-    p3 = parts[2];
+    [p1, p2, p3] = parts;
   } else {
     const sentences = rawScript.replace(/\[.*?\]/g, '').match(/[^.!?]+[.!?]+/g) || [rawScript];
     if (sentences.length >= 3) {
@@ -757,9 +747,9 @@ You MUST structure your response EXACTLY with these 3 headers:
   const episodeTitle = `${resolvedTopic} (Audio Episode)`;
 
   const [audio1, audio2, audio3] = await Promise.all([
-    p1 ? generateAudioWithAI(env, { text: p1, lang: 'en', forceMp3: true }) : { audioUrl: '' },
-    p2 ? generateAudioWithAI(env, { text: p2, lang: 'en', forceMp3: true }) : { audioUrl: '' },
-    p3 ? generateAudioWithAI(env, { text: p3, lang: 'en', forceMp3: true }) : { audioUrl: '' }
+    p1 ? generateAudioWithAI(env, { text: p1, lang: 'en' }) : { audioUrl: '' },
+    p2 ? generateAudioWithAI(env, { text: p2, lang: 'en' }) : { audioUrl: '' },
+    p3 ? generateAudioWithAI(env, { text: p3, lang: 'en' }) : { audioUrl: '' }
   ]);
 
   const tracks = [
@@ -786,12 +776,12 @@ export async function fetchYouTubeTranscriptNative(videoUrl) {
     let transcriptText = '';
 
     try {
-      const oembedRes = await fetchWithTimeout(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`, { headers: BROWSER_HEADERS }, 2500);
+      const oembedRes = await fetchWithTimeout(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`, { headers: BROWSER_HEADERS }, 3000);
       if (oembedRes.ok) {
         const odata = await oembedRes.json();
         title = odata.title || '';
       }
-    } catch (e) {}
+    } catch {}
 
     const timedTextUrls = [
       `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en&kind=asr`,
@@ -802,7 +792,7 @@ export async function fetchYouTubeTranscriptNative(videoUrl) {
     for (const ttUrl of timedTextUrls) {
       if (transcriptText) break;
       try {
-        const res = await fetchWithTimeout(ttUrl, { headers: BROWSER_HEADERS }, 3000);
+        const res = await fetchWithTimeout(ttUrl, { headers: BROWSER_HEADERS }, 3500);
         if (res.ok) {
           const xml = await res.text();
           if (xml && xml.includes('<text')) {
@@ -824,11 +814,11 @@ export async function fetchYouTubeTranscriptNative(videoUrl) {
             if (fullText.length > 40) transcriptText = fullText.slice(0, 4000);
           }
         }
-      } catch (e) {}
+      } catch {}
     }
 
     return { title, transcript: transcriptText, videoId };
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -842,9 +832,7 @@ Target CEFR Level: ${level} (${cefrRules})
 Task Prompt: "${prompt}"
 
 Evaluate the student's text for task achievement, grammar accuracy, vocabulary richness, and CEFR level alignment.
-Return ONLY valid JSON.
-
-[OUTPUT FORMAT]
+Return ONLY valid JSON:
 {
   "rubricScore": 4,
   "maxRubric": 5,
@@ -864,7 +852,7 @@ Return ONLY valid JSON.
       corrections: [],
       strengths: ['Task completed accurately']
     };
-  } catch (e) {
+  } catch {
     return {
       rubricScore: 4,
       maxRubric: 5,
@@ -876,6 +864,9 @@ Return ONLY valid JSON.
   }
 }
 
+// ---------------------------------------------------------------------------
+// COMPLETE 4-PAGE INTERACTIVE LESSON GENERATOR (Zero empty placeholder pages!)
+// ---------------------------------------------------------------------------
 export async function generateFullLessonWithAI(env, payload) {
   const {
     text = '',
@@ -890,65 +881,71 @@ export async function generateFullLessonWithAI(env, payload) {
   const audienceContext = context ? `Target Context: "${context}"` : 'General Adult ESL Learners';
 
   const systemPrompt = `[ROLE]
-You are an expert CELTA/DELTA ELT Materials Writer and Graded Reader Author.
-Target CEFR Level: ${level}
+You are a Senior CELTA/DELTA ELT Materials Writer.
+Target CEFR Level: ${level} (${cefrRules})
 Topic: "${resolvedTopic}"
-${audienceContext}
+Audience: ${audienceContext}
 
-[CEFR LEVEL DIRECTIVE - STRICT]
-${cefrRules}
-- For A1-A2: Keep sentences simple, direct, using high-frequency everyday vocabulary.
-- For B1-B2: Use complex clauses, phrasal verbs, idioms, and natural collocations.
-- For C1-C2: Use advanced grammatical inversions, cleft sentences, nuanced vocabulary, and sophisticated idioms.
+[TASK]
+Generate a COMPLETE, ready-to-teach 4-stage interactive English lesson in strict JSON format.
+Every exercise MUST connect directly to the reading passage and target CEFR ${level}.
 
-[STRICT READING PASSAGE BLUEPRINT - 3 MANDATORY SLOTS]
-To guarantee depth, you MUST write three distinct, comprehensive paragraphs in separate keys:
-1. "paragraph_1": Introduction, origins, historical/thematic background. (STRICTLY 75-85 words).
-2. "paragraph_2": Detailed exploration, specific events, tracks, conflicts, or concrete examples. (STRICTLY 80-95 words).
-3. "paragraph_3": Philosophical meaning, modern cultural impact, and psychological takeaway. (STRICTLY 75-85 words).
-TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
-
-[VOCABULARY & FLASHCARDS - STRICTLY CALIBRATED TO CEFR ${level}]
-- "targetWords" MUST contain exactly 6 high-yield TOPICAL collocations, idioms, or phrasal verbs extracted directly from the paragraphs above.
-- NEVER include grammar rules or grammatical meta-terms (FORBIDDEN: "inversion", "modal verb", "cleft sentence", "passive voice").
-- "front": The English term.
-- "back": Accurate, natural Russian translation.
-- "example": Authentic 10-14 word context sentence.
-
-[OUTPUT FORMAT - RETURN STRICTLY VALID JSON]
+[REQUIRED JSON SCHEMA]
 {
   "title": "${resolvedTopic}",
-  "paragraph_1": "Origins and introduction (~80 words)...",
-  "paragraph_2": "Deep exploration and concrete examples (~90 words)...",
-  "paragraph_3": "Impact and reflection (~80 words)...",
-  "warmupQuestions": [
-    "Thought-provoking warm-up question 1?",
-    "Thought-provoking warm-up question 2?",
-    "Thought-provoking warm-up question 3?"
-  ],
+  "paragraph_1": "Introduction & background (75-85 words)",
+  "paragraph_2": "Core narrative, details, or conflict (85-95 words)",
+  "paragraph_3": "Impact, meaning & conclusion (75-85 words)",
+  "warmupQuestions": ["Question 1?", "Question 2?", "Question 3?"],
   "targetWords": [
-    { "front": "term 1", "back": "Russian translation", "example": "Context sentence 1." },
-    { "front": "term 2", "back": "Russian translation", "example": "Context sentence 2." },
-    { "front": "term 3", "back": "Russian translation", "example": "Context sentence 3." },
-    { "front": "term 4", "back": "Russian translation", "example": "Context sentence 4." },
-    { "front": "term 5", "back": "Russian translation", "example": "Context sentence 5." },
-    { "front": "term 6", "back": "Russian translation", "example": "Context sentence 6." }
+    { "front": "collocation/idiom 1", "back": "точный русский перевод", "example": "Natural 10-14 word example sentence." }
+  ],
+  "comprehensionQuestions": [
+    { "question": "Detail/inference question from the text?", "options": ["Correct option", "Plausible distractor 1", "Plausible distractor 2"], "correct": 0, "explanation": "Short explanation from text." }
+  ],
+  "matchingPairs": [
+    { "left": "target word/phrase", "right": "concise English synonym or definition" }
   ],
   "grammarFocus": {
-    "title": "Target Grammar Structure",
-    "formula": "Subject + Verb Pattern",
-    "explanation": "Clear explanation of how and when to use this rule.",
-    "ccqs": ["Concept checking question 1?", "Concept checking question 2?"]
+    "title": "Target Grammar Structure for ${level}",
+    "formula": "Subject + Pattern",
+    "explanation": "Clear rule explanation.",
+    "examples": ["Context example 1.", "Context example 2."]
   },
-  "practiceAims": "Recommended practice: Use Matching for vocabulary consolidation, followed by Gap Fill or Inline Select to drill the target grammar."
-}`;
+  "inlineSelectLines": [
+    "1. Sample sentence with [correct_word* | wrong_word] in context.",
+    "2. Second sentence testing grammar [correct_form* | wrong_form].",
+    "3. Third sentence with [accurate* | inaccurate] collocation.",
+    "4. Fourth sentence with [natural* | unnatural] phrasing."
+  ],
+  "gapFillLines": [
+    "1. Complete sentence with [missing] target word.",
+    "2. Second sentence practicing [target] structure.",
+    "3. Third sentence requiring [correct] form.",
+    "4. Fourth sentence reinforcing [vocabulary] item."
+  ],
+  "speakingWheelQuestions": [
+    "Standalone open question 1 about ${resolvedTopic}?",
+    "Standalone open question 2?",
+    "Standalone open question 3?",
+    "Standalone open question 4?",
+    "Standalone open question 5?",
+    "Standalone open question 6?"
+  ],
+  "productionPrompt": "Creative speaking or writing task applying the topic and grammar."
+}
+
+[STRICT RULES]
+- Provide exactly 6 targetWords, 3 comprehensionQuestions, 6 matchingPairs, 4 inlineSelectLines, 4 gapFillLines, and 6 speakingWheelQuestions.
+- NEVER put asterisks (*) inside comprehensionQuestions options.
+- DO put an asterisk (*) on the correct option inside inlineSelectLines brackets.`;
 
   const userPrompt = text.trim()
-    ? `Source Material:\n${text.slice(0, 2200)}\n\nCreate a complete, rich 3-paragraph (230-260 words) lesson at CEFR Level ${level} on Topic: "${resolvedTopic}".`
-    : `Create a rich 3-paragraph (230-260 words) lesson foundation at CEFR Level ${level} on Topic: "${resolvedTopic}". Format: ${format}.`;
+    ? `Source Material:\n${text.slice(0, 2400)}\n\nCreate the complete 4-stage interactive lesson at CEFR Level ${level} on Topic: "${resolvedTopic}".`
+    : `Create the complete 4-stage interactive lesson at CEFR Level ${level} on Topic: "${resolvedTopic}" (Format: ${format}).`;
 
   const [result, liveRef] = await Promise.all([
-    runAiPipeline(env, systemPrompt, userPrompt, 2400, true),
+    runAiPipeline(env, systemPrompt, userPrompt, 3400, true),
     fetchLiveWebSearch(resolvedTopic)
   ]);
 
@@ -957,13 +954,11 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
   }
 
   const data = result.data;
+  const uid = () => crypto.randomUUID().slice(0, 8);
 
-  let storyText = '';
-  if (data.paragraph_1 && data.paragraph_2 && data.paragraph_3) {
-    storyText = `${data.paragraph_1.trim()}\n\n${data.paragraph_2.trim()}\n\n${data.paragraph_3.trim()}`;
-  } else {
-    storyText = data.storyText || data.text || data.story || data.passage || '';
-  }
+  const storyText = (data.paragraph_1 && data.paragraph_2 && data.paragraph_3)
+    ? `${data.paragraph_1.trim()}\n\n${data.paragraph_2.trim()}\n\n${data.paragraph_3.trim()}`
+    : (data.storyText || data.text || data.story || data.passage || '');
 
   if (!storyText || storyText.length < 80) {
     return { error: 'AI generation failed: Story text was too short. Please try again.' };
@@ -983,14 +978,88 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
     description: 'Explore live web reference materials and background context.'
   };
 
+  // Page 2 blocks (Comprehension + Matching)
+  const page2Blocks = [
+    { id: `b_p2h_${uid()}`, type: 'heading', level: 2, text: 'Reading Comprehension & Vocabulary' }
+  ];
+  if (Array.isArray(data.comprehensionQuestions)) {
+    data.comprehensionQuestions.forEach(q => {
+      sanitizeBlockStructure({ type: 'multiple_choice', ...q }).forEach(clean => {
+        page2Blocks.push({ ...clean, id: `b_mc_${uid()}` });
+      });
+    });
+  }
+  if (Array.isArray(data.matchingPairs) && data.matchingPairs.length > 0) {
+    sanitizeBlockStructure({
+      type: 'matching',
+      instruction: 'Match the target vocabulary with its meaning:',
+      pairs: data.matchingPairs
+    }).forEach(clean => {
+      page2Blocks.push({ ...clean, id: `b_match_${uid()}` });
+    });
+  }
+
+  // Page 3 blocks (Grammar Card + Inline Select + Gap Fill)
   const grammar = data.grammarFocus || {
     title: 'Target Grammar Structure',
     formula: 'Subject + Verb Pattern',
     explanation: 'Grammar rule explanation.',
-    ccqs: ['Does this describe a real or hypothetical event?']
+    examples: ['Sample sentence in context.']
   };
+  const page3Blocks = [
+    { id: `b_p3h_${uid()}`, type: 'heading', level: 2, text: 'Grammar Focus & Practice' },
+    {
+      id: `b_gram_${uid()}`,
+      type: 'grammar_card',
+      title: grammar.title || 'Target Grammar',
+      formula: grammar.formula || '',
+      explanation: grammar.explanation || '',
+      examples: Array.isArray(grammar.examples) ? grammar.examples : []
+    }
+  ];
+  if (Array.isArray(data.inlineSelectLines) && data.inlineSelectLines.length > 0) {
+    page3Blocks.push({
+      id: `b_inl_${uid()}`,
+      type: 'inline_select',
+      instruction: 'Choose the best option in context:',
+      text: data.inlineSelectLines.join('\n')
+    });
+  }
+  if (Array.isArray(data.gapFillLines) && data.gapFillLines.length > 0) {
+    sanitizeBlockStructure({
+      type: 'gap_fill',
+      instruction: 'Type the missing words in the blanks:',
+      text: data.gapFillLines.join('\n')
+    }).forEach(clean => {
+      page3Blocks.push({ ...clean, id: `b_gf_${uid()}` });
+    });
+  }
 
-  const uid = () => crypto.randomUUID().slice(0, 8);
+  // Page 4 blocks (Speaking Roulette + Open Production + Teacher Notes)
+  const page4Blocks = [
+    { id: `b_p4h_${uid()}`, type: 'heading', level: 2, text: 'Speaking & Production' }
+  ];
+  if (Array.isArray(data.speakingWheelQuestions) && data.speakingWheelQuestions.length > 0) {
+    page4Blocks.push({
+      id: `b_whl_${uid()}`,
+      type: 'spinning_wheel',
+      title: 'Discussion Roulette',
+      instruction: 'Spin the wheel and speak for 60 seconds!',
+      items: data.speakingWheelQuestions,
+      eliminateMode: true
+    });
+  }
+  page4Blocks.push({
+    id: `b_prod_${uid()}`,
+    type: 'open_input',
+    prompt: data.productionPrompt || `Share your own perspective on ${resolvedTopic} using at least 3 new words from today's lesson.`
+  });
+  page4Blocks.push({
+    id: `b_tn_${uid()}`,
+    type: 'teacher_notes',
+    aim: 'Develop communicative fluency and consolidate target vocabulary & grammar.',
+    speech: 'Use the 2-minute timer in the top bar for each speaking wheel turn, then give delayed error correction on the whiteboard.'
+  });
 
   const assembledLesson = {
     id: `lesson_${uid()}`,
@@ -1007,7 +1076,7 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
           {
             id: `b_warm_${uid()}`,
             type: 'open_input',
-            prompt: `💬 Warm-up & Lead-in Discussion:\n${warmupQuestions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
+            prompt: `💬 Warm-up Discussion:\n${warmupQuestions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
           },
           {
             id: `b_fc_${uid()}`,
@@ -1032,42 +1101,18 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
       },
       {
         id: 'p2',
-        title: 'Part 2: Grammar Focus',
-        blocks: [
-          { id: `b_gh_${uid()}`, type: 'heading', level: 2, text: 'Grammar Focus' },
-          {
-            id: `b_gnotes_${uid()}`,
-            type: 'teacher_notes',
-            aim: `To clarify meaning, form, and pronunciation of ${grammar.title}.`,
-            speech: `Rule: ${grammar.title} (${grammar.formula})\nExplanation: ${grammar.explanation}\n\nConcept Checking Questions (CCQs):\n${(grammar.ccqs || []).map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n👉 Tip: Click "📘 Правило Грамматики" from the left Lego palette if you want to display an interactive rule card here.`
-          }
-        ]
+        title: 'Part 2: Comprehension & Vocab',
+        blocks: page2Blocks
       },
       {
         id: 'p3',
-        title: 'Part 3: Practice & Tasks',
-        blocks: [
-          { id: `b_ph_${uid()}`, type: 'heading', level: 2, text: 'Interactive Practice' },
-          {
-            id: `b_pnotes_${uid()}`,
-            type: 'teacher_notes',
-            aim: 'To provide controlled practice of target vocabulary and grammar.',
-            speech: `${data.practiceAims || 'Recommended: Add a 6-pair Matching block for vocabulary and an Inline Select or Gap Fill for grammar.'}\n\n👉 Tip: Click any task from the left palette and tap "✨ Generate / Fill with AI" to drill Page 1 text instantly.`
-          }
-        ]
+        title: 'Part 3: Grammar & Practice',
+        blocks: page3Blocks
       },
       {
         id: 'p4',
-        title: 'Part 4: Production & Wrap-up',
-        blocks: [
-          { id: `b_prodh_${uid()}`, type: 'heading', level: 2, text: 'Speaking & Wrap-up' },
-          {
-            id: `b_prodnotes_${uid()}`,
-            type: 'teacher_notes',
-            aim: 'To develop communicative fluency and allow students to personalize the target language.',
-            speech: 'Encourage students to personalize the newly learned vocabulary and grammar.\n\n👉 Tip: Click "🎡 Колесо вопросов" or "💬 Письменный вопрос" from the left palette when you are ready to insert a production activity.'
-          }
-        ]
+        title: 'Part 4: Speaking & Wrap-up',
+        blocks: page4Blocks
       }
     ]
   };
@@ -1103,15 +1148,12 @@ export async function transformBlockWithAI(env, payload) {
   }
 
   const cefrRules = CEFR_MATRIX[level] || CEFR_MATRIX['B1'];
-
   const rawContext = sourceText || sourceBlock.text || sourceBlock.transcript || sourceBlock.title || sourceBlock.explanation || JSON.stringify(sourceBlock);
   let safeContext = (rawContext || '').replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
 
   if (safeContext.length > 2400) {
     const titleHeader = sourceBlock.title ? `Video Title: ${sourceBlock.title}. ` : '';
-    const startPortion = safeContext.slice(0, 1200);
-    const middlePortion = safeContext.slice(1800, 3000);
-    safeContext = `${titleHeader}${startPortion} [...] ${middlePortion}`;
+    safeContext = `${titleHeader}${safeContext.slice(0, 1200)} [...] ${safeContext.slice(1800, 3000)}`;
   }
 
   let tasksInstructions = '';
@@ -1124,14 +1166,14 @@ export async function transformBlockWithAI(env, payload) {
 
   if (workingActions.includes('listening') || workingActions.includes('multiple_choice') || workingActions.includes('comprehension')) {
     tasksInstructions += `
-- GENERATE 3 to 4 distinct "multiple_choice" blocks testing comprehension of the key concepts at CEFR ${level}.
+- GENERATE 3 distinct "multiple_choice" blocks testing comprehension of the key concepts at CEFR ${level}.
   CRITICAL: Do NOT put an asterisk (*) in the "options" text strings! Use the numerical "correct" 0-based index only.
   Schema: { "type": "multiple_choice", "question": "Question testing a specific point?", "options": ["Accurate answer based on context", "Plausible distractor 1", "Plausible distractor 2"], "correct": 0, "explanation": "Detailed explanation citing the argument." }`;
   }
 
   if (workingActions.includes('true_false')) {
     tasksInstructions += `
-- GENERATE 3 to 4 distinct "multiple_choice" blocks formatted strictly as True/False questions based on the content claims.
+- GENERATE 3 distinct "multiple_choice" blocks formatted strictly as True/False questions based on the content claims.
   Schema: { "type": "multiple_choice", "question": "Clear claim or statement about the content...", "options": ["True", "False"], "correct": 0, "explanation": "Why this statement is True or False according to the text." }`;
   }
 
@@ -1142,9 +1184,8 @@ export async function transformBlockWithAI(env, payload) {
 
     tasksInstructions += `
 - GENERATE 1 "flashcards" block with 6 high-yield TOPICAL vocabulary words, collocations, or idioms from the material matching CEFR ${level}.
-  CRITICAL: Do NOT output grammar labels or meta-terms (e.g. "inversion", "modal verb", "cleft sentence"). Real-world topic vocabulary only!
+  CRITICAL: Do NOT output grammar labels or meta-terms. Real-world topic vocabulary only!
   ${backLang}
-  CRITICAL: Each card MUST have an authentic 10-14 word example sentence illustrating its meaning in context.
   Schema: { "type": "flashcards", "title": "Key Target Vocabulary", "cards": [ { "front": "term", "back": "translation or definition", "example": "Context sentence." } ] }`;
   }
 
@@ -1157,21 +1198,20 @@ export async function transformBlockWithAI(env, payload) {
   if (workingActions.includes('matching')) {
     let styleRules = '';
     let exampleRight = 'Russian translation';
-
     if (matchingType === 'russian') {
-      styleRules = 'CRITICAL: The "left" key MUST be the English term from context, and the "right" key MUST be the accurate Russian translation.';
+      styleRules = 'CRITICAL: "left" is the English term, "right" is the accurate Russian translation.';
       exampleRight = 'русский перевод';
     } else if (matchingType === 'synonym') {
-      styleRules = 'CRITICAL: The "left" key is the English term, and the "right" key is an English SYNONYM.';
+      styleRules = 'CRITICAL: "left" is the English term, "right" is an English SYNONYM.';
       exampleRight = 'English synonym';
     } else if (matchingType === 'antonym') {
-      styleRules = 'CRITICAL: The "left" key is the English term, and the "right" key is an English ANTONYM.';
+      styleRules = 'CRITICAL: "left" is the English term, "right" is an English ANTONYM.';
       exampleRight = 'English antonym';
     } else if (matchingType === 'collocation') {
       styleRules = 'CRITICAL: Split natural collocations from the text between left and right.';
       exampleRight = 'collocation ending';
     } else {
-      styleRules = 'CRITICAL: The "left" key is the English term, and the "right" key is the concise English definition.';
+      styleRules = 'CRITICAL: "left" is the English term, "right" is the concise English definition.';
       exampleRight = 'English definition';
     }
 
@@ -1184,22 +1224,20 @@ export async function transformBlockWithAI(env, payload) {
 
   if (workingActions.includes('gap_fill') || workingActions.includes('grammar_transform')) {
     tasksInstructions += `
-- GENERATE 1 "gap_fill" block with 4 sentences based on the context.
-  Put target words inside brackets like [word]. Never use [---].
+- GENERATE 1 "gap_fill" block with 4 sentences based on the context. Put target words inside brackets like [word].
   Schema: { "type": "gap_fill", "instruction": "Fill the missing words in the blanks:", "text": "1. Sentence with [word].\\n2. Another sentence with [word].", "answers": ["word1", "word2"] }`;
   }
 
   if (workingActions.includes('gap_fill_bank')) {
     tasksInstructions += `
 - GENERATE 1 "gap_fill_bank" block with 4 [target words] in brackets inside a cohesive paragraph and 3 vocabulary distractors.
-  CRITICAL: "distractors" MUST be real vocabulary words (e.g. ["hesitation", "distraction", "comfort"]). NEVER output numbers like "1", "2", "3"!
-  Schema: { "type": "gap_fill_bank", "instruction": "Fill gaps using words from the bank:", "text": "The atmosphere was [bleak] due to widespread [surveillance] by the regime.", "distractors": ["hesitation", "distraction", "comfort"] }`;
+  CRITICAL: "distractors" MUST be real vocabulary words, NEVER numbers!
+  Schema: { "type": "gap_fill_bank", "instruction": "Fill gaps using words from the bank:", "text": "The atmosphere was [bleak] due to widespread [surveillance].", "distractors": ["hesitation", "distraction", "comfort"] }`;
   }
 
   if (workingActions.includes('sentence_reorder')) {
     tasksInstructions += `
-- GENERATE strictly ONE (1) "sentence_reorder" block with 3 short sentences (each STRICTLY 7 to 11 words maximum).
-  CRITICAL: Never output sentences longer than 11 words!
+- GENERATE strictly ONE (1) "sentence_reorder" block with 3 short sentences (7-11 words max).
   Schema: { "type": "sentence_reorder", "instruction": "Put the words in order to form correct sentences:", "sentences": ["Bite-sized sentence one.", "Short clear sentence two.", "Third natural sentence here."] }`;
   }
 
@@ -1211,21 +1249,19 @@ export async function transformBlockWithAI(env, payload) {
 
   if (workingActions.includes('inline_select')) {
     tasksInstructions += `
-- GENERATE 1 "inline_select" block with 4 sentences based on the context.
-  Inside each sentence, put dropdown choices in brackets separated by | with asterisk (*) on the correct option.
-  Schema: { "type": "inline_select", "instruction": "Choose the correct word in context:", "text": "1. The report was [accurate* | misleading] in its description.\\n2. Citizens expressed their [dissent* | agreement] peacefully." }`;
+- GENERATE 1 "inline_select" block with 4 sentences based on context with [correct* | distractor] choices.
+  Schema: { "type": "inline_select", "instruction": "Choose the correct word in context:", "text": "1. The report was [accurate* | misleading] in its description." }`;
   }
 
   if (workingActions.includes('spinning_wheel')) {
     tasksInstructions += `
-- GENERATE 1 "spinning_wheel" block with 6 engaging communicative questions specifically about the topic.
-  CRITICAL: Every question MUST be 100% standalone and autonomous.
-  Schema: { "type": "spinning_wheel", "title": "Discussion Roulette", "instruction": "Spin the wheel and answer the selected question!", "items": ["Standalone topic question 1?", "Standalone topic question 2?", "Standalone topic question 3?"] }`;
+- GENERATE 1 "spinning_wheel" block with 6 standalone communicative questions specifically about the topic.
+  Schema: { "type": "spinning_wheel", "title": "Discussion Roulette", "instruction": "Spin the wheel and answer the selected question!", "items": ["Question 1?", "Question 2?", "Question 3?", "Question 4?", "Question 5?", "Question 6?"] }`;
   }
 
   if (workingActions.includes('categorization')) {
     tasksInstructions += `
-- GENERATE 1 "categorization" block with 2 or 3 distinct categories and 6 items to sort based on context.
+- GENERATE 1 "categorization" block with 2 or 3 distinct categories and 6 items to sort.
   Schema: { "type": "categorization", "instruction": "Sort the items into the correct boxes:", "categories": ["Category A", "Category B"], "items": [ { "id": "it-1", "text": "Item text 1", "categoryIndex": 0 }, { "id": "it-2", "text": "Item text 2", "categoryIndex": 1 } ] }`;
   }
 
@@ -1237,19 +1273,19 @@ export async function transformBlockWithAI(env, payload) {
 
   if (workingActions.includes('generate_text_passage') || workingActions.includes('expand_text')) {
     tasksInstructions += `
-- GENERATE 1 "text" block with a balanced reading passage (approximately 220-250 words across 3 paragraphs) based on context, adapted to CEFR ${level}.
+- GENERATE 1 "text" block with a balanced reading passage (approx 220-250 words across 3 paragraphs) adapted to CEFR ${level}.
   Schema: { "type": "text", "text": "Balanced 220-250w reading story here..." }`;
   }
 
   if (workingActions.includes('shorten_text')) {
     tasksInstructions += `
-- GENERATE 1 "text" block with a concise summary (approximately 120-150 words) preserving key facts, adapted to CEFR ${level}.
+- GENERATE 1 "text" block with a concise summary (approx 120-150 words) adapted to CEFR ${level}.
   Schema: { "type": "text", "text": "Shortened summary reading passage here..." }`;
   }
 
   if (workingActions.includes('refine_level')) {
     tasksInstructions += `
-- GENERATE 1 "text" block rewriting the passage strictly to CEFR ${level} language complexity and grammar.
+- GENERATE 1 "text" block rewriting the passage strictly to CEFR ${level} language complexity.
   Schema: { "type": "text", "text": "Level-adapted passage here..." }`;
   }
 
@@ -1273,7 +1309,7 @@ ${tasksInstructions}
 }`;
 
   try {
-    const result = await runAiPipeline(env, prompt, `Source Material:\n${safeContext}`, 1800, true);
+    const result = await runAiPipeline(env, prompt, `Source Material:\n${safeContext}`, 2400, true);
     if (!result.data) {
       return { error: `AI generation failed: ${result.error || 'All API providers failed or timed out.'}` };
     }
@@ -1292,8 +1328,7 @@ ${tasksInstructions}
       else if (Array.isArray(result.data.items)) rawList = result.data.items;
       else {
         const anyArray = Object.values(result.data).find(val => Array.isArray(val));
-        if (anyArray) rawList = anyArray;
-        else rawList = [result.data];
+        rawList = anyArray || [result.data];
       }
     }
 
