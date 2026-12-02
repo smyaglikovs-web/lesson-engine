@@ -342,18 +342,28 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
   const [showTranscript, setShowTranscript] = useState(false);
   const tracks = Array.isArray(block.tracks) && block.tracks.length > 0 ? block.tracks : null;
 
+  const speakTrack = (text) => {
+    if ('speechSynthesis' in window && text) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US';
+      u.rate = 0.94;
+      window.speechSynthesis.speak(u);
+    }
+  };
+
   return (
-    <div className="bg-white p-6 sm:p-7 rounded-3xl border border-slate-200/90 shadow-xs mb-6 space-y-5 w-full min-w-0">
+    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-5 w-full min-w-0">
       <div className="flex justify-between items-start gap-3">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-center justify-center text-indigo-600 text-xl font-bold shadow-2xs shrink-0">
+          <div className="w-11 h-11 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-center justify-center text-indigo-600 text-lg font-bold shrink-0">
             🎙️
           </div>
           <div>
-            <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-extrabold text-[10px] uppercase tracking-wider inline-block mb-1">
-              Listening Audio / Podcast ({tracks ? `${tracks.length} части` : 'Аудио'})
+            <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold text-[10px] uppercase tracking-wider inline-block mb-1">
+              Listening Audio ({tracks ? `${tracks.length} части` : 'Аудио'})
             </span>
-            <h4 className="font-extrabold text-lg sm:text-xl text-slate-900 leading-snug">
+            <h4 className="font-extrabold text-base sm:text-lg text-slate-900 leading-snug">
               {block.title || 'Audio Episode'}
             </h4>
           </div>
@@ -371,11 +381,20 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
       </div>
 
       {tracks ? (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {tracks.map((t) => (
-            <div key={t.id} className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2.5">
-              <div className="flex justify-between items-center">
+            <div key={t.id} className="bg-slate-50/80 p-4 rounded-xl border border-slate-200/80 space-y-2.5">
+              <div className="flex justify-between items-center gap-2">
                 <span className="text-xs font-extrabold text-indigo-900">{t.title}</span>
+                {!t.audioUrl && t.text && (
+                  <button
+                    type="button"
+                    onClick={() => speakTrack(t.text)}
+                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold cursor-pointer transition"
+                  >
+                    🔊 Озвучить
+                  </button>
+                )}
               </div>
 
               {t.audioUrl && (
@@ -385,19 +404,19 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
                 </audio>
               )}
 
-              <p className="text-xs sm:text-sm text-slate-700 font-serif leading-relaxed pt-1">{t.text}</p>
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed pt-1">{t.text}</p>
             </div>
           ))}
         </div>
       ) : block.url ? (
-        <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+        <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
           <audio controls className="w-full h-10" key={block.url}>
             <source src={block.url} type="audio/mp3" />
             <source src={block.url} type="audio/wav" />
           </audio>
         </div>
       ) : (
-        <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-500 italic">
+        <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-500 italic">
           Аудио еще не сгенерировано.
         </div>
       )}
@@ -409,11 +428,11 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
             onClick={() => setShowTranscript(!showTranscript)}
             className="text-xs font-bold text-indigo-600 hover:text-indigo-700 transition flex items-center gap-1.5 cursor-pointer select-none"
           >
-            <span>{showTranscript ? '▲ Скрыть текст записи' : '▼ Показать текст записи (Транскрипт)'}</span>
+            <span>{showTranscript ? '▲ Скрыть транскрипт' : '▼ Показать транскрипт'}</span>
           </button>
 
           {showTranscript && (
-            <div className="mt-3 p-4 bg-slate-50 rounded-2xl text-xs sm:text-sm text-slate-800 whitespace-pre-line border border-slate-200 leading-relaxed font-sans">
+            <div className="mt-3 p-4 bg-slate-50 rounded-xl text-xs sm:text-sm text-slate-800 whitespace-pre-line border border-slate-200 leading-relaxed">
               {block.transcript}
             </div>
           )}
