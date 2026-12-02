@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const BlockFlashcards = ({ block = {} }) => {
+  const { toast } = useFeedback();
   const [flippedMap, setFlippedMap] = useState({});
   const [savedWords, setSavedWords] = useState({});
   const cards = Array.isArray(block.cards) ? block.cards : [];
@@ -17,22 +20,18 @@ export const BlockFlashcards = ({ block = {} }) => {
     const frontText = card.front || card.word || 'Word';
     const backText = card.back || card.translation || '';
     const exampleText = card.example || card.sentence || '';
-    
-    const isSaved = savedWords[frontText];
-    setSavedWords(prev => ({
-      ...prev,
-      [frontText]: !isSaved
-    }));
+
+    if (savedWords[frontText]) {
+      toast.info(`«${frontText}» уже сохранено в словаре`);
+      return;
+    }
+
+    setSavedWords(prev => ({ ...prev, [frontText]: true }));
 
     try {
       const studentId = localStorage.getItem('ls_student_id') || 'guest';
-      const token = localStorage.getItem('teacher_jwt');
-      await fetch('/api/dictionary/add', {
+      await apiFetch('/api/dictionary/add', {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-        },
         body: JSON.stringify({
           studentId,
           word: frontText,
@@ -40,8 +39,10 @@ export const BlockFlashcards = ({ block = {} }) => {
           example: exampleText
         })
       });
-    } catch (err) {
-      console.error('Error saving word to dictionary:', err);
+      toast.success(`«${frontText}» сохранено в словарь!`);
+    } catch {
+      setSavedWords(prev => ({ ...prev, [frontText]: false }));
+      toast.error('Ошибка сохранения в словарь');
     }
   };
 
@@ -74,7 +75,7 @@ export const BlockFlashcards = ({ block = {} }) => {
           </span>
         </div>
         <p className="text-slate-500 text-xs mt-1 pl-3.5 leading-relaxed">
-          Нажмите на карточку, чтобы перевернуть. Нажмите ⭐, чтобы сохранить слово в свой личный словарь.
+          Нажмите на карточку, чтобы перевернуть. Нажмите ⭐, чтобы сохранить слово в личный словарь.
         </p>
       </div>
 
@@ -84,7 +85,7 @@ export const BlockFlashcards = ({ block = {} }) => {
           const frontText = card.front || card.word || 'Word';
           const backText = card.back || card.translation || 'Translation';
           const exampleText = card.example || card.sentence || '';
-          
+
           const targetText = isFlipped ? backText : frontText;
           const words = targetText.split(/\s+/);
           const hasLongWord = words.some(w => w.length > 13);
@@ -92,9 +93,9 @@ export const BlockFlashcards = ({ block = {} }) => {
           const isSaved = savedWords[frontText];
 
           const fontSizeClass = (textLength > 24 || hasLongWord)
-            ? 'text-sm sm:text-base font-bold' 
-            : textLength > 15 
-            ? 'text-base sm:text-lg font-bold' 
+            ? 'text-sm sm:text-base font-bold'
+            : textLength > 15
+            ? 'text-base sm:text-lg font-bold'
             : 'text-lg sm:text-xl font-extrabold';
 
           return (
@@ -120,11 +121,11 @@ export const BlockFlashcards = ({ block = {} }) => {
               <div className="w-full flex justify-between items-center text-xs">
                 <button
                   type="button"
-                  title={isSaved ? "Сохранено в словарь" : "Сохранить в словарь"}
+                  title={isSaved ? 'Сохранено в словарь' : 'Сохранить в словарь'}
                   onClick={(e) => handleSaveWord(e, card)}
                   className={`w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer text-sm shadow-2xs border ${
-                    isFlipped 
-                      ? isSaved ? 'bg-amber-400 border-amber-400 text-white' : 'bg-indigo-700/80 border-transparent hover:bg-indigo-600 text-indigo-200' 
+                    isFlipped
+                      ? isSaved ? 'bg-amber-400 border-amber-400 text-white' : 'bg-indigo-700/80 border-transparent hover:bg-indigo-600 text-indigo-200'
                       : isSaved ? 'bg-amber-400 border-amber-400 text-white' : 'bg-white border-slate-200 hover:bg-amber-50 text-slate-300 hover:text-amber-400'
                   }`}
                 >
@@ -139,8 +140,8 @@ export const BlockFlashcards = ({ block = {} }) => {
                     speakText(frontText, block.lang || 'en-US');
                   }}
                   className={`w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer text-sm ${
-                    isFlipped 
-                      ? 'bg-indigo-700/80 hover:bg-indigo-600 text-white' 
+                    isFlipped
+                      ? 'bg-indigo-700/80 hover:bg-indigo-600 text-white'
                       : 'bg-white hover:bg-slate-200/80 text-slate-700 shadow-2xs border border-slate-200'
                   }`}
                 >
@@ -163,7 +164,7 @@ export const BlockFlashcards = ({ block = {} }) => {
                   </p>
                 </div>
               ) : (
-                <div className="h-1"></div>
+                <div className="h-1" />
               )}
             </div>
           );
