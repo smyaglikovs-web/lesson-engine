@@ -617,47 +617,50 @@ Convert the provided textbook document/test paper (or scanned images) into a com
   };
 }
 
+async function runDeepgramTts(env, model, text, speaker) {
+  const resp = await promiseWithTimeout(
+    env.AI.run(model, { text: text.slice(0, 1800), speaker }),
+    12000,
+    `${model} timeout`
+  );
+  if (!resp) return '';
+
+  let bytes = null;
+  if (resp instanceof Response || typeof resp.arrayBuffer === 'function') {
+    bytes = new Uint8Array(await resp.arrayBuffer());
+  } else if (resp instanceof ReadableStream) {
+    bytes = new Uint8Array(await new Response(resp).arrayBuffer());
+  } else if (resp instanceof ArrayBuffer) {
+    bytes = new Uint8Array(resp);
+  } else if (resp instanceof Uint8Array) {
+    bytes = resp;
+  } else if (typeof resp.audio === 'string') {
+    return resp.audio.startsWith('data:') ? resp.audio : `data:audio/mp3;base64,${resp.audio}`;
+  }
+
+  return bytes && bytes.byteLength > 0 ? `data:audio/mp3;base64,${bufferToBase64(bytes)}` : '';
+}
+
 export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
   if (!text || !text.trim()) return { error: 'Text is required.' };
   const cleanText = text.trim();
 
+  // 1. Cloudflare Workers AI Deepgram (Aura-2 -> cheaper Aura-1 fallback)
   if (env.AI && lang.startsWith('en')) {
-    try {
-      const auraResp = await promiseWithTimeout(
-        env.AI.run('@cf/deepgram/aura-2-en', {
-          text: cleanText.slice(0, 1800),
-          speaker: 'orion',
-          encoding: 'mp3'
-        }),
-        10000,
-        'Aura TTS timeout'
-      );
-
-      if (auraResp) {
-        let bytes = null;
-        if (auraResp instanceof ReadableStream) {
-          const ab = await new Response(auraResp).arrayBuffer();
-          bytes = new Uint8Array(ab);
-        } else if (auraResp instanceof ArrayBuffer) {
-          bytes = new Uint8Array(auraResp);
-        } else if (auraResp instanceof Uint8Array) {
-          bytes = auraResp;
-        } else if (typeof auraResp.audio === 'string') {
-          return {
-            success: true,
-            audioUrl: auraResp.audio.startsWith('data:') ? auraResp.audio : `data:audio/mp3;base64,${auraResp.audio}`
-          };
-        }
-
-        if (bytes && bytes.byteLength > 0) {
-          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(bytes)}` };
-        }
+    for (const [model, speaker] of [
+      ['@cf/deepgram/aura-2-en', 'orion'],
+      ['@cf/deepgram/aura-1', 'asteria']
+    ]) {
+      try {
+        const audioUrl = await runDeepgramTts(env, model, cleanText, speaker);
+        if (audioUrl) return { success: true, audioUrl };
+      } catch (err) {
+        console.error(`${model} TTS notice:`, err.message);
       }
-    } catch (eAura) {
-      console.error('Aura-2 TTS notice:', eAura);
     }
   }
 
+  // 2. Lightweight MP3 Chunk Fallback
   try {
     const words = cleanText.split(/\s+/);
     const chunks = [];
@@ -716,34 +719,35 @@ Target CEFR Level: ${level} (${cefrRules})
 Topic: "${resolvedTopic}"
 
 [TASK]
-Write an authentic, engaging 3-part spoken podcast script (approx 320-380 words total) using these EXACT 3 headers:
+Write an engaging 3-part spoken podcast script (approx 240-300 words total so it fits audio synthesis limits cleanly) using these EXACT 3 headers:
 
 [PART 1]
-(Detailed introduction: hook the listener, set the scene, explain the background. 5-6 natural spoken sentences.)
+(Introduction: hook the listener and set the scene. 4-5 natural spoken sentences.)
 
 [PART 2]
-(Deep exploration: key insights, concrete examples or real-world stories. 6-8 natural spoken sentences.)
+(Main story: key insights and concrete examples. 5-6 natural spoken sentences.)
 
 [PART 3]
-(Conclusion: takeaway, reflection, and an open-ended question for the listener. 4-5 natural spoken sentences.)
+(Conclusion: takeaway and one open question for discussion. 3-4 natural spoken sentences.)
 
 [RULES]
 - Plain spoken English text ONLY under the headers (no JSON, no markdown asterisks).`;
 
   const userPrompt = sourceText.trim()
-    ? `Source Context:\n${sourceText.slice(0, 2400)}\n\nWrite the 3-part podcast episode using [PART 1], [PART 2], [PART 3].`
+    ? `Source Context:\n${sourceText.slice(0, 2200)}\n\nWrite the 3-part podcast episode using [PART 1], [PART 2], [PART 3].`
     : `Write the 3-part podcast episode about "${resolvedTopic}" using [PART 1], [PART 2], [PART 3].`;
 
-  const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 1800, false);
+  const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 1400, false);
 
-  let rawScript = '';
-  if (scriptResult.data && typeof scriptResult.data === 'string') {
-    rawScript = scriptResult.data.trim();
-  } else if (scriptResult.data && typeof scriptResult.data === 'object') {
-    rawScript = JSON.stringify(scriptResult.data);
+  if (!scriptResult.data) {
+    return { error: `Podcast script failed: ${scriptResult.error || 'No AI response'}` };
   }
 
-  const parts = rawScript.split(/\[PART \d\]/gi).map(p => p.trim()).filter(p => p.length > 25);
+  let rawScript = typeof scriptResult.data === 'string'
+    ? scriptResult.data.trim()
+    : JSON.stringify(scriptResult.data);
+
+  const parts = rawScript.split(/\[PART \d\]/gi).map(p => p.trim()).filter(p => p.length > 20);
 
   let p1 = '', p2 = '', p3 = '';
   if (parts.length >= 3) {
@@ -773,17 +777,20 @@ Write an authentic, engaging 3-part spoken podcast script (approx 320-380 words 
     { id: 1, title: 'Часть 1: Введение и контекст', text: p1, audioUrl: audio1.audioUrl || '' },
     { id: 2, title: 'Часть 2: Основная история и разбор', text: p2, audioUrl: audio2.audioUrl || '' },
     { id: 3, title: 'Часть 3: Выводы и вопрос для обсуждения', text: p3, audioUrl: audio3.audioUrl || '' }
-  ].filter(t => Boolean(t.text && t.audioUrl));
+  ].filter(t => Boolean(t.text));
+
+  if (tracks.length === 0) {
+    return { error: 'Failed to generate podcast script tracks.' };
+  }
 
   return {
     success: true,
     title: episodeTitle,
     script: fullScript,
-    audioUrl: tracks[0]?.audioUrl || '',
+    audioUrl: tracks.find(t => t.audioUrl)?.audioUrl || '',
     tracks
   };
 }
-
 export async function fetchYouTubeTranscriptNative(videoUrl) {
   try {
     const videoId = getYouTubeId(videoUrl);
