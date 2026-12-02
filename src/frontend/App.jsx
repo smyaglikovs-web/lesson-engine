@@ -40,6 +40,8 @@ export default function App() {
   const handleLogout = useCallback(() => {
     localStorage.removeItem('teacher_jwt');
     localStorage.removeItem('auth_jwt');
+    localStorage.removeItem('ls_student_name');
+    localStorage.removeItem('ls_student_id');
     setIsAuthenticated(false);
     setIsTeacher(false);
     setCurrentUser(null);
@@ -197,7 +199,6 @@ export default function App() {
   const resolveRouteRef = useRef(resolveRoute);
   resolveRouteRef.current = resolveRoute;
 
-  // Run initial auth bootstrap STRICTLY ONCE on app mount
   useEffect(() => {
     if (didInitRef.current) return;
     didInitRef.current = true;
@@ -513,7 +514,7 @@ export default function App() {
         {view === 'vocab' && isTeacher && isAuthenticated && (
           <VocabTrainerView
             onSaveLesson={handleSaveLesson}
-            onCancel={() => setView('library')}
+            onCancel={() => { fetchLessons(); setView('library'); }}
           />
         )}
 
