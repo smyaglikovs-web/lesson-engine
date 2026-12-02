@@ -591,11 +591,22 @@ Convert the provided textbook document/test paper (or scanned images) into a com
     return { error: `Document scanning failed: ${result.error}` };
   }
 
+const scanned = result.data;
+  if (Array.isArray(scanned.pages)) {
+    scanned.pages = scanned.pages.map((p, pIdx) => ({
+      id: p.id || `p${pIdx + 1}`,
+      title: p.title || `Part ${pIdx + 1}`,
+      blocks: (p.blocks || []).flatMap(b => sanitizeBlockStructure(b)).map(b => ({
+        ...b,
+        id: b.id || `b_${crypto.randomUUID().slice(0, 8)}`
+      }))
+    }));
+  }
+
   return {
     success: true,
-    jsonText: JSON.stringify(result.data, null, 2)
+    jsonText: JSON.stringify(scanned, null, 2)
   };
-}
 
 // --------------------------------------------------------------------------
 // BULLETPROOF TEXT-TO-SPEECH (FORCED COMPRESSED MP3 AVOIDS D1 32MB LIMIT)
@@ -988,8 +999,10 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
     ccqs: ['Does this describe a real or hypothetical event?']
   };
 
+  const uid = () => crypto.randomUUID().slice(0, 8);
+
   const assembledLesson = {
-    id: 'lesson_' + Date.now(),
+    id: `lesson_${uid()}`,
     title: resolvedTopic,
     level: level,
     topic: resolvedTopic,
@@ -999,25 +1012,25 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
         id: 'p1',
         title: 'Part 1: Warm-up, Vocab & Reading',
         blocks: [
-          { id: `b_h1_${Date.now()}`, type: 'heading', level: 1, text: resolvedTopic },
-          { 
-            id: `b_warm_${Date.now()}`, 
-            type: 'open_input', 
-            prompt: `💬 Warm-up & Lead-in Discussion:\n${warmupQuestions.map((q, i) => `${i + 1}. ${q}`).join('\n')}` 
-          },
-          { 
-            id: `b_fc_${Date.now()}`, 
-            type: 'flashcards', 
-            title: 'Key Target Vocabulary', 
-            cards: targetWords 
-          },
-          { 
-            id: `b_txt_${Date.now()}`, 
-            type: 'text', 
-            text: storyText 
+          { id: `b_h1_${uid()}`, type: 'heading', level: 1, text: resolvedTopic },
+          {
+            id: `b_warm_${uid()}`,
+            type: 'open_input',
+            prompt: `💬 Warm-up & Lead-in Discussion:\n${warmupQuestions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
           },
           {
-            id: `b_link_${Date.now()}`,
+            id: `b_fc_${uid()}`,
+            type: 'flashcards',
+            title: 'Key Target Vocabulary',
+            cards: targetWords
+          },
+          {
+            id: `b_txt_${uid()}`,
+            type: 'text',
+            text: storyText
+          },
+          {
+            id: `b_link_${uid()}`,
             type: 'link',
             title: refLink.title,
             url: refLink.url,
@@ -1030,9 +1043,9 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
         id: 'p2',
         title: 'Part 2: Grammar Focus',
         blocks: [
-          { id: `b_gh_${Date.now()}`, type: 'heading', level: 2, text: 'Grammar Focus' },
+          { id: `b_gh_${uid()}`, type: 'heading', level: 2, text: 'Grammar Focus' },
           {
-            id: `b_gnotes_${Date.now()}`,
+            id: `b_gnotes_${uid()}`,
             type: 'teacher_notes',
             aim: `To clarify meaning, form, and pronunciation of ${grammar.title}.`,
             speech: `Rule: ${grammar.title} (${grammar.formula})\nExplanation: ${grammar.explanation}\n\nConcept Checking Questions (CCQs):\n${(grammar.ccqs || []).map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n👉 Tip: Click "📘 Правило Грамматики" from the left Lego palette if you want to display an interactive rule card here.`
@@ -1043,9 +1056,9 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
         id: 'p3',
         title: 'Part 3: Practice & Tasks',
         blocks: [
-          { id: `b_ph_${Date.now()}`, type: 'heading', level: 2, text: 'Interactive Practice' },
+          { id: `b_ph_${uid()}`, type: 'heading', level: 2, text: 'Interactive Practice' },
           {
-            id: `b_pnotes_${Date.now()}`,
+            id: `b_pnotes_${uid()}`,
             type: 'teacher_notes',
             aim: 'To provide controlled practice of target vocabulary and grammar.',
             speech: `${data.practiceAims || 'Recommended: Add a 6-pair Matching block for vocabulary and an Inline Select or Gap Fill for grammar.'}\n\n👉 Tip: Click any task from the left palette and tap "✨ Generate / Fill with AI" to drill Page 1 text instantly.`
@@ -1054,11 +1067,11 @@ TOTAL WORD COUNT ACROSS ALL 3 PARAGRAPHS MUST BE 230-260 WORDS.
       },
       {
         id: 'p4',
-        title: `Part 4: Production & Wrap-up`,
+        title: 'Part 4: Production & Wrap-up',
         blocks: [
-          { id: `b_prodh_${Date.now()}`, type: 'heading', level: 2, text: 'Speaking & Wrap-up' },
+          { id: `b_prodh_${uid()}`, type: 'heading', level: 2, text: 'Speaking & Wrap-up' },
           {
-            id: `b_prodnotes_${Date.now()}`,
+            id: `b_prodnotes_${uid()}`,
             type: 'teacher_notes',
             aim: 'To develop communicative fluency and allow students to personalize the target language.',
             speech: 'Encourage students to personalize the newly learned vocabulary and grammar.\n\n👉 Tip: Click "🎡 Колесо вопросов" or "💬 Письменный вопрос" from the left palette when you are ready to insert a production activity.'
