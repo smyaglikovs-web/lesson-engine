@@ -1,4 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
+import {
+  Plus, Upload, Search, Folder, FolderPlus, Printer, Download,
+  Pencil, BarChart2, Trash2, Play, Home, BookOpen, Crown
+} from 'lucide-react';
 import { LessonCardSkeleton } from './ui/Skeleton.jsx';
 import { PrintWorksheetModal } from './PrintWorksheetModal.jsx';
 import { apiFetch } from '../utils/api.js';
@@ -134,7 +138,7 @@ export const LibraryView = ({
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Библиотека уроков</h1>
-          <p className="text-slate-500 text-xs mt-1">Интерактивные учебные модули, печатные листы и запуск онлайн-классов</p>
+          <p className="text-slate-500 text-xs mt-1">Учебные модули, печатные листы A4 и запуск живых уроков</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <input
@@ -147,59 +151,77 @@ export const LibraryView = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-2xl text-xs transition cursor-pointer shadow-2xs"
+            className="px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer shadow-2xs flex items-center gap-1.5"
           >
-            📥 Импорт JSON
+            <Upload className="w-3.5 h-3.5" />
+            <span>Импорт JSON</span>
           </button>
           <button
             type="button"
             onClick={onCreateNew}
-            className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs transition shadow-md cursor-pointer"
+            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition shadow-sm cursor-pointer flex items-center gap-1.5"
           >
-            + Новый урок
+            <Plus className="w-4 h-4" />
+            <span>Новый урок</span>
           </button>
         </div>
       </div>
 
       {/* BENTO STATS STRIP */}
       <div className="grid grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">Всего уроков</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-slate-900">{lessons.length}</span>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Всего уроков</span>
+            <span className="text-xl sm:text-2xl font-extrabold text-slate-900">{lessons.length}</span>
+          </div>
+          <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center text-slate-500">
+            <BookOpen className="w-4 h-4" />
+          </div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">Папок</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-indigo-600">{folders.length}</span>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Папок</span>
+            <span className="text-xl sm:text-2xl font-extrabold text-indigo-600">{folders.length}</span>
+          </div>
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+            <Folder className="w-4 h-4" />
+          </div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">Найдено</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-emerald-600">{filteredLessons.length}</span>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Показано</span>
+            <span className="text-xl sm:text-2xl font-extrabold text-emerald-600">{filteredLessons.length}</span>
+          </div>
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
+            <Search className="w-4 h-4" />
+          </div>
         </div>
       </div>
 
-      {/* MASTER OWNER SCOPE SELECTOR */}
+      {/* MASTER OWNER SCOPE */}
       {isMaster && (
-        <div className="flex items-center gap-2 p-1.5 bg-amber-50 border border-amber-200 rounded-2xl w-fit flex-wrap">
-          <span className="text-[11px] font-extrabold text-amber-900 px-2 uppercase tracking-wider">
-            👑 Режим Владельца:
+        <div className="flex items-center gap-1.5 p-1 bg-amber-50/80 border border-amber-200/80 rounded-xl w-fit flex-wrap">
+          <span className="text-[11px] font-bold text-amber-900 px-2.5 flex items-center gap-1">
+            <Crown className="w-3.5 h-3.5 text-amber-600" />
+            <span>Владелец:</span>
           </span>
           <button
             type="button"
             onClick={() => handleScopeToggle('all')}
-            className={`px-3 py-1 rounded-xl text-xs font-extrabold transition cursor-pointer ${
-              masterScope === 'all' ? 'bg-amber-500 text-white shadow-2xs' : 'text-amber-800 hover:bg-amber-100'
+            className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+              masterScope === 'all' ? 'bg-amber-500 text-white shadow-2xs' : 'text-amber-900 hover:bg-amber-100'
             }`}
           >
-            Все уроки платформы
+            Все уроки
           </button>
           <button
             type="button"
             onClick={() => handleScopeToggle('my')}
-            className={`px-3 py-1 rounded-xl text-xs font-extrabold transition cursor-pointer ${
-              masterScope === 'my' ? 'bg-amber-500 text-white shadow-2xs' : 'text-amber-800 hover:bg-amber-100'
+            className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+              masterScope === 'my' ? 'bg-amber-500 text-white shadow-2xs' : 'text-amber-900 hover:bg-amber-100'
             }`}
           >
-            Мои личные уроки
+            Мои личные
           </button>
         </div>
       )}
@@ -209,10 +231,10 @@ export const LibraryView = ({
         <button
           type="button"
           onClick={() => setActiveFolder('')}
-          className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+          className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
             activeFolder === ''
-              ? 'bg-indigo-600 text-white shadow-2xs'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              ? 'bg-slate-900 text-white shadow-2xs'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
           }`}
         >
           Все ({lessons.length})
@@ -223,57 +245,62 @@ export const LibraryView = ({
             key={f.id}
             type="button"
             onClick={() => setActiveFolder(f.name)}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
               activeFolder === f.name
                 ? 'bg-indigo-600 text-white shadow-2xs'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            📁 {f.name}
+            <Folder className="w-3 h-3" />
+            <span>{f.name}</span>
           </button>
         ))}
 
         <button
           type="button"
           onClick={handleAddFolder}
-          className="px-3.5 py-1.5 rounded-full border border-dashed border-slate-300 text-slate-500 hover:border-indigo-400 hover:text-indigo-600 text-xs font-bold transition cursor-pointer"
+          className="px-3.5 py-1.5 rounded-full border border-dashed border-slate-300 text-slate-500 hover:border-indigo-400 hover:text-indigo-600 text-xs font-bold transition cursor-pointer flex items-center gap-1"
         >
-          + Папка
+          <FolderPlus className="w-3.5 h-3.5" />
+          <span>Папка</span>
         </button>
       </div>
 
-      {/* SEARCH & LEVEL FILTER */}
+      {/* SEARCH & FILTER */}
       <div className="flex flex-col sm:flex-row gap-3">
         <select
           value={filterLevel}
           onChange={e => setFilterLevel(e.target.value)}
-          className="px-4 py-3 bg-white border border-slate-200 rounded-2xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs shrink-0"
+          className="px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer shadow-2xs shrink-0"
         >
           <option value="">Все уровни</option>
           <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
         </select>
 
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          placeholder="Поиск по названию, теме, грамматике..."
-          className="w-full px-4 py-3 bg-white border border-slate-200 focus:border-indigo-600 rounded-2xl text-xs font-medium text-slate-900 outline-none shadow-2xs"
-        />
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Поиск по названию, теме, грамматике..."
+            className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-medium text-slate-900 outline-none shadow-2xs"
+          />
+        </div>
       </div>
 
       {/* LESSONS GRID */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <LessonCardSkeleton />
           <LessonCardSkeleton />
           <LessonCardSkeleton />
           <LessonCardSkeleton />
         </div>
       ) : filteredLessons.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-3">
-          <span className="text-4xl block">📚</span>
-          <p className="font-extrabold text-slate-700">Уроки не найдены</p>
+        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-2">
+          <BookOpen className="w-8 h-8 text-slate-300 mx-auto" />
+          <p className="font-bold text-slate-700 text-sm">Уроки не найдены</p>
           <p className="text-slate-400 text-xs">Попробуйте изменить фильтры поиска или создайте новый урок.</p>
         </div>
       ) : (
@@ -281,83 +308,90 @@ export const LibraryView = ({
           {filteredLessons.map(l => (
             <div
               key={l.id}
-              className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-xs hover:shadow-soft hover:border-indigo-200 transition duration-200 flex flex-col justify-between space-y-4"
+              className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-soft hover:border-indigo-200 transition duration-200 flex flex-col justify-between space-y-4"
             >
               <div className="space-y-3">
+                {/* COMPACT CARD TOP BAR */}
                 <div className="flex justify-between items-center gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-3 py-1 bg-indigo-50 text-indigo-700 font-extrabold text-[11px] rounded-full uppercase tracking-wider">
+                    <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 font-extrabold text-[11px] rounded-md uppercase tracking-wider border border-indigo-100">
                       {l.level || 'B1'}
                     </span>
                     {l.folder_name && (
-                      <span className="px-2.5 py-1 bg-slate-100 text-slate-600 font-bold text-[10px] rounded-full">
-                        📁 {l.folder_name}
+                      <span className="px-2 py-0.5 bg-slate-100 text-slate-600 font-semibold text-[11px] rounded-md inline-flex items-center gap-1">
+                        <Folder className="w-3 h-3" />
+                        <span>{l.folder_name}</span>
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 flex-wrap">
+                  {/* GROUPED CLEAN ICON TOOLBAR */}
+                  <div className="inline-flex items-center bg-slate-50 border border-slate-200/80 rounded-xl p-0.5 gap-0.5">
                     <button
                       type="button"
                       onClick={() => setPrintLesson(l)}
-                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition"
-                      title="Распечатать A4"
+                      className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-white rounded-lg cursor-pointer transition"
+                      title="Печать A4"
                     >
-                      🖨️
+                      <Printer className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={e => handleExportLesson(l, e)}
-                      className="px-2.5 py-1 text-slate-500 hover:text-slate-900 text-xs font-bold cursor-pointer"
+                      className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-white rounded-lg cursor-pointer transition"
                       title="Скачать JSON"
                     >
-                      💾
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onEditLesson(l)}
-                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
-                    >
-                      ✏️ Правка
+                      <Download className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => onViewSubmissions(l)}
-                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-xl cursor-pointer"
+                      className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-white rounded-lg cursor-pointer transition"
+                      title="Результаты ДЗ"
                     >
-                      📊 ДЗ
+                      <BarChart2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onEditLesson(l)}
+                      className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-white rounded-lg cursor-pointer transition"
+                      title="Редактировать"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={e => onDeleteLesson(l.id, e)}
-                      className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition"
                       title="Удалить урок"
                     >
-                      🗑️
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">{l.title}</h3>
+                  <h3 className="text-lg font-extrabold text-slate-900 leading-snug">{l.title}</h3>
                   <p className="text-slate-500 text-xs mt-1.5 line-clamp-2 leading-relaxed">{l.description}</p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+              <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => onOpenLesson(l.id)}
-                  className="py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-2xl text-xs transition shadow-xs cursor-pointer"
+                  className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition shadow-2xs cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  Провести урок ➔
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Провести урок</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleCopyHomeworkLink(l.id)}
-                  className="py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-xs transition cursor-pointer"
+                  className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  Ссылка на ДЗ 🏠
+                  <Home className="w-3.5 h-3.5" />
+                  <span>Ссылка на ДЗ</span>
                 </button>
               </div>
             </div>
