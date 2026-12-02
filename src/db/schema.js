@@ -4,15 +4,29 @@ export async function ensureTables(env) {
   if (!env || !env.DB || tablesInitialized) return;
 
   try {
-    // 1. Create Base Tables
+    // 1. Core Tables
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        role TEXT NOT NULL CHECK(role IN ('teacher', 'student', 'admin')),
+        email TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at INTEGER DEFAULT (unixepoch())
+      );
+    `).run();
+
     await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS lessons (
-        id TEXT PRIMARY KEY, 
-        title TEXT, 
-        level TEXT, 
-        topic TEXT, 
-        description TEXT, 
-        data TEXT, 
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        level TEXT,
+        topic TEXT,
+        description TEXT,
+        data TEXT,
+        folder_name TEXT DEFAULT '',
+        author_id TEXT DEFAULT 'teacher',
+        teacher_id TEXT DEFAULT 'master_owner',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
@@ -28,40 +42,78 @@ export async function ensureTables(env) {
 
     await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS room_states (
-        room_id TEXT PRIMARY KEY, 
+        room_id TEXT PRIMARY KEY,
         lesson_id TEXT,
-        page_idx INTEGER DEFAULT 0, 
+        page_idx INTEGER DEFAULT 0,
         state_data TEXT,
         updated_at INTEGER DEFAULT (unixepoch())
       );
     `).run();
 
     await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS room_shared_answers (
+        room_id TEXT NOT NULL,
+        block_id TEXT NOT NULL,
+        answer_json TEXT NOT NULL,
+        updated_at INTEGER DEFAULT (unixepoch()),
+        PRIMARY KEY (room_id, block_id)
+      );
+    `).run();
+
+    await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS homework_submissions (
-        id TEXT PRIMARY KEY, 
-        lesson_id TEXT, 
-        student_name TEXT, 
-        score INTEGER, 
-        total_questions INTEGER, 
-        answers TEXT, 
+        id TEXT PRIMARY KEY,
+        lesson_id TEXT,
+        student_id TEXT DEFAULT '',
+        student_name TEXT,
+        score INTEGER,
+        total_questions INTEGER,
+        answers TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `).run();
 
-    // 2. Safely Alter Columns (Guarded against duplicates)
-    try { await env.DB.prepare(`ALTER TABLE lessons ADD COLUMN folder_name TEXT DEFAULT ''`).run(); } catch(e) {}
-    try { await env.DB.prepare(`ALTER TABLE lessons ADD COLUMN author_id TEXT DEFAULT 'teacher'`).run(); } catch(e) {}
-    try { await env.DB.prepare(`ALTER TABLE room_states ADD COLUMN lesson_id TEXT`).run(); } catch(e) {}
-    try { await env.DB.prepare(`ALTER TABLE room_states ADD COLUMN state_data TEXT`).run(); } catch(e) {}
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS dictionary (
+        id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        word TEXT NOT NULL,
+        translation TEXT,
+        example TEXT,
+        next_review_date INTEGER,
+        created_at INTEGER DEFAULT (unixepoch())
+      );
+    `).run();
 
-    // 3. Safely Create Indexes (Only after columns exist)
-    try { await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_lessons_level ON lessons(level)`).run(); } catch(e) {}
-    try { await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_lessons_folder ON lessons(folder_name)`).run(); } catch(e) {}
-    try { await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_submissions_lesson ON homework_submissions(lesson_id)`).run(); } catch(e) {}
-    try { await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_submissions_student ON homework_submissions(student_name)`).run(); } catch(e) {}
+    // 2. Safe Column Migrations for Existing Databases
+    const migrations = [
+      `ALTER TABLE lessons ADD COLUMN folder_name TEXT DEFAULT ''`,
+      `ALTER TABLE lessons ADD COLUMN author_id TEXT DEFAULT 'teacher'`,
+      `ALTER TABLE lessons ADD COLUMN teacher_id TEXT DEFAULT 'master_owner'`,
+      `ALTER TABLE room_states ADD COLUMN lesson_id TEXT`,
+      `ALTER TABLE room_states ADD COLUMN state_data TEXT`,
+      `ALTER TABLE homework_submissions ADD COLUMN student_id TEXT DEFAULT ''`
+    ];
+    for (const sql of migrations) {
+      try { await env.DB.prepare(sql).run(); } catch (e) {}
+    }
+
+    // 3. Indexes
+    const indexes = [
+      `CREATE INDEX IF NOT EXISTS idx_lessons_level ON lessons(level)`,
+      `CREATE INDEX IF NOT EXISTS idx_lessons_folder ON lessons(folder_name)`,
+      `CREATE INDEX IF NOT EXISTS idx_lessons_teacher ON lessons(teacher_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_submissions_lesson ON homework_submissions(lesson_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_submissions_student ON homework_submissions(student_name)`,
+      `CREATE INDEX IF NOT EXISTS idx_submissions_student_id ON homework_submissions(student_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_dictionary_student ON dictionary(student_id)`
+    ];
+    for (const sql of indexes) {
+      try { await env.DB.prepare(sql).run(); } catch (e) {}
+    }
 
     tablesInitialized = true;
-  } catch (e) { 
-    console.error("DB Schema Init Error:", e); 
+  } catch (e) {
+    console.error('DB Schema Init Error:', e);
   }
 }
