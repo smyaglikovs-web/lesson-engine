@@ -1,28 +1,37 @@
 import { ensureTables } from './db/schema.js';
-import { 
-  getLessons, 
-  saveLesson, 
-  getSingleLesson, 
+import {
+  getLessons,
+  saveLesson,
+  getSingleLesson,
   deleteLesson,
   getFolders,
   createFolder,
-  deleteFolder 
+  deleteFolder
 } from './api/lessons.js';
-import { authenticateTeacher, isRequestAuthorized, checkRateLimit } from './api/auth.js';
-import { 
-  generateFullLessonWithAI, 
-  transformBlockWithAI, 
-  fetchYouTubeTranscriptNative, 
+import {
+  authenticateTeacher,
+  checkRateLimit,
+  getJwtSecret,
+  getAuthenticatedUser,
+  signJWT,
+  hashPasswordPBKDF2,
+  verifyPasswordWithUpgrade
+} from './api/auth.js';
+import {
+  generateFullLessonWithAI,
+  transformBlockWithAI,
+  fetchYouTubeTranscriptNative,
   evaluateOpenInputWithAI,
   generatePodcastAudioWithAI,
-  scanDocumentAndBuildLesson
+  scanDocumentAndBuildLesson,
+  runAiPipeline
 } from './api/ai.js';
 import { submitHomework, getHomeworkSubmissions, getStudentsDirectory } from './api/homework.js';
-import { 
-  createRoomSession, 
-  getRoomState, 
-  updateTeacherBroadcast, 
-  recordStudentPresence, 
+import {
+  createRoomSession,
+  getRoomState,
+  updateTeacherBroadcast,
+  recordStudentPresence,
   saveStudentAnswer,
   resetRoomState
 } from './api/rooms.js';
@@ -30,7 +39,7 @@ import {
 const JSON_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-teacher-password',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Content-Type': 'application/json; charset=utf-8'
 };
 
@@ -38,144 +47,14 @@ function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
 
-// ---------------------------------------------------------------------------
-// NATIVE WEB CRYPTO & ROBUST BASE64URL HELPERS (WITH AUTO-PADDING)
-// ---------------------------------------------------------------------------
-function base64UrlEncode(str) {
-  return btoa(str).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-}
-
-function base64UrlDecode(str) {
-  let b64 = (str || '').replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4 !== 0) {
-    b64 += '=';
-  }
-  return atob(b64);
-}
-
-async function hashPassword(password, salt = 'lesson-engine-salt-2026') {
-  const enc = new TextEncoder();
-  const data = enc.encode(password + salt);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function createToken(payload, secret = 'lesson-engine-jwt-secret-key-2026') {
-  const header = { alg: 'HS256', typ: 'JWT' };
-  const unsigned = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(unescape(encodeURIComponent(JSON.stringify(payload))))}`;
-
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(unsigned));
-  const sigB64 = base64UrlEncode(String.fromCharCode(...new Uint8Array(sig)));
-  return `${unsigned}.${sigB64}`;
-}
-
-async function verifyToken(token, secret = 'lesson-engine-jwt-secret-key-2026') {
-  try {
-    const [h, p, s] = (token || '').split('.');
-    if (!h || !p || !s) return null;
-    const unsigned = `${h}.${p}`;
-    const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-    const rawSig = Uint8Array.from(base64UrlDecode(s), c => c.charCodeAt(0));
-    const valid = await crypto.subtle.verify('HMAC', key, rawSig, enc.encode(unsigned));
-    if (!valid) return null;
-    return JSON.parse(decodeURIComponent(escape(base64UrlDecode(p))));
-  } catch (e) {
-    console.error('verifyToken error:', e);
-    return null;
-  }
-}
-
-async function ensureMultiplayerTables(env) {
-  if (!env.DB) return;
-  try {
-    await env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        role TEXT NOT NULL CHECK(role IN ('teacher', 'student', 'admin')),
-        email TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        name TEXT NOT NULL,
-        created_at INTEGER DEFAULT (cast(strftime('%s','now') as int))
-      );
-    `).run();
-
-    await env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS dictionary (
-        id TEXT PRIMARY KEY,
-        student_id TEXT NOT NULL,
-        word TEXT NOT NULL,
-        translation TEXT,
-        example TEXT,
-        next_review_date INTEGER,
-        created_at INTEGER DEFAULT (cast(strftime('%s','now') as int))
-      );
-    `).run();
-
-    await env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS room_shared_answers (
-        room_id TEXT NOT NULL,
-        block_id TEXT NOT NULL,
-        answer_json TEXT NOT NULL,
-        updated_at INTEGER DEFAULT (cast(strftime('%s','now') as int)),
-        PRIMARY KEY (room_id, block_id)
-      );
-    `).run();
-
-    try {
-      await env.DB.prepare("ALTER TABLE lessons ADD COLUMN teacher_id TEXT").run();
-    } catch (err) {}
-  } catch (e) {
-    console.error('Auto migration notice:', e);
-  }
-}
-
-// DYNAMIC HELPER TO FIND STUDENTS BELONGING TO A SPECIFIC TEACHER
 async function getTeacherStudentNames(env, teacherId) {
   if (!env.DB || !teacherId) return [];
-
   try {
-    const tablesRes = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
-    const tableNames = (tablesRes.results || []).map(t => t.name);
-
-    let subTable = null;
-    for (const candidate of ['homework', 'submissions', 'homework_submissions']) {
-      if (tableNames.includes(candidate)) {
-        subTable = candidate;
-        break;
-      }
-    }
-
-    if (!subTable) return [];
-
-    const colsRes = await env.DB.prepare(`PRAGMA table_info(${subTable})`).all();
-    const colNames = (colsRes.results || []).map(c => c.name);
-
-    const studentCol = colNames.includes('student_name') ? 'student_name' : (colNames.includes('studentName') ? 'studentName' : null);
-    const lessonCol = colNames.includes('lesson_id') ? 'lesson_id' : (colNames.includes('lessonId') ? 'lessonId' : null);
-
-    if (!studentCol || !lessonCol) return [];
-
-    const query = `
-      SELECT DISTINCT ${studentCol} as student_name
-      FROM ${subTable}
-      WHERE ${lessonCol} IN (SELECT id FROM lessons WHERE teacher_id = ?)
-    `;
-    const { results } = await env.DB.prepare(query).bind(teacherId).all();
+    const { results } = await env.DB.prepare(`
+      SELECT DISTINCT student_name
+      FROM homework_submissions
+      WHERE lesson_id IN (SELECT id FROM lessons WHERE teacher_id = ?)
+    `).bind(teacherId).all();
     return (results || []).map(r => r.student_name).filter(Boolean);
   } catch (err) {
     console.error('getTeacherStudentNames error:', err);
@@ -184,7 +63,7 @@ async function getTeacherStudentNames(env, teacherId) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: JSON_HEADERS });
     }
@@ -194,27 +73,37 @@ export default {
     const method = request.method;
     const clientIp = request.headers.get('cf-connecting-ip') || '127.0.0.1';
 
-    // 1. SPA FALLBACK FOR DIRECT PAGE VISITS
+    // 1. SPA Static Assets Fallback
     if (!path.startsWith('/api/')) {
       if (env.ASSETS) {
         const assetResponse = await env.ASSETS.fetch(request);
         if (assetResponse.status === 404) {
-          const indexRequest = new Request(new URL('/', request.url), request);
-          return env.ASSETS.fetch(indexRequest);
+          return env.ASSETS.fetch(new Request(new URL('/', request.url), request));
         }
         return assetResponse;
       }
+      return new Response('Not Found', { status: 404 });
     }
 
     try {
       await ensureTables(env);
-      await ensureMultiplayerTables(env);
+      const jwtSecret = getJwtSecret(env);
 
-      // AUTH: REGISTRATION & LOGIN
+      // ---------------------------------------------------------------------
+      // AUTHENTICATION ROUTES (With Login Rate Limiting)
+      // ---------------------------------------------------------------------
       if (path === '/api/auth/register' && method === 'POST') {
+        const rateCheck = checkRateLimit(`auth_${clientIp}`, 15, 60000);
+        if (!rateCheck.allowed) {
+          return jsonResponse({ error: `Слишком много попыток. Подождите ${rateCheck.resetInSeconds} сек.` }, 429);
+        }
+
         const { email, password, name, role = 'student' } = await request.json();
         if (!email || !password || !name) {
           return jsonResponse({ error: 'Пожалуйста, заполните все поля' }, 400);
+        }
+        if (password.length < 6) {
+          return jsonResponse({ error: 'Пароль должен содержать минимум 6 символов' }, 400);
         }
 
         const cleanEmail = email.trim().toLowerCase();
@@ -223,8 +112,8 @@ export default {
           return jsonResponse({ error: 'Пользователь с таким email уже зарегистрирован' }, 400);
         }
 
-        const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-        const passHash = await hashPassword(password);
+        const userId = `usr_${crypto.randomUUID()}`;
+        const passHash = await hashPasswordPBKDF2(password);
         const userRole = role === 'teacher' ? 'teacher' : 'student';
 
         await env.DB.prepare(
@@ -232,13 +121,18 @@ export default {
         ).bind(userId, userRole, cleanEmail, passHash, name.trim()).run();
 
         const userPayload = { id: userId, email: cleanEmail, name: name.trim(), role: userRole, isMaster: false };
-        const token = await createToken(userPayload);
+        const token = await signJWT(userPayload, jwtSecret);
 
         return jsonResponse({ success: true, token, user: userPayload });
       }
 
       if (path === '/api/auth/login' && method === 'POST') {
-        const { email, password, role } = await request.json();
+        const rateCheck = checkRateLimit(`auth_${clientIp}`, 15, 60000);
+        if (!rateCheck.allowed) {
+          return jsonResponse({ error: `Слишком много попыток. Подождите ${rateCheck.resetInSeconds} сек.` }, 429);
+        }
+
+        const { email, password } = await request.json();
         if (!email || !password) {
           return jsonResponse({ error: 'Введите email и пароль' }, 400);
         }
@@ -249,111 +143,165 @@ export default {
           return jsonResponse({ error: 'Неверный email или пароль' }, 401);
         }
 
-        const passHash = await hashPassword(password);
-        if (passHash !== user.password_hash) {
+        const { valid, upgradedHash } = await verifyPasswordWithUpgrade(password, user.password_hash);
+        if (!valid) {
           return jsonResponse({ error: 'Неверный email или пароль' }, 401);
         }
 
-        let userRole = user.role;
-        if (role && (role === 'teacher' || role === 'student')) {
-          userRole = role;
-          if (role !== user.role && user.role !== 'admin') {
-            await env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(userRole, user.id).run().catch(() => {});
-          }
+        // Transparently upgrade legacy SHA-256 hashes to salted PBKDF2
+        if (upgradedHash) {
+          await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+            .bind(upgradedHash, user.id)
+            .run()
+            .catch(() => {});
         }
 
-        const isMaster = userRole === 'admin' || user.role === 'admin';
-        const userPayload = { id: user.id, email: user.email, name: user.name, role: userRole, isMaster };
-        const token = await createToken(userPayload);
+        const isMaster = user.role === 'admin';
+        const userPayload = {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          isMaster
+        };
+        const token = await signJWT(userPayload, jwtSecret);
 
         return jsonResponse({ success: true, token, user: userPayload });
       }
 
-      if (path === '/api/auth/me' && method === 'GET') {
-        const authHeader = request.headers.get('Authorization') || '';
-        const token = authHeader.replace(/^Bearer\s+/i, '');
-        const verified = await verifyToken(token);
-        if (!verified) return jsonResponse({ error: 'Unauthorized' }, 401);
-        return jsonResponse({ success: true, user: verified });
-      }
-
-      // MASTER PASSWORD LOGIN: GRANTS PERMANENT OWNER / MASTER ACCESS TO ALL LESSONS & STUDENTS
       if (path === '/api/teacher/login' && method === 'POST') {
+        const rateCheck = checkRateLimit(`auth_${clientIp}`, 10, 60000);
+        if (!rateCheck.allowed) {
+          return jsonResponse({ error: `Слишком много попыток. Подождите ${rateCheck.resetInSeconds} сек.` }, 429);
+        }
+
         const body = await request.json();
         const res = await authenticateTeacher(env, body.password);
         if (res.success) {
-          const masterUser = { 
-            id: 'master_owner', 
-            role: 'admin', 
-            isMaster: true, 
-            name: 'Владелец (Master)' 
-          };
-          const masterToken = await createToken(masterUser);
-          return jsonResponse({ success: true, token: masterToken, user: masterUser });
+          return jsonResponse({ success: true, token: res.token, user: res.user });
         }
-        return jsonResponse({ error: 'Invalid password' }, 401);
+        return jsonResponse({ error: res.error || 'Неверный пароль' }, 401);
       }
 
-      // RESOLVE USER CONTEXT & MASTER STATUS
-      const authHeader = request.headers.get('Authorization') || '';
-      const token = authHeader.replace(/^Bearer\s+/i, '');
-      const userContext = await verifyToken(token);
-      
-      const isMasterUser = Boolean(userContext?.isMaster || userContext?.role === 'admin' || (await isRequestAuthorized(request, env)));
-      const isTeacherRole = Boolean(userContext?.role === 'teacher' || isMasterUser);
-      const isTeacherAuthorized = isTeacherRole;
+      // Resolve User Session
+      const userContext = await getAuthenticatedUser(request, env);
+      const isMasterUser = Boolean(userContext?.isMaster || userContext?.role === 'admin');
+      const isTeacherAuthorized = Boolean(userContext?.role === 'teacher' || isMasterUser);
 
-      // PERSONAL DICTIONARY
+      if (path === '/api/auth/me' && method === 'GET') {
+        if (!userContext) return jsonResponse({ error: 'Unauthorized' }, 401);
+        return jsonResponse({ success: true, user: userContext });
+      }
+
+      // ---------------------------------------------------------------------
+      // PERSONAL DICTIONARY (Scoped to User / Guest ID)
+      // ---------------------------------------------------------------------
       if (path === '/api/dictionary' && method === 'GET') {
-        const studentId = url.searchParams.get('studentId') || '';
-        let stmt;
-        if (studentId) {
-          stmt = env.DB.prepare('SELECT * FROM dictionary WHERE student_id = ? ORDER BY created_at DESC').bind(studentId);
-        } else {
-          stmt = env.DB.prepare('SELECT * FROM dictionary ORDER BY created_at DESC LIMIT 100');
-        }
-        const { results } = await stmt.all();
+        const requestedId = url.searchParams.get('studentId') || '';
+        const targetStudentId = userContext?.id || requestedId;
+        if (!targetStudentId) return jsonResponse([]);
+
+        const { results } = await env.DB.prepare(
+          'SELECT * FROM dictionary WHERE student_id = ? ORDER BY created_at DESC LIMIT 200'
+        ).bind(targetStudentId).all();
+
         return jsonResponse(results || []);
       }
 
       if (path === '/api/dictionary/add' && method === 'POST') {
-        const { studentId = 'guest', word, translation, example = '' } = await request.json();
-        if (!word) return jsonResponse({ error: 'Word is required' }, 400);
+        const { studentId = 'guest', word, translation = '', example = '' } = await request.json();
+        if (!word || !word.trim()) return jsonResponse({ error: 'Word is required' }, 400);
 
-        const dictId = `dict_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const ownerId = userContext?.id || studentId || 'guest';
+        const dictId = `dict_${crypto.randomUUID()}`;
+
         await env.DB.prepare(`
           INSERT INTO dictionary (id, student_id, word, translation, example)
           VALUES (?, ?, ?, ?, ?)
-        `).bind(dictId, studentId, word.trim(), translation || '', example || '').run();
+        `).bind(dictId, ownerId, word.trim(), translation.trim(), example.trim()).run();
 
         return jsonResponse({ success: true, id: dictId });
       }
 
       if (path.startsWith('/api/dictionary/') && method === 'DELETE') {
         const dictId = path.split('/')[3];
-        await env.DB.prepare('DELETE FROM dictionary WHERE id = ?').bind(dictId).run();
+        const studentIdParam = url.searchParams.get('studentId') || '';
+        const ownerId = userContext?.id || studentIdParam;
+
+        if (!ownerId && !isMasterUser) {
+          return jsonResponse({ error: 'Unauthorized' }, 401);
+        }
+
+        if (isMasterUser) {
+          await env.DB.prepare('DELETE FROM dictionary WHERE id = ?').bind(dictId).run();
+        } else {
+          await env.DB.prepare('DELETE FROM dictionary WHERE id = ? AND student_id = ?')
+            .bind(dictId, ownerId)
+            .run();
+        }
         return jsonResponse({ success: true });
       }
 
-      // STUDENT HOMEWORK HISTORY
+      // ---------------------------------------------------------------------
+      // STUDENT HOMEWORK HISTORY (Fixed Table Name: homework_submissions)
+      // ---------------------------------------------------------------------
       if (path === '/api/student/history' && method === 'GET') {
-        const studentName = url.searchParams.get('studentName') || '';
-        if (!studentName) return jsonResponse([]);
+        const studentName = (url.searchParams.get('studentName') || userContext?.name || '').trim();
+        const studentId = (userContext?.id || '').trim();
+        if (!studentName && !studentId) return jsonResponse([]);
 
         const { results } = await env.DB.prepare(`
           SELECT h.*, l.title as lesson_title, l.level as lesson_level
-          FROM homework h
+          FROM homework_submissions h
           LEFT JOIN lessons l ON h.lesson_id = l.id
-          WHERE h.student_name = ?
+          WHERE (h.student_id != '' AND h.student_id = ?)
+             OR LOWER(TRIM(h.student_name)) = LOWER(?)
           ORDER BY h.created_at DESC
-        `).bind(studentName).all();
+          LIMIT 100
+        `).bind(studentId, studentName).all();
 
         return jsonResponse(results || []);
       }
 
-      // AI ENDPOINTS
+      // ---------------------------------------------------------------------
+      // INSTANT WORD LOOKUP (Available to Students & Teachers in Classroom)
+      // ---------------------------------------------------------------------
+      if (path === '/api/ai/lookup-word' && method === 'POST') {
+        const rateCheck = checkRateLimit(`lookup_${clientIp}`, 40, 60000);
+        if (!rateCheck.allowed) {
+          return jsonResponse({ error: 'Rate limit exceeded' }, 429);
+        }
+        const { word = '', contextSentence = '' } = await request.json();
+        const cleanWord = word.trim().slice(0, 60);
+        if (!cleanWord) return jsonResponse({ error: 'Word required' }, 400);
+
+        const sysPrompt = `You are a concise bilingual English-Russian dictionary.
+Given an English word/phrase and optional context sentence, return JSON ONLY:
+{
+  "word": "${cleanWord}",
+  "translation": "natural Russian translation (1-3 words)",
+  "partOfSpeech": "noun/verb/adj/phrase",
+  "definition": "short English learner definition (max 12 words)",
+  "example": "short natural example sentence"
+}`;
+        const userMsg = contextSentence
+          ? `Word: "${cleanWord}"\nContext: "${contextSentence.slice(0, 250)}"`
+          : `Word: "${cleanWord}"`;
+
+        const res = await runAiPipeline(env, sysPrompt, userMsg, 220, true);
+        if (res.data) return jsonResponse({ success: true, ...res.data });
+        return jsonResponse({ success: false, error: 'Lookup unavailable' }, 500);
+      }
+
+      // ---------------------------------------------------------------------
+      // TEACHER-ONLY AI GENERATION ENDPOINTS
+      // ---------------------------------------------------------------------
       if (path.startsWith('/api/ai/')) {
-        const rateCheck = checkRateLimit(clientIp, 25, 60000);
+        if (!isTeacherAuthorized) {
+          return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
+        }
+
+        const rateCheck = checkRateLimit(`ai_${userContext?.id || clientIp}`, 25, 60000);
         if (!rateCheck.allowed) {
           return jsonResponse({ error: `Слишком много запросов. Подождите ${rateCheck.resetInSeconds} сек.` }, 429);
         }
@@ -384,7 +332,10 @@ export default {
       }
 
       if (path === '/api/homework/evaluate-open-input' && method === 'POST') {
-        const rateCheck = checkRateLimit(clientIp, 20, 60000);
+        if (!isTeacherAuthorized) {
+          return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
+        }
+        const rateCheck = checkRateLimit(`eval_${userContext?.id || clientIp}`, 20, 60000);
         if (!rateCheck.allowed) {
           return jsonResponse({ error: `Лимит исчерпан. Подождите ${rateCheck.resetInSeconds} сек.` }, 429);
         }
@@ -394,6 +345,9 @@ export default {
       }
 
       if (path === '/api/youtube/transcript' && method === 'POST') {
+        if (!isTeacherAuthorized) {
+          return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
+        }
         const { url: ytUrl } = await request.json();
         if (!ytUrl) return jsonResponse({ error: 'No URL provided' }, 400);
 
@@ -404,85 +358,12 @@ export default {
         return jsonResponse({ success: false, message: 'Subtitles not found.' });
       }
 
-      // FOLDERS
+      // ---------------------------------------------------------------------
+      // FOLDERS & LESSONS (With Strict Teacher Ownership Guards)
+      // ---------------------------------------------------------------------
       if (path === '/api/folders' && method === 'GET') {
         const list = await getFolders(env);
         return jsonResponse(list);
-      }
-
-      // ---------------------------------------------------------------------
-      // LESSONS SCOPE:
-      // MASTER (OWNER) GETS ALL 48 LESSONS BY DEFAULT!
-      // ONLY REGULAR TEACHERS (LIKE PEDRO) ARE FILTERED BY TEACHER_ID.
-      // ---------------------------------------------------------------------
-      if (path === '/api/lessons' && method === 'GET') {
-        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
-        const level = url.searchParams.get('level') || '';
-        const folder = url.searchParams.get('folder') || '';
-        const search = url.searchParams.get('search') || '';
-        const scope = url.searchParams.get('scope') || '';
-
-        let list = await getLessons(env, { level, folder, search });
-
-        // ONLY filter if this is an explicitly regular teacher (not Master)
-        const isRegularTeacher = userContext && userContext.role === 'teacher' && !userContext.isMaster && userContext.id !== 'master_owner';
-
-        if (isRegularTeacher && userContext?.id) {
-          try {
-            const { results } = await env.DB.prepare(
-              "SELECT id FROM lessons WHERE teacher_id = ?"
-            ).bind(userContext.id).all();
-            const allowedIds = new Set((results || []).map(r => r.id));
-            list = (list || []).filter(l => allowedIds.has(l.id));
-          } catch (e) {
-            list = [];
-          }
-        } else if (isMasterUser && scope === 'my') {
-          // If Master specifically clicked "Мои личные уроки"
-          try {
-            const { results } = await env.DB.prepare(
-              "SELECT id FROM lessons WHERE teacher_id = 'master_owner' OR teacher_id IS NULL"
-            ).all();
-            const masterIds = new Set((results || []).map(r => r.id));
-            list = (list || []).filter(l => masterIds.has(l.id));
-          } catch (e) {}
-        }
-        // Otherwise: Return ALL 48 lessons!
-
-        return jsonResponse(list || []);
-      }
-
-      if (path.startsWith('/api/lessons/') && method === 'GET') {
-        const id = path.split('/')[3];
-        const lesson = await getSingleLesson(env, id);
-        return lesson ? jsonResponse(lesson) : jsonResponse({ error: 'Lesson not found' }, 404);
-      }
-
-      // SAVE LESSON
-      if (path === '/api/lessons' && method === 'POST') {
-        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
-        const lesson = await request.json();
-        
-        const ownerId = isMasterUser ? 'master_owner' : (userContext?.id || 'master_owner');
-        lesson.teacher_id = ownerId;
-
-        const res = await saveLesson(env, lesson);
-
-        if (env.DB && lesson.id) {
-          await env.DB.prepare("UPDATE lessons SET teacher_id = ? WHERE id = ?")
-            .bind(ownerId, lesson.id)
-            .run()
-            .catch(() => {});
-        }
-
-        return res.error ? jsonResponse({ error: res.error }, 400) : jsonResponse(res);
-      }
-
-      if (path.startsWith('/api/lessons/') && method === 'DELETE') {
-        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
-        const id = path.split('/')[3];
-        const res = await deleteLesson(env, id);
-        return res.error ? jsonResponse({ error: res.error }, 400) : jsonResponse(res);
       }
 
       if (path === '/api/folders' && method === 'POST') {
@@ -499,29 +380,93 @@ export default {
         return jsonResponse(res);
       }
 
-      // STUDENTS DIRECTORY
-      if (path === '/api/students' && method === 'GET') {
-        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
-        const allStudents = await getStudentsDirectory(env);
+      if (path === '/api/lessons' && method === 'GET') {
+        if (!isTeacherAuthorized) {
+          return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
+        }
+        const level = url.searchParams.get('level') || '';
+        const folder = url.searchParams.get('folder') || '';
+        const search = url.searchParams.get('search') || '';
+        const scope = url.searchParams.get('scope') || '';
 
-        // ONLY filter for regular teachers! Master sees all 15 students.
-        const isRegularTeacher = userContext && userContext.role === 'teacher' && !userContext.isMaster && userContext.id !== 'master_owner';
-        
+        let list = await getLessons(env, { level, folder, search });
+        const isRegularTeacher = userContext?.role === 'teacher' && !isMasterUser;
+
         if (isRegularTeacher && userContext?.id) {
-          try {
-            const allowedNames = await getTeacherStudentNames(env, userContext.id);
-            if (!allowedNames || allowedNames.length === 0) {
-              return jsonResponse([]);
-            }
-            const nameSet = new Set(allowedNames);
-            const filteredStudents = (allStudents || []).filter(s => nameSet.has(s.name));
-            return jsonResponse(filteredStudents);
-          } catch (err) {
-            return jsonResponse([]);
+          const { results } = await env.DB.prepare(
+            'SELECT id FROM lessons WHERE teacher_id = ?'
+          ).bind(userContext.id).all();
+          const allowedIds = new Set((results || []).map(r => r.id));
+          list = (list || []).filter(l => allowedIds.has(l.id));
+        } else if (isMasterUser && scope === 'my') {
+          const { results } = await env.DB.prepare(
+            "SELECT id FROM lessons WHERE teacher_id = 'master_owner' OR teacher_id IS NULL"
+          ).all();
+          const masterIds = new Set((results || []).map(r => r.id));
+          list = (list || []).filter(l => masterIds.has(l.id));
+        }
+
+        return jsonResponse(list || []);
+      }
+
+      if (path.startsWith('/api/lessons/') && method === 'GET') {
+        const id = path.split('/')[3];
+        const lesson = await getSingleLesson(env, id);
+        return lesson ? jsonResponse(lesson) : jsonResponse({ error: 'Lesson not found' }, 404);
+      }
+
+      if (path === '/api/lessons' && method === 'POST') {
+        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
+        const lesson = await request.json();
+        const ownerId = isMasterUser ? 'master_owner' : (userContext?.id || 'master_owner');
+
+        // Prevent regular teachers from overwriting someone else's lesson ID
+        if (lesson.id && !isMasterUser) {
+          const existing = await env.DB.prepare('SELECT teacher_id FROM lessons WHERE id = ?')
+            .bind(lesson.id)
+            .first();
+          if (existing && existing.teacher_id && existing.teacher_id !== ownerId) {
+            return jsonResponse({ error: 'Нельзя перезаписывать чужой урок' }, 403);
           }
         }
 
-        // Master sees all students!
+        lesson.teacher_id = ownerId;
+        const res = await saveLesson(env, lesson);
+        return res.error ? jsonResponse({ error: res.error }, 400) : jsonResponse(res);
+      }
+
+      if (path.startsWith('/api/lessons/') && method === 'DELETE') {
+        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
+        const id = path.split('/')[3];
+
+        if (!isMasterUser) {
+          const existing = await env.DB.prepare('SELECT teacher_id FROM lessons WHERE id = ?')
+            .bind(id)
+            .first();
+          if (existing && existing.teacher_id && existing.teacher_id !== userContext?.id) {
+            return jsonResponse({ error: 'Нельзя удалять чужой урок' }, 403);
+          }
+        }
+
+        const res = await deleteLesson(env, id);
+        return res.error ? jsonResponse({ error: res.error }, 400) : jsonResponse(res);
+      }
+
+      // ---------------------------------------------------------------------
+      // STUDENTS & HOMEWORK
+      // ---------------------------------------------------------------------
+      if (path === '/api/students' && method === 'GET') {
+        if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
+        const allStudents = await getStudentsDirectory(env);
+        const isRegularTeacher = userContext?.role === 'teacher' && !isMasterUser;
+
+        if (isRegularTeacher && userContext?.id) {
+          const allowedNames = await getTeacherStudentNames(env, userContext.id);
+          if (!allowedNames || allowedNames.length === 0) return jsonResponse([]);
+          const nameSet = new Set(allowedNames);
+          return jsonResponse((allStudents || []).filter(s => nameSet.has(s.name)));
+        }
+
         return jsonResponse(allStudents || []);
       }
 
@@ -529,14 +474,13 @@ export default {
         if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
         const lessonId = path.split('/')[3];
 
-        const isRegularTeacher = userContext && userContext.role === 'teacher' && !userContext.isMaster;
-        if (isRegularTeacher && userContext?.id) {
-          try {
-            const lesson = await env.DB.prepare("SELECT teacher_id FROM lessons WHERE id = ?").bind(lessonId).first();
-            if (lesson && lesson.teacher_id && lesson.teacher_id !== userContext.id && lesson.teacher_id !== 'master_owner') {
-              return jsonResponse({ error: 'Доступ запрещен к чужому уроку' }, 403);
-            }
-          } catch (e) {}
+        if (!isMasterUser && userContext?.id) {
+          const lesson = await env.DB.prepare('SELECT teacher_id FROM lessons WHERE id = ?')
+            .bind(lessonId)
+            .first();
+          if (lesson && lesson.teacher_id && lesson.teacher_id !== userContext.id && lesson.teacher_id !== 'master_owner') {
+            return jsonResponse({ error: 'Доступ запрещен к чужому уроку' }, 403);
+          }
         }
 
         const list = await getHomeworkSubmissions(env, lessonId);
@@ -545,11 +489,16 @@ export default {
 
       if (path === '/api/homework/submit' && method === 'POST') {
         const payload = await request.json();
+        if (userContext?.id && !payload.studentId) {
+          payload.studentId = userContext.id;
+        }
         const res = await submitHomework(env, payload);
         return jsonResponse(res);
       }
 
-      // ROOM SESSION ENDPOINTS
+      // ---------------------------------------------------------------------
+      // LIVE CLASSROOM SESSION ENDPOINTS
+      // ---------------------------------------------------------------------
       if (path === '/api/rooms/create' && method === 'POST') {
         if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
         const { lessonId } = await request.json();
@@ -614,13 +563,19 @@ export default {
 
         if (env.DB && blockId) {
           try {
-            await env.DB.prepare(`
-              INSERT INTO room_shared_answers (room_id, block_id, answer_json, updated_at)
-              VALUES (?, ?, ?, cast(strftime('%s','now') as int))
-              ON CONFLICT(room_id, block_id) DO UPDATE SET
-                answer_json = excluded.answer_json,
-                updated_at = excluded.updated_at
-            `).bind(roomId, blockId, JSON.stringify(answer)).run();
+            if (answer === null || answer === undefined) {
+              await env.DB.prepare(
+                'DELETE FROM room_shared_answers WHERE room_id = ? AND block_id = ?'
+              ).bind(roomId, blockId).run();
+            } else {
+              await env.DB.prepare(`
+                INSERT INTO room_shared_answers (room_id, block_id, answer_json, updated_at)
+                VALUES (?, ?, ?, unixepoch())
+                ON CONFLICT(room_id, block_id) DO UPDATE SET
+                  answer_json = excluded.answer_json,
+                  updated_at = excluded.updated_at
+              `).bind(roomId, blockId, JSON.stringify(answer)).run();
+            }
           } catch (e) {
             console.error('Error saving shared answer:', e);
           }
@@ -628,10 +583,6 @@ export default {
 
         const res = await saveStudentAnswer(env, roomId, studentId || 'teacher', blockId, answer);
         return jsonResponse(res || { success: true });
-      }
-
-      if (!path.startsWith('/api/') && env.ASSETS) {
-        return env.ASSETS.fetch(request);
       }
 
       return jsonResponse({ error: 'Endpoint not found: ' + path }, 404);
