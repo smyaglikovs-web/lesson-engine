@@ -1,4 +1,8 @@
 import React, { useState } from 'react';
+import {
+  BookOpen, Users, Star, Layers, PlusCircle, Sparkles,
+  LogOut, Menu, X, Crown, GraduationCap
+} from 'lucide-react';
 
 export const TeacherHeader = ({ view, setView, user, onLogout }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -10,24 +14,35 @@ export const TeacherHeader = ({ view, setView, user, onLogout }) => {
     setMobileMenuOpen(false);
   };
 
+  const navItems = [
+    { id: 'library', label: 'Библиотека', icon: BookOpen },
+    { id: 'students', label: 'Ученики', icon: Users },
+    { id: 'dictionary', label: 'Словарь', icon: Star },
+    { id: 'vocab', label: 'Vocab Trainer', icon: Layers },
+    { id: 'create', label: 'Создать урок', icon: PlusCircle },
+    { id: 'prompts', label: 'AI Промпты', icon: Sparkles }
+  ];
+
   return (
-    <header className="bg-white border-b border-slate-200 sticky top-0 z-50">
-      <div className="max-w-6xl mx-auto px-4 h-16 flex justify-between items-center">
-        {/* LOGO & MASTER BADGE */}
-        <div 
-          className="flex items-center gap-2.5 cursor-pointer select-none" 
+    <header className="bg-white/85 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-50">
+      <div className="max-w-6xl mx-auto px-4 h-16 flex justify-between items-center gap-4">
+        {/* BRAND */}
+        <button
+          type="button"
           onClick={() => handleNavigate('library')}
+          className="flex items-center gap-2.5 cursor-pointer select-none text-left group"
         >
-          <div className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center text-white font-extrabold shadow-sm">
-            L
+          <div className="w-9 h-9 bg-indigo-600 group-hover:bg-indigo-700 rounded-xl flex items-center justify-center text-white shadow-xs transition">
+            <GraduationCap className="w-5 h-5" />
           </div>
           <div>
-            <span className="font-extrabold text-base sm:text-lg text-slate-900 tracking-tight block leading-tight">
+            <span className="font-extrabold text-base text-slate-900 tracking-tight block leading-tight">
               Lesson Engine
             </span>
             {isMaster ? (
-              <span className="text-[10px] font-extrabold text-amber-600 uppercase tracking-wider block">
-                👑 Владелец (Master Access)
+              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-600 uppercase tracking-wider">
+                <Crown className="w-3 h-3" />
+                <span>Master Access</span>
               </span>
             ) : (
               <span className="text-[10px] text-slate-400 font-bold block">
@@ -35,165 +50,87 @@ export const TeacherHeader = ({ view, setView, user, onLogout }) => {
               </span>
             )}
           </div>
-        </div>
+        </button>
 
-        {/* DESKTOP NAVIGATION */}
-        <nav className="hidden md:flex items-center gap-1 text-xs sm:text-sm font-bold">
-          <button 
-            type="button"
-            onClick={() => handleNavigate('library')} 
-            className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
-              view === 'library' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            Библиотека
-          </button>
+        {/* DESKTOP NAV */}
+        <nav className="hidden lg:flex items-center gap-1 text-xs font-bold">
+          {navItems.map(item => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`px-3 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-indigo-50 text-indigo-700 font-extrabold'
+                    : item.id === 'create'
+                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs ml-1'
+                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
 
-          <button 
-            type="button"
-            onClick={() => handleNavigate('students')} 
-            className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
-              view === 'students' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            Ученики
-          </button>
+          <div className="w-px h-5 bg-slate-200 mx-1.5" />
 
-          <button 
+          <button
             type="button"
-            onClick={() => handleNavigate('dictionary')} 
-            className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
-              view === 'dictionary' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-600 hover:bg-slate-50'
-            }`}
+            onClick={onLogout}
+            className="px-2.5 py-2 text-xs text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl font-bold cursor-pointer transition flex items-center gap-1.5"
+            title="Выйти"
           >
-            ⭐ Словарь
-          </button>
-
-          <button 
-            type="button"
-            onClick={() => handleNavigate('vocab')} 
-            className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
-              view === 'vocab' ? 'bg-indigo-600 text-white shadow-2xs font-extrabold' : 'text-indigo-600 hover:bg-indigo-50'
-            }`}
-          >
-            🎴 Vocab Trainer
-          </button>
-
-          <button 
-            type="button"
-            onClick={() => handleNavigate('create')} 
-            className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
-              view === 'create' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            + Создать урок
-          </button>
-
-          <button 
-            type="button"
-            onClick={() => handleNavigate('prompts')} 
-            className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
-              view === 'prompts' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            💡 AI Промпты
-          </button>
-
-          <button 
-            type="button"
-            onClick={onLogout} 
-            className="px-3 py-1.5 text-xs text-slate-400 hover:text-rose-600 font-bold ml-2 cursor-pointer transition"
-          >
-            Выход
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Выход</span>
           </button>
         </nav>
 
-        {/* MOBILE HAMBURGER BUTTON */}
+        {/* MOBILE HAMBURGER */}
         <button
           type="button"
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="md:hidden w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold flex items-center justify-center text-lg transition cursor-pointer"
+          className="lg:hidden w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer"
         >
-          {mobileMenuOpen ? '✕' : '☰'}
+          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
 
       {/* MOBILE DROPDOWN */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-100 bg-white px-4 py-3 space-y-1.5 shadow-lg">
-          <button
-            type="button"
-            onClick={() => handleNavigate('library')}
-            className={`w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-              view === 'library' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>📚 Библиотека уроков</span>
-            {view === 'library' && <span>✓</span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavigate('students')}
-            className={`w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-              view === 'students' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>🧑‍🎓 Ученики и Прогресс</span>
-            {view === 'students' && <span>✓</span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavigate('dictionary')}
-            className={`w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-              view === 'dictionary' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>⭐ Личный словарь</span>
-            {view === 'dictionary' && <span>✓</span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavigate('vocab')}
-            className={`w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-              view === 'vocab' ? 'bg-indigo-600 text-white font-extrabold shadow-xs' : 'text-indigo-600 bg-indigo-50/50 hover:bg-indigo-50'
-            }`}
-          >
-            <span>🎴 Vocab Trainer</span>
-            {view === 'vocab' && <span>✓</span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavigate('create')}
-            className={`w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-              view === 'create' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>✨ Создать новый урок</span>
-            {view === 'create' && <span>✓</span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavigate('prompts')}
-            className={`w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-              view === 'prompts' ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>💡 AI Промпты для учителей</span>
-            {view === 'prompts' && <span>✓</span>}
-          </button>
+        <div className="lg:hidden border-t border-slate-100 bg-white px-4 py-3 space-y-1 shadow-xl animate-fade-in">
+          {navItems.map(item => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
+                  active ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon className="w-4 h-4" />
+                  <span>{item.label}</span>
+                </span>
+                {active && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />}
+              </button>
+            );
+          })}
 
           <div className="pt-2 border-t border-slate-100">
             <button
               type="button"
               onClick={() => { onLogout(); setMobileMenuOpen(false); }}
-              className="w-full text-left px-4 py-2.5 rounded-xl font-bold text-xs text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+              className="w-full text-left px-3.5 py-2.5 rounded-xl font-bold text-xs text-rose-600 hover:bg-rose-50 transition cursor-pointer flex items-center gap-2.5"
             >
-              🚪 Выйти из кабинета
+              <LogOut className="w-4 h-4" />
+              <span>Выйти из кабинета</span>
             </button>
           </div>
         </div>
