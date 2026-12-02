@@ -2,8 +2,12 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { BlockRenderer } from './BlockRenderer.jsx';
 import { triggerConfetti, playVictorySound, playReactionSound } from '../utils/sounds.js';
 import { FloatingWhiteboard } from './FloatingWhiteboard.jsx';
+import { apiFetch, getAuthHeaders } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
+  const { toast, confirm } = useFeedback();
+
   // Navigation Indices
   const [currentSlideIdx, setCurrentSlideIdx] = useState(0);
   const [broadcastSlideIdx, setBroadcastSlideIdx] = useState(0);
@@ -15,21 +19,26 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   const [studentName, setStudentName] = useState('');
   const [hasStarted, setHasStarted] = useState(isTeacher);
 
-  // UNIFIED LIVE ROOM ANSWERS (SHARED CO-OP STATE FOR TEACHER & STUDENT)
+  // Unified Live Co-Op Answers
   const [roomAnswers, setRoomAnswers] = useState({});
   const [isCompleted, setIsCompleted] = useState(false);
   const [finalScore, setFinalScore] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Classroom State Telemetry
+  // Classroom Telemetry
   const [participants, setParticipants] = useState({});
   const [onlineCount, setOnlineCount] = useState(0);
-  const [liveResponses, setLiveResponses] = useState([]);
   const [notepadText, setNotepadText] = useState('');
   const [showNotepad, setShowNotepad] = useState(false);
   const [xpAward, setXpAward] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Live Teacher Feedback & Floating Reactions
+  // Built-in Classroom Timer (Seconds)
+  const [timerSeconds, setTimerSeconds] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [showTimerMenu, setShowTimerMenu] = useState(false);
+
+  // Live Teacher Reactions
   const [floatingReactions, setFloatingReactions] = useState([]);
   const lastReactionIdRef = useRef(0);
 
@@ -37,6 +46,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   const [showWhiteboard, setShowWhiteboard] = useState(false);
   const lastSeenPublishedAtRef = useRef(0);
   const lastResetEpochRef = useRef(0);
+  const lastStateDigestRef = useRef('');
 
   const [whiteboardState, setWhiteboardState] = useState({
     isOpen: false,
@@ -50,13 +60,6 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   });
 
   const debounceTimersRef = useRef({});
-
-  const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem('teacher_jwt') || localStorage.getItem('auth_jwt');
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return headers;
-  }, []);
 
   const isHomeworkMode = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -90,7 +93,38 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   const safeSlideIdx = Math.max(0, Math.min(currentSlideIdx, totalSlides - 1));
   const activeSlide = slides[safeSlideIdx] || { blocks: [] };
   const isSyncNeeded = isTeacher && currentSlideIdx !== broadcastSlideIdx;
+  const progressPct = Math.round(((safeSlideIdx + 1) / Math.max(1, totalSlides)) * 100);
 
+  // Timer Countdown Tick
+  useEffect(() => {
+    if (!timerRunning || timerSeconds <= 0) return;
+    const id = setInterval(() => {
+      setTimerSeconds(prev => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          playReactionSound('👍');
+          toast.info('⏰ Время вышло!');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning, timerSeconds, toast]);
+
+  const startPresetTimer = (mins) => {
+    setTimerSeconds(mins * 60);
+    setTimerRunning(true);
+    setShowTimerMenu(false);
+  };
+
+  const formatTimer = (secs) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  // Student Identity & Local Cache
   useEffect(() => {
     let sId = localStorage.getItem('ls_student_id');
     if (!sId) {
@@ -109,12 +143,13 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     if (savedAnswers) {
       try {
         setRoomAnswers(JSON.parse(savedAnswers));
-      } catch (e) {}
+      } catch {}
     }
   }, [roomId]);
 
+  // Student Heartbeat
   useEffect(() => {
-    if (isTeacher || !roomId || !studentId || !hasStarted) return;
+    if (isTeacher || !roomId || !studentId || !hasStarted || isHomeworkMode) return;
 
     const pingHeartbeat = () => {
       fetch(`/api/rooms/${roomId}/heartbeat`, {
@@ -127,9 +162,9 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     pingHeartbeat();
     const interval = setInterval(pingHeartbeat, 4000);
     return () => clearInterval(interval);
-  }, [roomId, studentId, studentName, isTeacher, hasStarted]);
+  }, [roomId, studentId, studentName, isTeacher, hasStarted, isHomeworkMode]);
 
-  // LIVE CO-OP TELEMETRY POLLING (1 SECOND INTERVAL FOR SNAPPY CO-OP)
+  // Live Co-Op Polling (Diff-checked to prevent unnecessary re-renders)
   useEffect(() => {
     if (!roomId || isHomeworkMode) return;
 
@@ -139,13 +174,26 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         if (!res.ok) return;
         const data = await res.json();
 
+        const digest = JSON.stringify({
+          bp: data.broadcastPage,
+          np: data.notepad,
+          sa: data.sharedAnswers,
+          pt: data.participants,
+          oc: data.onlineCount,
+          wb: data.whiteboard?.publishedAt,
+          rx: data.reaction?.id,
+          re: data.resetEpoch
+        });
+
+        if (digest === lastStateDigestRef.current) return;
+        lastStateDigestRef.current = digest;
+
         setOnlineCount(data.onlineCount || 0);
         setParticipants(data.participants || {});
         setBroadcastSlideIdx(data.broadcastPage ?? 0);
         if (data.notepad !== undefined) setNotepadText(data.notepad);
 
-        // SYNC SHARED ROOM ANSWERS (Teacher & Student see identical matches, choices, and mistakes!)
-        if (data.sharedAnswers && Object.keys(data.sharedAnswers).length > 0) {
+        if (data.sharedAnswers && typeof data.sharedAnswers === 'object') {
           setRoomAnswers(prev => ({
             ...prev,
             ...data.sharedAnswers
@@ -162,6 +210,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
             setIsCompleted(false);
             setCurrentSlideIdx(0);
             localStorage.removeItem(`ls_ans_${roomId}`);
+            toast.info('Преподаватель сбросил ответы урока.');
           }
         }
 
@@ -177,14 +226,14 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         }
 
         // Reaction bubbles
-        if (data.reaction && data.reaction.id && data.reaction.id !== lastReactionIdRef.current) {
+        if (data.reaction?.id && data.reaction.id !== lastReactionIdRef.current) {
           lastReactionIdRef.current = data.reaction.id;
           const emoji = data.reaction.emoji;
           if (emoji) {
             playReactionSound(emoji);
             const newParticles = Array.from({ length: 5 }).map((_, i) => ({
               id: `${data.reaction.id}-${i}-${Math.random()}`,
-              emoji: emoji,
+              emoji,
               left: 50 + (Math.random() * 26 - 13),
               delay: i * 0.12,
               scale: 0.85 + Math.random() * 0.4
@@ -197,39 +246,22 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         }
 
         // Teacher page broadcast
-        if (!isTeacher && !isHomeworkMode && typeof data.broadcastPage === 'number') {
+        if (!isTeacher && typeof data.broadcastPage === 'number') {
           if (data.broadcastPage !== currentSlideIdxRef.current) {
             setCurrentSlideIdx(data.broadcastPage);
             setTimeout(() => window.scrollTo({ top: 0, behavior: 'smooth' }), 150);
           }
         }
-
-        // Teacher responses telemetry
-        if (isTeacher && data.participants) {
-          const stream = [];
-          Object.values(data.participants).forEach(p => {
-            Object.entries(p.answers || {}).forEach(([bId, ans]) => {
-              stream.push({
-                student: p.name,
-                blockId: bId,
-                submitted: ans?.submitted,
-                timestamp: p.lastSeen
-              });
-            });
-          });
-          setLiveResponses(stream.reverse().slice(0, 8));
-        }
-      } catch (e) {}
+      } catch {}
     };
 
     fetchState();
-    const interval = setInterval(fetchState, 1000);
+    const interval = setInterval(fetchState, 1200);
     return () => clearInterval(interval);
-  }, [roomId, isTeacher, isHomeworkMode]);
+  }, [roomId, isTeacher, isHomeworkMode, toast]);
 
-  // LIVE FAST SYNC TO D1
   const syncAnswerToServer = useCallback((blockId, answerVal) => {
-    if (!roomId) return;
+    if (!roomId || isHomeworkMode) return;
 
     if (debounceTimersRef.current[blockId]) {
       clearTimeout(debounceTimersRef.current[blockId]);
@@ -246,18 +278,19 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         })
       }).catch(() => {});
     }, 180);
-  }, [roomId, studentId, isTeacher, getAuthHeaders]);
+  }, [roomId, studentId, isTeacher, isHomeworkMode]);
 
-  // UNIFIED ANSWER HANDLER (WORKS FOR TEACHER AND STUDENT IDENTICALLY)
   const handleAnswerChange = (blockId, newVal) => {
     setRoomAnswers(prev => {
-      const updated = newVal === null || newVal === undefined 
-        ? { ...prev } 
-        : { ...prev, [blockId]: newVal };
-      if (newVal === null || newVal === undefined) delete updated[blockId];
+      const updated = { ...prev };
+      if (newVal === null || newVal === undefined) {
+        delete updated[blockId];
+      } else {
+        updated[blockId] = newVal;
+      }
       try {
         localStorage.setItem(`ls_ans_${roomId}`, JSON.stringify(updated));
-      } catch (e) {}
+      } catch {}
       return updated;
     });
 
@@ -268,16 +301,15 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     if (!isTeacher || !roomId) return;
     setBroadcastSlideIdx(targetIdx);
     try {
-      await fetch(`/api/rooms/${roomId}/broadcast`, {
+      await apiFetch(`/api/rooms/${roomId}/broadcast`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify({
           broadcastPage: targetIdx,
           teacherPage: targetIdx,
           notepad: notepadText
         })
       });
-    } catch (e) {}
+    } catch {}
   };
 
   const handleSendReaction = async (emoji) => {
@@ -292,7 +324,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
 
     const newParticles = Array.from({ length: 4 }).map((_, i) => ({
       id: `${reactionPayload.id}-${i}-${Math.random()}`,
-      emoji: emoji,
+      emoji,
       left: 50 + (Math.random() * 20 - 10),
       delay: i * 0.12,
       scale: 0.9 + Math.random() * 0.3
@@ -303,63 +335,80 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     }, 3200);
 
     try {
-      await fetch(`/api/rooms/${roomId}/broadcast`, {
+      await apiFetch(`/api/rooms/${roomId}/broadcast`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ reaction: reactionPayload })
       });
-    } catch (e) {}
+    } catch {}
   };
 
   const handleUpdateWhiteboard = async (updated) => {
     setWhiteboardState(updated);
     if (!isTeacher || !roomId) return;
     try {
-      await fetch(`/api/rooms/${roomId}/broadcast`, {
+      await apiFetch(`/api/rooms/${roomId}/broadcast`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ whiteboard: updated })
       });
-    } catch (e) {}
+    } catch (e) {
+      toast.error('Не удалось отправить заметку ученику');
+    }
   };
 
-  const handleStartSession = () => {
+  const handleStartSession = (e) => {
+    if (e) e.preventDefault();
     if (!studentName.trim()) return;
     setHasStarted(true);
     localStorage.setItem(`ls_name_${roomId}`, studentName.trim());
     localStorage.setItem('ls_student_name', studentName.trim());
   };
 
-  const handleCopyStudentLink = () => {
+  const handleCopyStudentLink = async () => {
     const url = `${window.location.origin}/?room=${roomId}&role=student`;
-    navigator.clipboard.writeText(url);
-    alert('🔗 Ссылка для учеников скопирована в буфер обмена!');
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Ссылка для учеников скопирована!');
+    } catch {
+      toast.info(url);
+    }
   };
 
   const handleSaveNotepad = async () => {
     if (!isTeacher || !roomId) return;
     try {
-      await fetch(`/api/rooms/${roomId}/broadcast`, {
+      await apiFetch(`/api/rooms/${roomId}/broadcast`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ notepad: notepadText })
       });
-    } catch (e) {}
+      toast.success('Заметки сохранены на доске');
+    } catch {
+      toast.error('Ошибка сохранения заметок');
+    }
   };
 
   const handleResetRoom = async () => {
-    if (!confirm('Сбросить все ответы и вернуть урок к 1-му слайду для всех участников?')) return;
+    const ok = await confirm({
+      title: 'Сбросить прогресс класса?',
+      message: 'Все ответы будут очищены, а слайд вернётся к №1 для всех участников.',
+      confirmText: 'Сбросить всё',
+      danger: true
+    });
+    if (!ok) return;
+
     setRoomAnswers({});
     setCurrentSlideIdx(0);
     setBroadcastSlideIdx(0);
     setIsCompleted(false);
     setFinalScore(null);
     localStorage.removeItem(`ls_ans_${roomId}`);
+
     if (isTeacher) {
-      await fetch(`/api/rooms/${roomId}/reset`, { 
-        method: 'POST',
-        headers: getAuthHeaders()
-      }).catch(() => {});
+      try {
+        await apiFetch(`/api/rooms/${roomId}/reset`, { method: 'POST' });
+        toast.success('Комната сброшена');
+      } catch {
+        toast.error('Ошибка сброса комнаты');
+      }
     }
   };
 
@@ -369,30 +418,34 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
       return;
     }
 
-    if (!confirm('Вы уверены, что хотите сдать работу?')) return;
+    const ok = await confirm({
+      title: 'Сдать работу?',
+      message: 'Ваши ответы будут проверены и отправлены преподавателю.',
+      confirmText: 'Сдать ➔'
+    });
+    if (!ok) return;
 
+    setSubmitting(true);
     try {
-      const res = await fetch('/api/homework/submit', {
+      const data = await apiFetch('/api/homework/submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           lessonId: activeLesson?.id || roomId,
+          studentId,
           studentName: studentName || 'Student',
           answers: roomAnswers
         })
       });
-      const data = await res.json();
-      if (res.ok) {
-        playVictorySound();
-        triggerConfetti();
-        if (data.score !== undefined) {
-          setFinalScore(data);
-        }
-        setIsCompleted(true);
-        localStorage.removeItem(`ls_ans_${roomId}`);
-      }
+      playVictorySound();
+      triggerConfetti();
+      if (data.score !== undefined) setFinalScore(data);
+      setIsCompleted(true);
+      localStorage.removeItem(`ls_ans_${roomId}`);
+      toast.success('Работа успешно сдана!');
     } catch (e) {
-      alert('Ошибка при отправке работы');
+      toast.error(e.message || 'Ошибка при отправке работы');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -403,33 +456,26 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           type="button"
           onClick={() => handleBringEveryoneHere(safeSlideIdx)}
           className={`w-full py-3 px-4 rounded-2xl font-extrabold text-xs transition flex items-center justify-center gap-2 shadow-xs cursor-pointer ${
-            isSyncNeeded 
-              ? 'bg-amber-500 hover:bg-amber-600 text-white animate-pulse' 
+            isSyncNeeded
+              ? 'bg-amber-500 hover:bg-amber-600 text-white animate-pulse'
               : 'bg-indigo-600 hover:bg-indigo-700 text-white'
           }`}
-          title="Синхронизировать всех учеников на текущий слайд"
         >
-          <span>🚀</span>
-          <span>{isSyncNeeded ? `Всех на Слайд #${safeSlideIdx + 1}` : 'Все на этом слайде ✓'}</span>
+          <span>{isSyncNeeded ? '🚀' : '✓'}</span>
+          <span>{isSyncNeeded ? `Всех на Слайд #${safeSlideIdx + 1}` : 'Ученики на этом слайде'}</span>
         </button>
 
+        {/* SLIDES LIST */}
         <div className="space-y-2">
           <div className="flex justify-between items-center text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
             <span>Слайды ({totalSlides})</span>
-            <span>Слайд {safeSlideIdx + 1}</span>
+            <span>{safeSlideIdx + 1} / {totalSlides}</span>
           </div>
 
-          <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+          <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
             {slides.map((s, idx) => {
               const isTeacherViewing = safeSlideIdx === idx;
               const isBroadcast = broadcastSlideIdx === idx;
-
-              let btnStyle = "w-full text-left p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ";
-              if (isTeacherViewing) {
-                btnStyle += "bg-indigo-50 border border-indigo-200 text-indigo-900 shadow-2xs";
-              } else {
-                btnStyle += "bg-slate-50 border border-transparent text-slate-600 hover:bg-slate-100";
-              }
 
               return (
                 <button
@@ -439,11 +485,15 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     setCurrentSlideIdx(idx);
                     setSidebarOpen(false);
                   }}
-                  className={btnStyle}
+                  className={`w-full text-left p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer border ${
+                    isTeacherViewing
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-900 shadow-2xs'
+                      : 'bg-slate-50 border-transparent text-slate-600 hover:bg-slate-100'
+                  }`}
                 >
-                  <span className="truncate max-w-[170px]">#{idx + 1} {s.title}</span>
+                  <span className="truncate max-w-[175px]">#{idx + 1} {s.title}</span>
                   {isBroadcast && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" title="Ученики видят этот слайд"></span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Активный слайд у учеников" />
                   )}
                 </button>
               );
@@ -451,10 +501,11 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           </div>
         </div>
 
-        <div className="space-y-2.5 pt-2 border-t border-slate-100">
+        {/* STUDENTS LIST */}
+        <div className="space-y-2.5 pt-3 border-t border-slate-100">
           <div className="flex justify-between items-center text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
             <span>Ученики ({onlineCount})</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
           </div>
 
           <button
@@ -465,14 +516,16 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
             🔗 Скопировать ссылку
           </button>
 
-          <div className="max-h-28 overflow-y-auto space-y-1">
+          <div className="max-h-32 overflow-y-auto space-y-1">
             {Object.keys(participants).length === 0 ? (
               <p className="text-[11px] text-slate-400 italic">Ожидание подключения...</p>
             ) : (
               Object.values(participants).map(p => (
-                <div key={p.id} className="flex items-center justify-between text-xs py-1 px-2 bg-slate-50 rounded-lg">
-                  <span className="font-bold text-slate-700 truncate max-w-[120px]">{p.name}</span>
-                  <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${p.isOnline ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'}`}>
+                <div key={p.id} className="flex items-center justify-between text-xs py-1.5 px-2.5 bg-slate-50 rounded-xl">
+                  <span className="font-bold text-slate-700 truncate max-w-[125px]">{p.name}</span>
+                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                    p.isOnline ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'
+                  }`}>
                     {p.isOnline ? 'Онлайн' : 'Офлайн'}
                   </span>
                 </div>
@@ -486,14 +539,14 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         <button
           type="button"
           onClick={() => { setShowNotepad(!showNotepad); setSidebarOpen(false); }}
-          className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition"
         >
           📝 Заметки
         </button>
         <button
           type="button"
           onClick={handleResetRoom}
-          className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold cursor-pointer"
+          className="px-3 py-2.5 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold cursor-pointer transition"
           title="Сбросить все ответы"
         >
           🔄
@@ -503,7 +556,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col font-sans w-full max-w-full overflow-x-hidden relative">
+    <div className="min-h-screen bg-calm-canvas flex flex-col font-sans w-full max-w-full overflow-x-hidden relative">
       <style>{`
         @keyframes floatUp {
           0% { transform: translateY(0) scale(0.6); opacity: 0; }
@@ -513,6 +566,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         }
       `}</style>
 
+      {/* FLOATING REACTION PARTICLES */}
       {floatingReactions.map(p => (
         <div
           key={p.id}
@@ -528,6 +582,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         </div>
       ))}
 
+      {/* SYNCHRONIZED WHITEBOARD */}
       {showWhiteboard && (
         <FloatingWhiteboard
           isTeacher={isTeacher}
@@ -537,46 +592,45 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         />
       )}
 
+      {/* STUDENT GUEST ENTRY MODAL */}
       {!hasStarted && !isTeacher && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white p-8 rounded-3xl max-w-md w-full text-center space-y-5 shadow-2xl border border-slate-100">
+        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleStartSession} className="bg-white p-8 rounded-3xl max-w-md w-full text-center space-y-5 shadow-2xl border border-slate-100 animate-slide-up">
             <div className="w-14 h-14 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto text-2xl font-bold">
               👋
             </div>
             <div>
               <h3 className="text-2xl font-extrabold text-slate-900">{activeLesson.title}</h3>
-              <p className="text-slate-500 text-xs mt-1">Введите ваше имя для входа в класс:</p>
+              <p className="text-slate-500 text-xs mt-1">Введите ваше имя для входа в урок:</p>
             </div>
             <input
+              autoFocus
               type="text"
               value={studentName}
               onChange={e => setStudentName(e.target.value)}
               placeholder="Ваше имя..."
-              className="w-full px-4 py-3 border border-slate-300 rounded-2xl text-center font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white rounded-2xl text-center font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
-              type="button"
+              type="submit"
               disabled={!studentName.trim()}
-              onClick={handleStartSession}
               className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-sm transition shadow-md disabled:opacity-40 cursor-pointer"
             >
               Войти в урок ➔
             </button>
-          </div>
+          </form>
         </div>
       )}
 
+      {/* MOBILE TEACHER SIDEBAR DRAWER */}
       {isTeacher && sidebarOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
-          <div 
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" 
-            onClick={() => setSidebarOpen(false)} 
-          />
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" onClick={() => setSidebarOpen(false)} />
           <aside className="relative w-4/5 max-w-xs bg-white h-full p-5 flex flex-col justify-between shadow-2xl overflow-y-auto space-y-6 z-10">
             <div className="flex justify-between items-center pb-2 border-b border-slate-100">
               <span className="font-extrabold text-sm text-slate-900">👨‍🏫 Панель Учителя</span>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={() => setSidebarOpen(false)}
                 className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
               >
@@ -589,16 +643,18 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
       )}
 
       {isCompleted ? (
-        <div className="max-w-lg mx-auto my-auto p-10 bg-white rounded-3xl border text-center shadow-xl space-y-4 m-4">
+        <div className="max-w-lg mx-auto my-auto p-8 sm:p-10 bg-white rounded-3xl border border-slate-200 text-center shadow-xl space-y-4 m-4 animate-slide-up">
           <div className="text-6xl animate-bounce">🎉</div>
           <h2 className="text-3xl font-extrabold text-slate-900">Отличная работа!</h2>
           <p className="text-slate-600 text-sm font-medium">Ваши ответы сохранены и отправлены преподавателю.</p>
-          
-          <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl my-4 text-center">
-            <p className="text-emerald-800 font-bold text-sm">Выполнено заданий: {Object.keys(roomAnswers).length}</p>
+
+          <div className="bg-emerald-50 border border-emerald-200 p-5 rounded-2xl my-4 text-center space-y-1">
+            <p className="text-emerald-800 font-bold text-xs uppercase tracking-wider">
+              Выполнено блоков: {Object.keys(roomAnswers).length}
+            </p>
             {finalScore?.score !== undefined && (
-              <p className="text-2xl font-extrabold text-emerald-600 mt-2">
-                Балл: {finalScore.score} / {finalScore.total_questions || '-'}
+              <p className="text-3xl font-extrabold text-emerald-600 mt-1">
+                {finalScore.score} / {finalScore.total_questions || '-'} pts ({finalScore.percentage ?? 0}%)
               </p>
             )}
           </div>
@@ -623,57 +679,132 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
       ) : (
         <div className="flex-1 flex flex-col md:flex-row min-h-screen w-full min-w-0">
           {isTeacher && (
-            <aside className="hidden md:flex w-72 bg-white border-r border-slate-200 p-5 flex-col justify-between shrink-0 space-y-6">
+            <aside className="hidden md:flex w-72 bg-white border-r border-slate-200/90 p-5 flex-col justify-between shrink-0 space-y-6">
               {renderSidebarContent()}
             </aside>
           )}
 
-          <main className="flex-1 flex flex-col justify-between p-3 sm:p-6 md:p-8 max-w-4xl mx-auto w-full min-w-0 pb-20 sm:pb-24">
-            <div className="space-y-4 sm:space-y-6 min-w-0">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-xs gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    {isTeacher && (
+          <main className="flex-1 flex flex-col justify-between p-3 sm:p-6 md:p-8 max-w-4xl mx-auto w-full min-w-0 pb-24">
+            <div className="space-y-4 sm:space-y-5 min-w-0">
+
+              {/* MODERN CALM ROOM HEADER WITH PROGRESS BAR & TIMER */}
+              <div className="bg-white/95 backdrop-blur-sm rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden">
+                <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      {isTeacher && (
+                        <button
+                          type="button"
+                          onClick={() => setSidebarOpen(true)}
+                          className="md:hidden px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-xl cursor-pointer shrink-0"
+                        >
+                          ☰
+                        </button>
+                      )}
+                      <h2 className="text-base sm:text-xl font-extrabold text-slate-900 leading-snug truncate">
+                        {activeLesson.title}
+                      </h2>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] sm:text-xs text-slate-400 font-medium mt-0.5">
+                      <span>{isTeacher ? '👨‍🏫 Преподаватель' : `🧑‍🎓 ${studentName || 'Гость'}`}</span>
+                      <span>&bull;</span>
+                      <span className="text-indigo-600 font-bold">Слайд {safeSlideIdx + 1} из {totalSlides}</span>
+                      {!isHomeworkMode && (
+                        <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          Live
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* TIMER + ACTIONS */}
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center flex-wrap">
+                    {/* CLASSROOM TIMER PILL */}
+                    <div className="relative">
                       <button
                         type="button"
-                        onClick={() => setSidebarOpen(true)}
-                        className="md:hidden px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-xl flex items-center gap-1 cursor-pointer shrink-0"
+                        onClick={() => {
+                          if (timerSeconds > 0) setTimerRunning(!timerRunning);
+                          else setShowTimerMenu(!showTimerMenu);
+                        }}
+                        className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer ${
+                          timerRunning
+                            ? 'bg-amber-50 border-amber-300 text-amber-800'
+                            : timerSeconds > 0
+                            ? 'bg-slate-100 border-slate-200 text-slate-700'
+                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
+                        }`}
+                        title="Таймер для заданий"
                       >
-                        <span>☰</span>
+                        <span>⏱️</span>
+                        <span>{timerSeconds > 0 ? formatTimer(timerSeconds) : 'Таймер'}</span>
                       </button>
-                    )}
-                    <h2 className="text-base sm:text-xl font-extrabold text-slate-900 leading-snug truncate">
-                      {activeLesson.title}
-                    </h2>
+
+                      {showTimerMenu && (
+                        <div className="absolute right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 flex gap-1 z-40 animate-fade-in">
+                          {[1, 2, 3, 5].map(m => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => startPresetTimer(m)}
+                              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 rounded-xl text-xs font-extrabold cursor-pointer transition"
+                            >
+                              {m}m
+                            </button>
+                          ))}
+                          {timerSeconds > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => { setTimerSeconds(0); setTimerRunning(false); setShowTimerMenu(false); }}
+                              className="px-2 py-1.5 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleFinish}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold rounded-xl cursor-pointer shadow-xs transition disabled:opacity-50"
+                    >
+                      {isTeacher ? '🏁 Завершить' : submitting ? '⌛ Отправка...' : '🏁 Сдать работу'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onExitRoom}
+                      className="px-3 py-2 border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-bold rounded-xl cursor-pointer transition"
+                    >
+                      Выйти
+                    </button>
                   </div>
-                  <p className="text-[11px] sm:text-xs text-slate-400 font-medium truncate mt-0.5">
-                    {isTeacher ? '👨‍🏫 Преподаватель (Синхронизация активна 🟢)' : `🧑‍🎓 ${studentName || 'Гость'}`} &bull; Слайд {safeSlideIdx + 1} из {totalSlides}
-                  </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  <button
-                    type="button"
-                    onClick={handleFinish}
-                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold rounded-xl cursor-pointer shadow-md transition"
-                  >
-                    {isTeacher ? '🏁 Завершить' : '🏁 Сдать работу'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onExitRoom}
-                    className="px-3 sm:px-4 py-2.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition"
-                  >
-                    ✕ Выйти
-                  </button>
+                {/* SLEEK SLIDE PROGRESS LINE */}
+                <div className="h-1 w-full bg-slate-100">
+                  <div
+                    className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 transition-all duration-300"
+                    style={{ width: `${progressPct}%` }}
+                  />
                 </div>
               </div>
 
+              {/* TEACHER NOTEPAD DRAWER */}
               {isTeacher && showNotepad && (
                 <div className="bg-amber-50/90 border border-amber-200 p-4 rounded-2xl space-y-2 shadow-xs animate-fade-in">
                   <div className="flex justify-between items-center">
                     <span className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">📝 Доска заметок</span>
-                    <button type="button" onClick={handleSaveNotepad} className="px-3 py-1 bg-amber-600 text-white rounded-lg text-xs font-bold cursor-pointer">Сохранить</button>
+                    <button
+                      type="button"
+                      onClick={handleSaveNotepad}
+                      className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer transition"
+                    >
+                      Сохранить
+                    </button>
                   </div>
                   <textarea
                     rows="3"
@@ -681,12 +812,12 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     onChange={e => setNotepadText(e.target.value)}
                     placeholder="Записывайте новые фразы, исправления ошибок..."
                     className="w-full p-2.5 bg-white border border-amber-300 rounded-xl text-xs font-mono text-slate-800 outline-none"
-                  ></textarea>
+                  />
                 </div>
               )}
 
-              {/* SHARED COLLABORATIVE CANVAS: ALL BLOCKS USE UNIFIED roomAnswers */}
-              <div className="bg-white p-4 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6 min-h-[350px] w-full min-w-0 overflow-x-hidden">
+              {/* MAIN LESSON CONTENT STAGE */}
+              <div className="bg-white p-4 sm:p-8 rounded-3xl border border-slate-200/90 shadow-soft space-y-6 min-h-[350px] w-full min-w-0 overflow-x-hidden">
                 {activeSlide.blocks.length === 0 ? (
                   <div className="text-center py-20 text-slate-400">
                     <span className="text-4xl block mb-2">📄</span>
@@ -709,21 +840,22 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
               </div>
 
               {isTeacher && (
-                <div className="bg-indigo-50/70 p-3.5 sm:p-4 rounded-2xl border border-indigo-100 flex items-center justify-between">
+                <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-2xs">
                   <div className="flex items-center gap-2">
                     <span className="text-lg">⭐</span>
-                    <span className="text-xs font-bold text-indigo-950">Наградить баллами XP:</span>
+                    <span className="text-xs font-bold text-slate-700">Наградить баллами XP:</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setXpAward(Math.max(0, xpAward - 1))} className="w-7 h-7 bg-white border rounded-lg font-bold cursor-pointer">-</button>
-                    <span className="font-extrabold text-sm px-1.5 text-indigo-700">{xpAward} XP</span>
-                    <button type="button" onClick={() => setXpAward(xpAward + 1)} className="w-7 h-7 bg-white border rounded-lg font-bold cursor-pointer">+</button>
+                    <button type="button" onClick={() => setXpAward(Math.max(0, xpAward - 1))} className="w-7 h-7 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg font-bold cursor-pointer">-</button>
+                    <span className="font-extrabold text-sm px-2 text-indigo-700">{xpAward} XP</span>
+                    <button type="button" onClick={() => setXpAward(xpAward + 1)} className="w-7 h-7 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg font-bold cursor-pointer">+</button>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="flex justify-between items-center pt-6 pb-2">
+            {/* BOTTOM SLIDE NAVIGATION */}
+            <div className="flex justify-between items-center pt-6 pb-2 gap-3">
               <button
                 type="button"
                 disabled={safeSlideIdx === 0}
@@ -736,6 +868,27 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
               >
                 ← Назад
               </button>
+
+              {/* SLIDE DOTS */}
+              <div className="hidden sm:flex items-center gap-1.5">
+                {slides.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={!isTeacher && !isHomeworkMode}
+                    onClick={() => {
+                      if (!isTeacher && !isHomeworkMode) return;
+                      setCurrentSlideIdx(idx);
+                      if (isTeacher) handleBringEveryoneHere(idx);
+                    }}
+                    className={`h-2 rounded-full transition-all ${
+                      idx === safeSlideIdx
+                        ? 'w-6 bg-indigo-600'
+                        : 'w-2 bg-slate-300 hover:bg-slate-400'
+                    }`}
+                  />
+                ))}
+              </div>
 
               <button
                 type="button"
@@ -754,40 +907,23 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         </div>
       )}
 
+      {/* TEACHER FLOATING LIVE REACTION & WHITEBOARD BAR */}
       {isTeacher && hasStarted && (
         <div className="fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-200/90 shadow-2xl flex items-center gap-1.5 select-none animate-fade-in">
           <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-1.5 hidden sm:inline">
             Реакция:
           </span>
 
-          <button
-            type="button"
-            onClick={() => handleSendReaction('👍')}
-            className="w-9 h-9 rounded-full bg-slate-50 hover:bg-indigo-50 hover:scale-115 active:scale-95 transition text-lg flex items-center justify-center cursor-pointer shadow-2xs border border-slate-200/70"
-          >
-            👍
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSendReaction('❤️')}
-            className="w-9 h-9 rounded-full bg-slate-50 hover:bg-rose-50 hover:scale-115 active:scale-95 transition text-lg flex items-center justify-center cursor-pointer shadow-2xs border border-slate-200/70"
-          >
-            ❤️
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSendReaction('❓')}
-            className="w-9 h-9 rounded-full bg-slate-50 hover:bg-amber-50 hover:scale-115 active:scale-95 transition text-lg flex items-center justify-center cursor-pointer shadow-2xs border border-slate-200/70"
-          >
-            ❓
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSendReaction('❌')}
-            className="w-9 h-9 rounded-full bg-slate-50 hover:bg-rose-50 hover:scale-115 active:scale-95 transition text-lg flex items-center justify-center cursor-pointer shadow-2xs border border-slate-200/70"
-          >
-            ❌
-          </button>
+          {['👍', '❤️', '❓', '❌'].map(emoji => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => handleSendReaction(emoji)}
+              className="w-9 h-9 rounded-full bg-slate-50 hover:bg-indigo-50 hover:scale-110 active:scale-95 transition text-lg flex items-center justify-center cursor-pointer shadow-2xs border border-slate-200/70"
+            >
+              {emoji}
+            </button>
+          ))}
 
           <div className="w-px h-5 bg-slate-200 mx-1" />
 
