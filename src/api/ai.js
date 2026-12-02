@@ -608,16 +608,29 @@ Convert the provided textbook document/test paper (or scanned images) into a com
   };
 }
 
+// ---------------------------------------------------------------------------
+// STUDIO-QUALITY DEEPGRAM AURA-2 / AURA-1 TTS WITH { returnRawResponse: true }
+// ---------------------------------------------------------------------------
 async function runDeepgramTts(env, model, text, speaker) {
   const resp = await promiseWithTimeout(
-    env.AI.run(model, { text: text.slice(0, 1800), speaker }),
-    12000,
+    env.AI.run(
+      model,
+      { text: text.slice(0, 1800), speaker },
+      { returnRawResponse: true }
+    ),
+    15000,
     `${model} timeout`
   );
   if (!resp) return '';
 
   let bytes = null;
-  if (resp instanceof Response || typeof resp.arrayBuffer === 'function') {
+  if (resp instanceof Response) {
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`${model} HTTP ${resp.status}: ${errText.slice(0, 120)}`);
+    }
+    bytes = new Uint8Array(await resp.arrayBuffer());
+  } else if (typeof resp.arrayBuffer === 'function') {
     bytes = new Uint8Array(await resp.arrayBuffer());
   } else if (resp instanceof ReadableStream) {
     bytes = new Uint8Array(await new Response(resp).arrayBuffer());
@@ -643,13 +656,14 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
     ]) {
       try {
         const audioUrl = await runDeepgramTts(env, model, cleanText, speaker);
-        if (audioUrl) return { success: true, audioUrl };
+        if (audioUrl) return { success: true, audioUrl, engine: model };
       } catch (err) {
         console.error(`${model} TTS notice:`, err.message);
       }
     }
   }
 
+  // Emergency fallback only if Cloudflare daily neuron quota is exhausted
   try {
     const words = cleanText.split(/\s+/);
     const chunks = [];
@@ -686,7 +700,7 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
         merged.set(b, offset);
         offset += b.length;
       }
-      return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(merged)}` };
+      return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(merged)}`, engine: 'fallback' };
     }
   } catch {}
 
