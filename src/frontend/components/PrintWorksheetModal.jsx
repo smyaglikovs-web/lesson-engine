@@ -1,5 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { normalizeBlockType } from './BlockRenderer.jsx';
+import { getAuthHeaders } from '../utils/api.js';
+
+function seededShuffle(arr) {
+  const res = [...arr];
+  for (let i = res.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [res[i], res[j]] = [res[j], res[i]];
+  }
+  return res;
+}
 
 export const PrintWorksheetModal = ({ lesson, onClose }) => {
   const [fullLesson, setFullLesson] = useState(lesson?.pages ? lesson : null);
@@ -10,41 +20,50 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
   useEffect(() => {
     if (!lesson?.pages && lesson?.id) {
       setLoading(true);
-      fetch(`/api/lessons/${lesson.id}`)
-        .then(res => res.json())
+      fetch(`/api/lessons/${lesson.id}`, { headers: getAuthHeaders() })
+        .then(res => res.ok ? res.json() : null)
         .then(data => {
-          setFullLesson(data);
+          if (data) setFullLesson(data);
           setLoading(false);
         })
         .catch(() => setLoading(false));
     }
   }, [lesson]);
 
-  const handlePrint = () => {
-    window.print();
-  };
-
   const activeLesson = fullLesson || lesson || {};
   const pages = activeLesson.pages || [{ blocks: [] }];
+  const allBlocks = useMemo(() => pages.flatMap(p => p.blocks || []), [pages]);
 
-  // Flatten blocks across all pages
-  const allBlocks = pages.flatMap(p => p.blocks || []);
+  // Pre-compute deterministic shuffles once per lesson so toggling QR/Notes checkboxes never reshuffles the sheet
+  const shuffledLookups = useMemo(() => {
+    const map = {};
+    allBlocks.forEach((block, idx) => {
+      const type = normalizeBlockType(block.type);
+      if (type === 'matching' && Array.isArray(block.pairs)) {
+        map[idx] = seededShuffle(block.pairs.map(p => p.right));
+      } else if (type === 'sentence_reorder') {
+        const sentences = Array.isArray(block.sentences) && block.sentences.length > 0
+          ? block.sentences
+          : (block.sentence ? [block.sentence] : []);
+        map[idx] = sentences.map(sent => seededShuffle(String(sent).split(/\s+/)));
+      }
+    });
+    return map;
+  }, [activeLesson.id, allBlocks.length]);
+
+  const handlePrint = () => window.print();
 
   const renderPrintBlock = (block, idx) => {
     const type = normalizeBlockType(block.type);
 
-    // 1. HEADING
     if (type === 'heading') {
       return (
         <div key={idx} className="print-card border-b-2 border-slate-900 pb-1 mt-6 mb-3">
-          <h3 className="text-xl font-extrabold text-slate-900 uppercase tracking-tight">
-            {block.text}
-          </h3>
+          <h3 className="text-xl font-extrabold text-slate-900 uppercase tracking-tight">{block.text}</h3>
         </div>
       );
     }
 
-    // 2. READING TEXT / PASSAGE
     if (type === 'text') {
       return (
         <div key={idx} className="print-card my-4 text-slate-800 text-sm leading-relaxed font-serif whitespace-pre-line bg-slate-50 p-4 rounded-xl border border-slate-300">
@@ -53,7 +72,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 3. FLASHCARDS (PRINTABLE VOCABULARY TABLE)
     if (type === 'flashcards') {
       const cards = Array.isArray(block.cards) ? block.cards : [];
       if (cards.length === 0) return null;
@@ -85,9 +103,8 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 4. MULTIPLE CHOICE / QUIZ (PAPER CHECKBOXES)
     if (type === 'multiple_choice') {
-      const options = Array.isArray(block.options) 
+      const options = Array.isArray(block.options)
         ? block.options.map(o => typeof o === 'object' && o !== null ? (o.text || o.option || JSON.stringify(o)) : String(o))
         : ['Option A', 'Option B'];
 
@@ -111,7 +128,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 5. GAP FILL (BLANK HANDWRITING UNDERLINES)
     if (type === 'gap_fill') {
       const rawText = block.text || '';
       const lines = rawText.split('\n').filter(l => l.trim().length > 0);
@@ -140,7 +156,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 6. GAP FILL BANK (WORD BANK IN A BOX + UNDERLINE SENTENCES)
     if (type === 'gap_fill_bank') {
       const rawParts = (block.text || '').split(/\[(.*?)\]/);
       const answers = rawParts.filter((_, i) => i % 2 === 1).map(w => w.trim()).filter(Boolean);
@@ -152,16 +167,11 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
           <p className="font-extrabold text-xs text-slate-900 uppercase">
             🧩 {block.instruction || 'Fill the gaps using words from the bank:'}
           </p>
-          
-          {/* WORD BANK CONTAINER */}
           <div className="p-2.5 bg-slate-100 border border-slate-300 rounded-lg flex flex-wrap gap-2 text-xs font-bold font-mono">
             {allWordPool.map((w, wi) => (
-              <span key={wi} className="px-2.5 py-0.5 bg-white border border-slate-300 rounded-md">
-                {w}
-              </span>
+              <span key={wi} className="px-2.5 py-0.5 bg-white border border-slate-300 rounded-md">{w}</span>
             ))}
           </div>
-
           <div className="text-xs sm:text-sm font-serif leading-loose pt-1">
             {rawParts.map((seg, si) => {
               if (si % 2 === 1) {
@@ -174,12 +184,10 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 7. MATCHING (TWO PRINTABLE COLUMNS WITH CONNECTING DOTS)
     if (type === 'matching') {
       const pairs = Array.isArray(block.pairs) ? block.pairs : [];
       if (pairs.length === 0) return null;
-
-      const shuffledRights = [...pairs].map(p => p.right).sort(() => 0.5 - Math.random());
+      const shuffledRights = shuffledLookups[idx] || pairs.map(p => p.right);
 
       return (
         <div key={idx} className="print-card my-5 p-4 border border-slate-300 rounded-xl space-y-3">
@@ -191,14 +199,14 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
               {pairs.map((p, pi) => (
                 <div key={pi} className="p-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between font-bold text-slate-800">
                   <span>{pi + 1}. {p.left}</span>
-                  <span className="w-2.5 h-2.5 rounded-full border-2 border-slate-700 inline-block"></span>
+                  <span className="w-2.5 h-2.5 rounded-full border-2 border-slate-700 inline-block" />
                 </div>
               ))}
             </div>
             <div className="space-y-2">
               {shuffledRights.map((rText, ri) => (
                 <div key={ri} className="p-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between font-medium text-slate-700">
-                  <span className="w-2.5 h-2.5 rounded-full border-2 border-slate-700 inline-block mr-2"></span>
+                  <span className="w-2.5 h-2.5 rounded-full border-2 border-slate-700 inline-block mr-2" />
                   <span className="flex-1 text-right">{rText}</span>
                 </div>
               ))}
@@ -208,11 +216,11 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 8. SENTENCE REORDER (UNSCRAMBLE WORDS + WRITING LINE)
     if (type === 'sentence_reorder') {
-      const sentences = Array.isArray(block.sentences) && block.sentences.length > 0 
-        ? block.sentences 
+      const sentences = Array.isArray(block.sentences) && block.sentences.length > 0
+        ? block.sentences
         : (block.sentence ? [block.sentence] : []);
+      const shuffledSets = shuffledLookups[idx] || sentences.map(s => s.split(/\s+/));
 
       return (
         <div key={idx} className="print-card my-5 p-4 border border-slate-300 rounded-xl space-y-3">
@@ -220,30 +228,24 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             🔤 {block.instruction || 'Put the words in order to form correct sentences:'}
           </p>
           <div className="space-y-4 text-xs">
-            {sentences.map((sent, si) => {
-              const shuffledWords = sent.split(/\s+/).sort(() => 0.5 - Math.random());
-              return (
-                <div key={si} className="space-y-1.5">
-                  <div className="flex flex-wrap gap-1.5 font-bold font-mono">
-                    <span className="text-slate-400 font-sans mr-1">{si + 1}.</span>
-                    {shuffledWords.map((w, wi) => (
-                      <span key={wi} className="px-2 py-0.5 bg-slate-100 border border-slate-300 rounded-md">
-                        {w}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="border-b border-slate-800 pt-3 pb-0.5 text-slate-400 italic">
-                    ✍️ ____________________________________________________________________________________
-                  </div>
+            {shuffledSets.map((shuffledWords, si) => (
+              <div key={si} className="space-y-1.5">
+                <div className="flex flex-wrap gap-1.5 font-bold font-mono">
+                  <span className="text-slate-400 font-sans mr-1">{si + 1}.</span>
+                  {shuffledWords.map((w, wi) => (
+                    <span key={wi} className="px-2 py-0.5 bg-slate-100 border border-slate-300 rounded-md">{w}</span>
+                  ))}
                 </div>
-              );
-            })}
+                <div className="border-b border-slate-800 pt-3 pb-0.5 text-slate-400 italic">
+                  ✍️ ____________________________________________________________________________________
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       );
     }
 
-    // 9. VIDEO & AUDIO MEDIA (TRANSCRIPT + SCANNABLE QR CODE)
     if (type === 'video' || type === 'audio') {
       const mediaUrl = block.url || '';
       const qrCodeUrl = mediaUrl && includeQrCodes
@@ -276,7 +278,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 10. REFERENCE LINK (TEXT + SCANNABLE QR CODE)
     if (type === 'link') {
       const qrCodeUrl = block.url && includeQrCodes
         ? `https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(block.url)}`
@@ -298,7 +299,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 11. OPEN INPUT / ESSAY / WRITING PROMPT
     if (type === 'open_input') {
       return (
         <div key={idx} className="print-card my-5 p-4 border border-slate-300 rounded-xl space-y-2">
@@ -306,16 +306,15 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             📝 {block.prompt || 'Writing / Discussion Prompt:'}
           </p>
           <div className="space-y-3 pt-2 text-slate-300 font-mono">
-            <div className="border-b border-slate-400 h-6"></div>
-            <div className="border-b border-slate-400 h-6"></div>
-            <div className="border-b border-slate-400 h-6"></div>
-            <div className="border-b border-slate-400 h-6"></div>
+            <div className="border-b border-slate-400 h-6" />
+            <div className="border-b border-slate-400 h-6" />
+            <div className="border-b border-slate-400 h-6" />
+            <div className="border-b border-slate-400 h-6" />
           </div>
         </div>
       );
     }
 
-    // 12. GRAMMAR CARD
     if (type === 'grammar_card') {
       return (
         <div key={idx} className="print-card my-4 p-4 border-2 border-indigo-200 bg-indigo-50/40 rounded-xl space-y-2">
@@ -332,7 +331,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 13. TEACHER NOTES
     if (type === 'teacher_notes' && includeTeacherNotes) {
       return (
         <div key={idx} className="print-card my-4 p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950">
@@ -346,7 +344,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
 
   return (
     <>
-      {/* GLOBAL PRINT STYLESHEET TO UNLOCK NATURAL A4 MULTI-PAGE FLOW */}
       <style>{`
         @media print {
           @page {
@@ -403,8 +400,6 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
         className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
       >
         <div className="print-modal-container bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
-          
-          {/* TOP SCREEN CONTROLS BAR (HIDDEN ON PRINT) */}
           <div className="print-hide bg-slate-50 px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div>
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
@@ -415,7 +410,7 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -424,6 +419,16 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
                   className="w-4 h-4 accent-indigo-600 rounded"
                 />
                 <span>QR-коды</span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeTeacherNotes}
+                  onChange={e => setIncludeTeacherNotes(e.target.checked)}
+                  className="w-4 h-4 accent-indigo-600 rounded"
+                />
+                <span>Заметки учителя</span>
               </label>
 
               <button
@@ -445,10 +450,7 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             </div>
           </div>
 
-          {/* PRINTABLE A4 MULTI-PAGE DOCUMENT BODY */}
           <div className="p-6 sm:p-10 overflow-y-auto flex-1 bg-white text-slate-900">
-            
-            {/* WORKSHEET STUDENT HEADER */}
             <div className="print-card border-b-2 border-slate-900 pb-4 mb-6">
               <div className="flex justify-between items-start mb-4">
                 <div>
@@ -461,25 +463,23 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
                 </div>
               </div>
 
-              {/* HANDWRITING HEADER LINES */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-2 text-xs font-bold text-slate-700">
                 <div>
                   <span>Student Name:</span>
-                  <span className="border-b border-slate-700 inline-block w-32 ml-1"></span>
+                  <span className="border-b border-slate-700 inline-block w-32 ml-1" />
                 </div>
                 <div>
                   <span>Date:</span>
-                  <span className="border-b border-slate-700 inline-block w-24 ml-1"></span>
+                  <span className="border-b border-slate-700 inline-block w-24 ml-1" />
                 </div>
                 <div>
                   <span>Score:</span>
-                  <span className="border-b border-slate-700 inline-block w-16 ml-1"></span>
+                  <span className="border-b border-slate-700 inline-block w-16 ml-1" />
                   <span>/ ______</span>
                 </div>
               </div>
             </div>
 
-            {/* ALL LESSON TASKS FLOWING CONTINUOUSLY */}
             {loading ? (
               <div className="text-center py-12 text-slate-400 font-bold">Подготовка рабочего листа...</div>
             ) : (
@@ -488,12 +488,10 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
               </div>
             )}
 
-            {/* DOCUMENT FOOTER */}
             <div className="print-card mt-10 pt-4 border-t border-slate-300 text-center text-[10px] text-slate-400 font-mono">
               {activeLesson.title} &bull; Generated with Lesson Engine
             </div>
           </div>
-
         </div>
       </div>
     </>
