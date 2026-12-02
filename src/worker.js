@@ -73,7 +73,6 @@ export default {
     const method = request.method;
     const clientIp = request.headers.get('cf-connecting-ip') || '127.0.0.1';
 
-    // 1. SPA Static Assets Fallback
     if (!path.startsWith('/api/')) {
       if (env.ASSETS) {
         const assetResponse = await env.ASSETS.fetch(request);
@@ -87,10 +86,62 @@ export default {
 
     try {
       await ensureTables(env);
+
+      // ---------------------------------------------------------------------
+      // PUBLIC AUDIO STREAMING ENDPOINT (Supports Safari/iOS Range requests)
+      // ---------------------------------------------------------------------
+      if (path.startsWith('/api/audio/') && method === 'GET') {
+        const audioId = path.split('/')[3];
+        if (!audioId) return new Response('Not found', { status: 404 });
+
+        const { results } = await env.DB.prepare(
+          'SELECT mime_type, data_b64 FROM audio_clips WHERE id = ? ORDER BY chunk_idx ASC'
+        ).bind(audioId).all();
+
+        if (!results || results.length === 0) {
+          return new Response('Audio not found', { status: 404 });
+        }
+
+        const mimeType = results[0].mime_type || 'audio/wav';
+        const combinedB64 = results.map(r => r.data_b64).join('');
+        const bin = atob(combinedB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+        const totalLen = bytes.byteLength;
+        const rangeHeader = request.headers.get('Range');
+        if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+          const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+          const start = Math.max(0, parseInt(startStr, 10) || 0);
+          const end = endStr ? Math.min(totalLen - 1, parseInt(endStr, 10)) : totalLen - 1;
+          const slice = bytes.subarray(start, end + 1);
+          return new Response(slice, {
+            status: 206,
+            headers: {
+              'Content-Type': mimeType,
+              'Content-Range': `bytes ${start}-${end}/${totalLen}`,
+              'Content-Length': String(slice.byteLength),
+              'Accept-Ranges': 'bytes',
+              'Cache-Control': 'public, max-age=31536000, immutable'
+            }
+          });
+        }
+
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': mimeType,
+            'Content-Length': String(totalLen),
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'public, max-age=31536000, immutable'
+          }
+        });
+      }
+
       const jwtSecret = getJwtSecret(env);
 
       // ---------------------------------------------------------------------
-      // AUTHENTICATION ROUTES (With Login Rate Limiting)
+      // AUTHENTICATION ROUTES
       // ---------------------------------------------------------------------
       if (path === '/api/auth/register' && method === 'POST') {
         const rateCheck = checkRateLimit(`auth_${clientIp}`, 15, 60000);
@@ -148,7 +199,6 @@ export default {
           return jsonResponse({ error: 'Неверный email или пароль' }, 401);
         }
 
-        // Transparently upgrade legacy SHA-256 hashes to salted PBKDF2
         if (upgradedHash) {
           await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
             .bind(upgradedHash, user.id)
@@ -183,7 +233,6 @@ export default {
         return jsonResponse({ error: res.error || 'Неверный пароль' }, 401);
       }
 
-      // Resolve User Session
       const userContext = await getAuthenticatedUser(request, env);
       const isMasterUser = Boolean(userContext?.isMaster || userContext?.role === 'admin');
       const isTeacherAuthorized = Boolean(userContext?.role === 'teacher' || isMasterUser);
@@ -194,7 +243,7 @@ export default {
       }
 
       // ---------------------------------------------------------------------
-      // PERSONAL DICTIONARY (Scoped to User / Guest ID)
+      // PERSONAL DICTIONARY
       // ---------------------------------------------------------------------
       if (path === '/api/dictionary' && method === 'GET') {
         const requestedId = url.searchParams.get('studentId') || '';
@@ -243,7 +292,7 @@ export default {
       }
 
       // ---------------------------------------------------------------------
-      // STUDENT HOMEWORK HISTORY (Fixed Table Name: homework_submissions)
+      // STUDENT HOMEWORK HISTORY
       // ---------------------------------------------------------------------
       if (path === '/api/student/history' && method === 'GET') {
         const studentName = (url.searchParams.get('studentName') || userContext?.name || '').trim();
@@ -264,7 +313,7 @@ export default {
       }
 
       // ---------------------------------------------------------------------
-      // INSTANT WORD LOOKUP (Available to Students & Teachers in Classroom)
+      // INSTANT WORD LOOKUP
       // ---------------------------------------------------------------------
       if (path === '/api/ai/lookup-word' && method === 'POST') {
         const rateCheck = checkRateLimit(`lookup_${clientIp}`, 40, 60000);
@@ -359,7 +408,7 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
       }
 
       // ---------------------------------------------------------------------
-      // FOLDERS & LESSONS (With Strict Teacher Ownership Guards)
+      // FOLDERS & LESSONS
       // ---------------------------------------------------------------------
       if (path === '/api/folders' && method === 'GET') {
         const list = await getFolders(env);
@@ -420,7 +469,6 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
         const lesson = await request.json();
         const ownerId = isMasterUser ? 'master_owner' : (userContext?.id || 'master_owner');
 
-        // Prevent regular teachers from overwriting someone else's lesson ID
         if (lesson.id && !isMasterUser) {
           const existing = await env.DB.prepare('SELECT teacher_id FROM lessons WHERE id = ?')
             .bind(lesson.id)
@@ -521,7 +569,7 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
             (results || []).forEach(r => {
               try {
                 shared[r.block_id] = JSON.parse(r.answer_json);
-              } catch (e) {}
+              } catch {}
             });
             state.sharedAnswers = shared;
           } catch (e) {
