@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { DictionaryView } from './DictionaryView.jsx';
+import { apiFetch } from '../utils/api.js';
 
-export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTrainer, onLogout }) => {
-  const [tab, setTab] = useState('dashboard'); // 'dashboard' | 'history' | 'dictionary'
+export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTrainer }) => {
+  const [tab, setTab] = useState('dashboard');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -15,11 +16,8 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
     const loadData = async () => {
       setLoading(true);
       try {
-        const histRes = await fetch(`/api/student/history?studentName=${encodeURIComponent(sName)}`);
-        if (histRes.ok) {
-          const histData = await histRes.json();
-          setHistory(Array.isArray(histData) ? histData : []);
-        }
+        const histData = await apiFetch(`/api/student/history?studentName=${encodeURIComponent(sName)}`);
+        setHistory(Array.isArray(histData) ? histData : []);
       } catch (e) {
         console.error(e);
       } finally {
@@ -39,21 +37,15 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
       try {
         const urlObj = new URL(cleanId.startsWith('http') ? cleanId : `https://${cleanId}`);
         cleanId = urlObj.searchParams.get('room') || cleanId;
-      } catch (err) {}
+      } catch {}
     }
 
-    if (onJoinRoom) {
-      onJoinRoom(cleanId);
-    }
+    if (onJoinRoom) onJoinRoom(cleanId);
   };
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto w-full min-w-0">
-      
-      {/* 1. TOP ROOM JOIN BAR & GREETING */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        
-        {/* WELCOME BANNER */}
         <div className="md:col-span-2 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 rounded-3xl p-6 sm:p-7 text-white shadow-lg flex flex-col justify-between space-y-4">
           <div>
             <span className="text-[10px] uppercase font-extrabold tracking-wider bg-white/20 px-3 py-1 rounded-full">
@@ -63,7 +55,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
               С возвращением, {studentName}! 👋
             </h1>
             <p className="text-indigo-100 text-xs sm:text-sm mt-1">
-              Здесь хранятся ваши выполненные задания, оценки учителя и персональный словарь слов.
+              Здесь хранятся ваши выполненные задания, оценки и персональный словарь слов.
             </p>
           </div>
 
@@ -87,14 +79,11 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
           </div>
         </div>
 
-        {/* JOIN LIVE CLASSROOM CARD */}
-        <div className="bg-white p-6 rounded-3xl border-2 border-indigo-200/90 shadow-sm flex flex-col justify-between space-y-3">
+        <div className="bg-white p-6 rounded-3xl border-2 border-indigo-200/90 shadow-xs flex flex-col justify-between space-y-3">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
-              <h3 className="font-extrabold text-slate-900 text-sm">
-                Войти в онлайн-класс
-              </h3>
+              <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" />
+              <h3 className="font-extrabold text-slate-900 text-sm">Войти в онлайн-класс</h3>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
               Учитель начал урок? Вставьте код комнаты или ссылку сюда:
@@ -121,7 +110,6 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
         </div>
       </div>
 
-      {/* 2. NAVIGATION TABS */}
       <div className="flex gap-2 p-1.5 bg-white border border-slate-200 rounded-2xl shadow-xs max-w-sm">
         <button
           type="button"
@@ -155,7 +143,6 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
         </button>
       </div>
 
-      {/* TAB: DASHBOARD HOME */}
       {tab === 'dashboard' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -223,7 +210,6 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
         </div>
       )}
 
-      {/* TAB: COMPLETED LESSONS & HOMEWORK */}
       {tab === 'history' && (
         <div className="space-y-4">
           <h3 className="text-lg font-extrabold text-slate-900">Ваши сданные работы и пройденные уроки</h3>
@@ -272,7 +258,6 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
         </div>
       )}
 
-      {/* TAB: PERSONAL DICTIONARY */}
       {tab === 'dictionary' && (
         <DictionaryView onLaunchTrainer={onLaunchVocabTrainer} />
       )}
