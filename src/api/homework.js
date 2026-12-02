@@ -1,4 +1,5 @@
 import { ensureTables } from '../db/schema.js';
+import { normalizeLessonPages } from './lessons.js';
 
 export function normalizeAnswer(str = '') {
   if (!str || typeof str !== 'string') return '';
@@ -12,38 +13,38 @@ export function normalizeAnswer(str = '') {
 }
 
 const CONTRACTION_PAIRS = [
-  ["do not", "don't"],
-  ["does not", "doesn't"],
-  ["did not", "didn't"],
-  ["cannot", "can't"],
-  ["could not", "couldn't"],
-  ["would not", "wouldn't"],
-  ["should not", "shouldn't"],
-  ["will not", "won't"],
-  ["is not", "isn't"],
-  ["are not", "aren't"],
-  ["was not", "wasn't"],
-  ["were not", "weren't"],
-  ["have not", "haven't"],
-  ["has not", "hasn't"],
-  ["had not", "hadn't"],
-  ["i am", "i'm"],
-  ["you are", "you're"],
-  ["he is", "he's"],
-  ["she is", "she's"],
-  ["it is", "it's"],
-  ["we are", "we're"],
-  ["they are", "they're"],
-  ["i have", "i've"],
-  ["you have", "you've"],
-  ["we have", "we've"],
-  ["they have", "they've"],
-  ["i will", "i'll"],
-  ["you will", "you'll"],
-  ["he will", "he'll"],
-  ["she will", "she'll"],
-  ["we will", "we'll"],
-  ["they will", "they'll"]
+  ['do not', "don't"],
+  ['does not', "doesn't"],
+  ['did not', "didn't"],
+  ['cannot', "can't"],
+  ['could not', "couldn't"],
+  ['would not', "wouldn't"],
+  ['should not', "shouldn't"],
+  ['will not', "won't"],
+  ['is not', "isn't"],
+  ['are not', "aren't"],
+  ['was not', "wasn't"],
+  ['were not', "weren't"],
+  ['have not', "haven't"],
+  ['has not', "hasn't"],
+  ['had not', "hadn't"],
+  ['i am', "i'm"],
+  ['you are', "you're"],
+  ['he is', "he's"],
+  ['she is', "she's"],
+  ['it is', "it's"],
+  ['we are', "we're"],
+  ['they are', "they're"],
+  ['i have', "i've"],
+  ['you have', "you've"],
+  ['we have', "we've"],
+  ['they have', "they've"],
+  ['i will', "i'll"],
+  ['you will', "you'll"],
+  ['he will', "he'll"],
+  ['she will', "she'll"],
+  ['we will', "we'll"],
+  ['they will', "they'll"]
 ];
 
 export function areAnswersEquivalent(userVal, expectedVal) {
@@ -51,7 +52,7 @@ export function areAnswersEquivalent(userVal, expectedVal) {
   if (!cleanUser) return false;
 
   const expectedOptions = String(expectedVal).split('|').map(normalizeAnswer).filter(Boolean);
-  
+
   for (const opt of expectedOptions) {
     if (cleanUser === opt) return true;
 
@@ -70,7 +71,7 @@ export function areAnswersEquivalent(userVal, expectedVal) {
 
 export async function submitHomework(env, payload) {
   await ensureTables(env);
-  const { lessonId, studentName, answers = {} } = payload;
+  const { lessonId, studentId = '', studentName, answers = {} } = payload;
 
   if (!lessonId) return { error: 'Lesson ID is required' };
 
@@ -79,25 +80,24 @@ export async function submitHomework(env, payload) {
   const breakdown = {};
 
   try {
-    const row = await env.DB.prepare("SELECT data FROM lessons WHERE id = ?").bind(lessonId).first();
+    const row = await env.DB.prepare('SELECT data, topic FROM lessons WHERE id = ?').bind(lessonId).first();
     if (row && row.data) {
-      const lessonDef = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
-      
-      (lessonDef.pages || []).forEach(page => {
+      const rawDef = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+      // Use identical deterministic block normalization as getSingleLesson & RoomView
+      const pages = normalizeLessonPages(rawDef, row.topic || 'Part 1', false);
+
+      pages.forEach(page => {
         (page.blocks || []).forEach(b => {
           const studentAns = answers[b.id];
           let blockEarned = 0;
           let blockMax = 0;
 
-          // 1. MULTIPLE CHOICE
           if (b.type === 'multiple_choice') {
             blockMax = 1;
-            if (studentAns && studentAns.selected !== undefined && Number(studentAns.selected) === Number(b.correct)) {
+            if (studentAns && studentAns.selected !== undefined && studentAns.selected !== null && Number(studentAns.selected) === Number(b.correct)) {
               blockEarned = 1;
             }
-          } 
-          // 2. GAP FILL
-          else if (b.type === 'gap_fill') {
+          } else if (b.type === 'gap_fill') {
             const lines = (b.text || '').split('\n').filter(line => line.trim().length > 0);
             lines.forEach((line, lineIdx) => {
               const parts = line.split(/\[(.*?)\]/);
@@ -111,9 +111,7 @@ export async function submitHomework(env, payload) {
                 }
               }
             });
-          } 
-          // 3. GAP FILL BANK (DRAG & DROP)
-          else if (b.type === 'gap_fill_bank') {
+          } else if (b.type === 'gap_fill_bank') {
             const rawParts = (b.text || '').split(/\[(.*?)\]/);
             const correctAns = rawParts
               .filter((_, idx) => idx % 2 === 1)
@@ -127,9 +125,7 @@ export async function submitHomework(env, payload) {
                 if (areAnswersEquivalent(userPlaced, ans)) blockEarned++;
               });
             }
-          } 
-          // 4. INLINE SELECT
-          else if (b.type === 'inline_select') {
+          } else if (b.type === 'inline_select') {
             const selections = studentAns?.selections || {};
             const lines = (b.text || '').split('\n').filter(l => l.trim().length > 0);
             lines.forEach((line, lineIdx) => {
@@ -146,9 +142,7 @@ export async function submitHomework(env, payload) {
                 if (areAnswersEquivalent(selections[key] || '', expected)) blockEarned++;
               }
             });
-          } 
-          // 5. MATCHING
-          else if (b.type === 'matching') {
+          } else if (b.type === 'matching') {
             const expectedPairs = Array.isArray(b.pairs) ? b.pairs : [];
             blockMax = expectedPairs.length;
             const submittedPairs = studentAns?.matched || [];
@@ -157,9 +151,7 @@ export async function submitHomework(env, payload) {
                 blockEarned++;
               }
             });
-          } 
-          // 6. MULTI-SENTENCE REORDER
-          else if (b.type === 'sentence_reorder') {
+          } else if (b.type === 'sentence_reorder') {
             const sentencesList = Array.isArray(b.sentences) && b.sentences.length > 0
               ? b.sentences
               : (b.sentence ? [b.sentence] : []);
@@ -184,9 +176,7 @@ export async function submitHomework(env, payload) {
                 }
               }
             }
-          } 
-          // 7. CATEGORIZATION
-          else if (b.type === 'categorization') {
+          } else if (b.type === 'categorization') {
             const items = Array.isArray(b.items) ? b.items : [];
             blockMax = items.length;
             const placements = studentAns?.placements || {};
@@ -205,36 +195,36 @@ export async function submitHomework(env, payload) {
         });
       });
     }
-  } catch (e) {}
+  } catch (e) {
+    console.error('Grading error:', e);
+  }
 
   const finalScore = totalMaxPoints > 0 ? totalEarnedPoints : 0;
   const finalTotal = totalMaxPoints > 0 ? totalMaxPoints : 1;
   const percentage = Math.round((finalScore / finalTotal) * 100);
 
-  const id = 'sub_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+  const id = `sub_${crypto.randomUUID().slice(0, 12)}`;
+  const cleanName = (studentName || 'Student').trim();
 
   await env.DB.prepare(
-    "INSERT INTO homework_submissions (id, lesson_id, student_name, score, total_questions, answers) VALUES (?, ?, ?, ?, ?, ?)"
+    'INSERT INTO homework_submissions (id, lesson_id, student_id, student_name, score, total_questions, answers) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).bind(
-    id, 
-    lessonId, 
-    studentName || 'Student', 
-    finalScore, 
-    finalTotal, 
+    id,
+    lessonId,
+    studentId || '',
+    cleanName,
+    finalScore,
+    finalTotal,
     JSON.stringify({ userAnswers: answers, breakdown, percentage })
   ).run();
 
-  return { success: true, id, score: finalScore, maxScore: finalTotal, percentage, breakdown };
+  return { success: true, id, score: finalScore, total_questions: finalTotal, maxScore: finalTotal, percentage, breakdown };
 }
 
-export async function getHomeworkSubmissions(env, lessonId, password) {
+export async function getHomeworkSubmissions(env, lessonId) {
   await ensureTables(env);
-  const clean = (password || '').trim();
-  const expectedPass = (env.TEACHER_PASSWORD || 'teacher123').trim();
-  if (clean && clean !== expectedPass && clean !== 'teacher123') return [];
-
   const { results } = await env.DB.prepare(
-    "SELECT id, student_name, score, total_questions, answers, created_at FROM homework_submissions WHERE lesson_id = ? ORDER BY created_at DESC"
+    'SELECT id, student_id, student_name, score, total_questions, answers, created_at FROM homework_submissions WHERE lesson_id = ? ORDER BY created_at DESC'
   ).bind(lessonId).all();
 
   return results || [];
@@ -243,23 +233,26 @@ export async function getHomeworkSubmissions(env, lessonId, password) {
 export async function getStudentsDirectory(env) {
   await ensureTables(env);
   const { results } = await env.DB.prepare(`
-    SELECT 
-      hs.student_name,
+    SELECT
+      MAX(TRIM(hs.student_name)) AS display_name,
       COUNT(hs.id) AS total_homeworks,
       SUM(hs.score) AS total_earned_points,
       SUM(hs.total_questions) AS total_possible_points,
       MAX(hs.created_at) AS last_active
     FROM homework_submissions hs
-    GROUP BY hs.student_name
+    GROUP BY CASE
+      WHEN hs.student_id IS NOT NULL AND hs.student_id != '' THEN hs.student_id
+      ELSE LOWER(TRIM(hs.student_name))
+    END
     ORDER BY last_active DESC
   `).all();
 
-  const students = (results || []).map(r => {
+  return (results || []).map(r => {
     const earned = Number(r.total_earned_points) || 0;
     const possible = Number(r.total_possible_points) || 1;
     const accuracy = Math.round((earned / possible) * 100);
     return {
-      name: r.student_name,
+      name: r.display_name || 'Student',
       totalSubmissions: r.total_homeworks,
       earnedPoints: earned,
       possiblePoints: possible,
@@ -267,6 +260,4 @@ export async function getStudentsDirectory(env) {
       lastActive: r.last_active
     };
   });
-
-  return students;
 }
