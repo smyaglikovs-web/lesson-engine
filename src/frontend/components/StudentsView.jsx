@@ -1,41 +1,29 @@
 import React, { useState, useEffect } from 'react';
 import { StudentRowSkeleton } from './ui/Skeleton.jsx';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const StudentsView = () => {
+  const { toast } = useFeedback();
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('teacher_jwt');
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return headers;
-  };
-
-  const fetchStudents = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/students', { headers: getAuthHeaders() });
-      if (res.ok) {
-        const data = await res.json();
-        setStudents(Array.isArray(data) ? data : []);
-      }
-    } catch (e) {}
-    setLoading(false);
-  };
-
   useEffect(() => {
-    fetchStudents();
-  }, []);
+    setLoading(true);
+    apiFetch('/api/students')
+      .then(data => setStudents(Array.isArray(data) ? data : []))
+      .catch(e => toast.error(e.message || 'Не удалось загрузить список учеников'))
+      .finally(() => setLoading(false));
+  }, [toast]);
 
-  const filtered = students.filter(s => 
+  const filtered = students.filter(s =>
     !search || s.name.toLowerCase().includes(search.toLowerCase().trim())
   );
 
   const totalCompletedHw = students.reduce((acc, s) => acc + s.totalSubmissions, 0);
-  const overallAvg = students.length > 0 
-    ? Math.round(students.reduce((acc, s) => acc + s.accuracyPercentage, 0) / students.length) 
+  const overallAvg = students.length > 0
+    ? Math.round(students.reduce((acc, s) => acc + s.accuracyPercentage, 0) / students.length)
     : 0;
 
   return (
@@ -121,8 +109,8 @@ export const StudentsView = () => {
                     <td className="p-4">{s.earnedPoints} / {s.possiblePoints} pts</td>
                     <td className="p-4">
                       <span className={`px-2.5 py-1 rounded-full font-extrabold text-[11px] ${
-                        s.accuracyPercentage >= 80 
-                          ? 'bg-emerald-100 text-emerald-800' 
+                        s.accuracyPercentage >= 80
+                          ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-amber-100 text-amber-800'
                       }`}>
                         {s.accuracyPercentage}%
