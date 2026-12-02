@@ -1,39 +1,51 @@
-// Pure Web Crypto API (HMAC-SHA256) JWT Engine for Cloudflare Workers
+// Pure Web Crypto API (HMAC-SHA256 JWT + PBKDF2 Password Hashing)
 
-function stringToBase64Url(str) {
-  try {
-    return btoa(unescape(encodeURIComponent(str)))
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-  } catch(e) {
-    return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
   }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function base64UrlToString(str) {
-  let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
-  while (base64.length % 4) base64 += '=';
-  try {
-    return decodeURIComponent(escape(atob(base64)));
-  } catch(e) {
-    return atob(base64);
+function base64UrlToBytes(b64url) {
+  let b64 = (b64url || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4 !== 0) b64 += '=';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function encodeJsonBase64Url(obj) {
+  return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+function decodeJsonBase64Url(b64url) {
+  return JSON.parse(new TextDecoder().decode(base64UrlToBytes(b64url)));
+}
+
+export function getJwtSecret(env) {
+  if (env?.JWT_SECRET && env.JWT_SECRET.trim().length >= 16) {
+    return env.JWT_SECRET.trim();
   }
+  // Fallback only so existing deployments don't crash before JWT_SECRET is configured
+  console.warn('[SECURITY WARNING] JWT_SECRET env var is missing. Set a strong JWT_SECRET in Cloudflare.');
+  return 'change-me-in-cloudflare-dashboard-jwt-secret';
 }
 
 async function getCryptoKey(secret) {
-  const enc = new TextEncoder();
   return await crypto.subtle.importKey(
     'raw',
-    enc.encode(secret || 'default-lesson-engine-secret-key-32ch'),
+    new TextEncoder().encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign', 'verify']
   );
 }
 
-// Timing-safe string comparison to prevent timing attacks
-function timingSafeEqual(a, b) {
+export function timingSafeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   let mismatch = a.length === b.length ? 0 : 1;
   const len = Math.min(a.length, b.length);
@@ -43,7 +55,66 @@ function timingSafeEqual(a, b) {
   return mismatch === 0;
 }
 
-export async function signJWT(payload, secret, expiresInSeconds = 86400 * 7) {
+// ---------------------------------------------------------------------------
+// PBKDF2 SALTED PASSWORD HASHING (WITH LEGACY SHA-256 UPGRADE SUPPORT)
+// ---------------------------------------------------------------------------
+export async function hashPasswordPBKDF2(password, existingSaltHex = null) {
+  const saltBytes = existingSaltHex
+    ? Uint8Array.from(existingSaltHex.match(/.{1,2}/g).map(b => parseInt(b, 16)))
+    : crypto.getRandomValues(new Uint8Array(16));
+
+  const saltHex = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+
+  const derivedBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+
+  const hashHex = Array.from(new Uint8Array(derivedBits))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  return `pbkdf2_v1$${saltHex}$${hashHex}`;
+}
+
+async function legacySha256Hash(password, salt = 'lesson-engine-salt-2026') {
+  const data = new TextEncoder().encode(password + salt);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verifyPasswordWithUpgrade(password, storedHash) {
+  if (!password || !storedHash) return { valid: false, upgradedHash: null };
+
+  if (storedHash.startsWith('pbkdf2_v1$')) {
+    const [, saltHex] = storedHash.split('$');
+    const candidate = await hashPasswordPBKDF2(password, saltHex);
+    return { valid: timingSafeEqual(candidate, storedHash), upgradedHash: null };
+  }
+
+  // Backward compatibility for existing accounts hashed with legacy SHA-256
+  const legacyCandidate = await legacySha256Hash(password);
+  if (timingSafeEqual(legacyCandidate, storedHash)) {
+    const upgradedHash = await hashPasswordPBKDF2(password);
+    return { valid: true, upgradedHash };
+  }
+
+  return { valid: false, upgradedHash: null };
+}
+
+// ---------------------------------------------------------------------------
+// JWT SIGNING & VERIFICATION
+// ---------------------------------------------------------------------------
+export async function signJWT(payload, secret, expiresInSeconds = 86400 * 14) {
   const header = { alg: 'HS256', typ: 'JWT' };
   const now = Math.floor(Date.now() / 1000);
   const fullPayload = {
@@ -52,20 +123,13 @@ export async function signJWT(payload, secret, expiresInSeconds = 86400 * 7) {
     exp: now + expiresInSeconds
   };
 
-  const encodedHeader = stringToBase64Url(JSON.stringify(header));
-  const encodedPayload = stringToBase64Url(JSON.stringify(fullPayload));
+  const encodedHeader = encodeJsonBase64Url(header);
+  const encodedPayload = encodeJsonBase64Url(fullPayload);
   const dataToSign = `${encodedHeader}.${encodedPayload}`;
 
   const key = await getCryptoKey(secret);
-  const enc = new TextEncoder();
-  const signatureBuffer = await crypto.subtle.sign('HMAC', key, enc.encode(dataToSign));
-  
-  const signatureBytes = new Uint8Array(signatureBuffer);
-  let binary = '';
-  for (let i = 0; i < signatureBytes.byteLength; i++) {
-    binary += String.fromCharCode(signatureBytes[i]);
-  }
-  const encodedSignature = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const signatureBuffer = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(dataToSign));
+  const encodedSignature = bytesToBase64Url(new Uint8Array(signatureBuffer));
 
   return `${dataToSign}.${encodedSignature}`;
 }
@@ -80,26 +144,17 @@ export async function verifyJWT(token, secret) {
 
   try {
     const key = await getCryptoKey(secret);
-    const enc = new TextEncoder();
-    
-    let base64 = encodedSignature.replace(/-/g, '+').replace(/_/g, '/');
-    while (base64.length % 4) base64 += '=';
-    const signatureBinary = atob(base64);
-    const signatureBytes = new Uint8Array(signatureBinary.length);
-    for (let i = 0; i < signatureBinary.length; i++) {
-      signatureBytes[i] = signatureBinary.charCodeAt(i);
-    }
-
+    const signatureBytes = base64UrlToBytes(encodedSignature);
     const isValid = await crypto.subtle.verify(
       'HMAC',
       key,
       signatureBytes,
-      enc.encode(dataToSign)
+      new TextEncoder().encode(dataToSign)
     );
 
     if (!isValid) return { valid: false, error: 'Invalid signature' };
 
-    const payload = JSON.parse(base64UrlToString(encodedPayload));
+    const payload = decodeJsonBase64Url(encodedPayload);
     const now = Math.floor(Date.now() / 1000);
 
     if (payload.exp && payload.exp < now) {
@@ -112,35 +167,47 @@ export async function verifyJWT(token, secret) {
   }
 }
 
-// Server-Only Password Verification & JWT Token Issuance
+export function getBearerToken(request) {
+  const authHeader = request.headers.get('Authorization') || '';
+  return authHeader.replace(/^Bearer\s+/i, '').trim();
+}
+
+export async function getAuthenticatedUser(request, env) {
+  const token = getBearerToken(request);
+  if (!token) return null;
+  const result = await verifyJWT(token, getJwtSecret(env));
+  return result.valid ? result.payload : null;
+}
+
 export async function authenticateTeacher(env, passwordInput) {
   const cleanInput = (passwordInput || '').trim();
-  const expectedPass = (env.TEACHER_PASSWORD || 'teacher123').trim();
+  const expectedPass = (env.TEACHER_PASSWORD || '').trim();
 
-  // Timing-safe password check
+  if (!expectedPass) {
+    return { success: false, error: 'TEACHER_PASSWORD is not configured on the server' };
+  }
+
   if (timingSafeEqual(cleanInput, expectedPass)) {
-    const secret = env.JWT_SECRET || env.TEACHER_PASSWORD || 'lesson-engine-super-secret-key';
-    const token = await signJWT({ role: 'teacher', authenticated: true }, secret);
-    return { success: true, token };
+    const masterUser = {
+      id: 'master_owner',
+      role: 'admin',
+      isMaster: true,
+      name: 'Владелец (Master)'
+    };
+    const token = await signJWT(masterUser, getJwtSecret(env));
+    return { success: true, token, user: masterUser };
   }
 
   return { success: false, error: 'Invalid credentials' };
 }
 
-// Middleware Helper: Strictly checks Authorization Bearer Header
 export async function isRequestAuthorized(request, env) {
-  const authHeader = request.headers.get('Authorization') || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.substring(7).trim() : null;
-
-  if (!token) return false;
-
-  const secret = env.JWT_SECRET || env.TEACHER_PASSWORD || 'lesson-engine-super-secret-key';
-  const result = await verifyJWT(token, secret);
-  
-  return result.valid && result.payload?.role === 'teacher';
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return false;
+  return user.role === 'teacher' || user.role === 'admin' || Boolean(user.isMaster);
 }
 
-// Edge Sliding-Window Rate Limiter
+// Per-isolate edge rate limiter
 const rateLimitMap = new Map();
 
 export function checkRateLimit(ipAddress, limit = 25, windowMs = 60000) {
