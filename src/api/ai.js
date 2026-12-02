@@ -45,7 +45,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   }
 }
 
-function promiseWithTimeout(promise, timeoutMs = 10000, label = 'Timeout') {
+function promiseWithTimeout(promise, timeoutMs = 15000, label = 'Timeout') {
   return Promise.race([
     promise,
     new Promise((_, reject) => setTimeout(() => reject(new Error(label)), timeoutMs))
@@ -377,6 +377,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
   const errors = [];
   const isMultimodal = Array.isArray(userContent);
 
+  // 1. GROQ (openai/gpt-oss-120b / gpt-oss-20b)
   if (env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 5 && !isMultimodal) {
     const groqKey = env.GROQ_API_KEY.trim();
     const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
@@ -423,6 +424,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
+  // 2. CLOUDFLARE WORKERS AI (Llama 4 Scout / 3.3 70B / Gemma 3 / 3.1 8B)
   if (env.AI && !isMultimodal) {
     const cfModels = [
       '@cf/meta/llama-4-scout-17b-16e-instruct',
@@ -468,6 +470,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
+  // 3. GOOGLE GEMINI (gemini-3.5-flash-lite / gemini-3.8-flash)
   if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 5) {
     const apiKey = env.GEMINI_API_KEY.trim();
     const geminiModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
@@ -609,102 +612,79 @@ Convert the provided textbook document/test paper (or scanned images) into a com
 }
 
 // ---------------------------------------------------------------------------
-// STUDIO-QUALITY DEEPGRAM AURA-2 / AURA-1 TTS WITH { returnRawResponse: true }
+// HIGH QUALITY SYNTHESIS: MELOTTS (MY SHELL) FIRST, THEN DEEPGRAM AURA-1
+// (Zero Google Translate robotic chunking!)
 // ---------------------------------------------------------------------------
-async function runDeepgramTts(env, model, text, speaker) {
-  const resp = await promiseWithTimeout(
-    env.AI.run(
-      model,
-      { text: text.slice(0, 1800), speaker },
-      { returnRawResponse: true }
-    ),
-    15000,
-    `${model} timeout`
-  );
-  if (!resp) return '';
-
-  let bytes = null;
-  if (resp instanceof Response) {
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`${model} HTTP ${resp.status}: ${errText.slice(0, 120)}`);
-    }
-    bytes = new Uint8Array(await resp.arrayBuffer());
-  } else if (typeof resp.arrayBuffer === 'function') {
-    bytes = new Uint8Array(await resp.arrayBuffer());
-  } else if (resp instanceof ReadableStream) {
-    bytes = new Uint8Array(await new Response(resp).arrayBuffer());
-  } else if (resp instanceof ArrayBuffer) {
-    bytes = new Uint8Array(resp);
-  } else if (resp instanceof Uint8Array) {
-    bytes = resp;
-  } else if (typeof resp.audio === 'string') {
-    return resp.audio.startsWith('data:') ? resp.audio : `data:audio/mp3;base64,${resp.audio}`;
-  }
-
-  return bytes && bytes.byteLength > 0 ? `data:audio/mp3;base64,${bufferToBase64(bytes)}` : '';
-}
-
 export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
   if (!text || !text.trim()) return { error: 'Text is required.' };
   const cleanText = text.trim();
 
-  if (env.AI && lang.startsWith('en')) {
-    for (const [model, speaker] of [
-      ['@cf/deepgram/aura-2-en', 'orion'],
-      ['@cf/deepgram/aura-1', 'asteria']
-    ]) {
-      try {
-        const audioUrl = await runDeepgramTts(env, model, cleanText, speaker);
-        if (audioUrl) return { success: true, audioUrl, engine: model };
-      } catch (err) {
-        console.error(`${model} TTS notice:`, err.message);
+  if (env.AI) {
+    // 1. MeloTTS (Your favorite open-source natural voice)
+    try {
+      const meloRes = await promiseWithTimeout(
+        env.AI.run('@cf/myshell-ai/melotts', { prompt: cleanText.slice(0, 2000), lang: lang || 'en' }),
+        15000,
+        'MeloTTS timeout'
+      );
+      if (meloRes) {
+        let rawAudio = meloRes.audio ?? meloRes;
+        if (typeof rawAudio === 'string' && rawAudio.length > 50) {
+          const b64 = rawAudio.startsWith('data:') ? rawAudio : `data:audio/mp3;base64,${rawAudio}`;
+          return { success: true, audioUrl: b64, engine: 'melotts' };
+        }
+        if (Array.isArray(rawAudio)) {
+          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(new Uint8Array(rawAudio))}`, engine: 'melotts' };
+        }
+        if (rawAudio instanceof Uint8Array || rawAudio instanceof ArrayBuffer) {
+          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(rawAudio)}`, engine: 'melotts' };
+        }
+        if (rawAudio instanceof Response) {
+          const ab = await rawAudio.arrayBuffer();
+          if (ab.byteLength > 0) {
+            return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(ab)}`, engine: 'melotts' };
+          }
+        }
       }
+    } catch (eMelo) {
+      console.warn('MeloTTS attempt notice:', eMelo.message);
+    }
+
+    // 2. Deepgram Aura-1 (Natural neural partner model)
+    try {
+      const auraRes = await promiseWithTimeout(
+        env.AI.run('@cf/deepgram/aura-1', { text: cleanText.slice(0, 1800), speaker: 'asteria' }),
+        15000,
+        'Aura-1 timeout'
+      );
+      if (auraRes) {
+        let rawAudio = auraRes.audio ?? auraRes;
+        if (typeof rawAudio === 'string' && rawAudio.length > 50) {
+          const b64 = rawAudio.startsWith('data:') ? rawAudio : `data:audio/mp3;base64,${rawAudio}`;
+          return { success: true, audioUrl: b64, engine: 'aura-1' };
+        }
+        if (rawAudio instanceof Response) {
+          const ab = await rawAudio.arrayBuffer();
+          if (ab.byteLength > 0) {
+            return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(ab)}`, engine: 'aura-1' };
+          }
+        }
+        if (rawAudio instanceof ReadableStream) {
+          const ab = await new Response(rawAudio).arrayBuffer();
+          if (ab.byteLength > 0) {
+            return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(ab)}`, engine: 'aura-1' };
+          }
+        }
+        if (Array.isArray(rawAudio) || rawAudio instanceof Uint8Array) {
+          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(rawAudio)}`, engine: 'aura-1' };
+        }
+      }
+    } catch (eAura) {
+      console.warn('Aura-1 attempt notice:', eAura.message);
     }
   }
 
-  // Emergency fallback only if Cloudflare daily neuron quota is exhausted
-  try {
-    const words = cleanText.split(/\s+/);
-    const chunks = [];
-    let curChunk = '';
-
-    for (const w of words) {
-      if ((curChunk + ' ' + w).length <= 160) {
-        curChunk = (curChunk + ' ' + w).trim();
-      } else {
-        if (curChunk) chunks.push(curChunk);
-        curChunk = w;
-      }
-    }
-    if (curChunk) chunks.push(curChunk);
-
-    const audioBuffers = [];
-    for (const chunk of chunks) {
-      const gUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(lang || 'en')}&client=tw-ob&q=${encodeURIComponent(chunk)}`;
-      const gRes = await fetchWithTimeout(gUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
-      }, 4000);
-
-      if (gRes.ok) {
-        const ab = await gRes.arrayBuffer();
-        if (ab.byteLength > 0) audioBuffers.push(new Uint8Array(ab));
-      }
-    }
-
-    if (audioBuffers.length > 0) {
-      const totalLen = audioBuffers.reduce((sum, b) => sum + b.length, 0);
-      const merged = new Uint8Array(totalLen);
-      let offset = 0;
-      for (const b of audioBuffers) {
-        merged.set(b, offset);
-        offset += b.length;
-      }
-      return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(merged)}`, engine: 'fallback' };
-    }
-  } catch {}
-
-  return { success: false, error: 'Failed to synthesize voiceover audio.' };
+  return { success: false, error: 'Workers AI audio service is currently busy or unavailable.' };
 }
 
 export async function generatePodcastAudioWithAI(env, payload) {
@@ -734,19 +714,21 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
 (Conclusion: takeaway and one open question for discussion. 3-4 natural spoken sentences.)
 
 [RULES]
-- Plain spoken English text ONLY under the headers (no JSON, no markdown asterisks).`;
+- Plain spoken English text ONLY under the headers (no JSON, no markdown asterisks).
+- Make sure Part 3 is completely finished before concluding.`;
 
   const userPrompt = sourceText.trim()
     ? `Source Context:\n${sourceText.slice(0, 2200)}\n\nWrite the 3-part podcast episode using [PART 1], [PART 2], [PART 3].`
     : `Write the 3-part podcast episode about "${resolvedTopic}" using [PART 1], [PART 2], [PART 3].`;
 
-  const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 1400, false);
+  // 2400 maxTokens so Part 3 NEVER gets cut off mid-sentence!
+  const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 2400, false);
 
   if (!scriptResult.data) {
     return { error: `Podcast script failed: ${scriptResult.error || 'No AI response'}` };
   }
 
-  const rawScript = typeof scriptResult.data === 'string'
+  let rawScript = typeof scriptResult.data === 'string'
     ? scriptResult.data.trim()
     : JSON.stringify(scriptResult.data);
 
