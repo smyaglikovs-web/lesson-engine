@@ -4,7 +4,6 @@ export async function ensureTables(env) {
   if (!env || !env.DB || tablesInitialized) return;
 
   try {
-    // 1. Core Tables
     await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -85,7 +84,17 @@ export async function ensureTables(env) {
       );
     `).run();
 
-    // 2. Safe Column Migrations for Existing Databases
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS audio_clips (
+        id TEXT NOT NULL,
+        chunk_idx INTEGER NOT NULL,
+        mime_type TEXT NOT NULL,
+        data_b64 TEXT NOT NULL,
+        created_at INTEGER DEFAULT (unixepoch()),
+        PRIMARY KEY (id, chunk_idx)
+      );
+    `).run();
+
     const migrations = [
       `ALTER TABLE lessons ADD COLUMN folder_name TEXT DEFAULT ''`,
       `ALTER TABLE lessons ADD COLUMN author_id TEXT DEFAULT 'teacher'`,
@@ -95,10 +104,9 @@ export async function ensureTables(env) {
       `ALTER TABLE homework_submissions ADD COLUMN student_id TEXT DEFAULT ''`
     ];
     for (const sql of migrations) {
-      try { await env.DB.prepare(sql).run(); } catch (e) {}
+      try { await env.DB.prepare(sql).run(); } catch {}
     }
 
-    // 3. Indexes
     const indexes = [
       `CREATE INDEX IF NOT EXISTS idx_lessons_level ON lessons(level)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_folder ON lessons(folder_name)`,
@@ -109,7 +117,7 @@ export async function ensureTables(env) {
       `CREATE INDEX IF NOT EXISTS idx_dictionary_student ON dictionary(student_id)`
     ];
     for (const sql of indexes) {
-      try { await env.DB.prepare(sql).run(); } catch (e) {}
+      try { await env.DB.prepare(sql).run(); } catch {}
     }
 
     tablesInitialized = true;
