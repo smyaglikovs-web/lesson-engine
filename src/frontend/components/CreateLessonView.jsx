@@ -1,7 +1,9 @@
 import React, { useState, useRef } from 'react';
+import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles } from 'lucide-react';
 import { VisualBuilderView } from './VisualBuilderView.jsx';
 import { compressAndUploadImage } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 async function loadPdfJs() {
   if (typeof window === 'undefined') return;
@@ -77,9 +79,13 @@ const DEFAULT_LESSON = {
 };
 
 export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
+  const { toast } = useFeedback();
+
+  const startingLesson = initialLesson || DEFAULT_LESSON;
   const [mode, setMode] = useState(initialLesson ? 'visual' : 'topic_ai');
-  const [currentLesson, setCurrentLesson] = useState(initialLesson || DEFAULT_LESSON);
-  const [jsonText, setJsonText] = useState(JSON.stringify(initialLesson || DEFAULT_LESSON, null, 2));
+  const [builderSeedLesson, setBuilderSeedLesson] = useState(startingLesson);
+  const latestLessonRef = useRef(startingLesson);
+  const [jsonText, setJsonText] = useState(JSON.stringify(startingLesson, null, 2));
 
   const [topicInput, setTopicInput] = useState('');
   const [topicLevel, setTopicLevel] = useState('B1');
@@ -98,6 +104,22 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
   const [banner, setBanner] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const handleModeSwitch = (nextMode) => {
+    if (mode === 'visual' && nextMode === 'json') {
+      setJsonText(JSON.stringify(latestLessonRef.current, null, 2));
+    } else if (mode === 'json' && nextMode === 'visual') {
+      try {
+        const parsed = JSON.parse(jsonText);
+        latestLessonRef.current = parsed;
+        setBuilderSeedLesson(parsed);
+      } catch {
+        toast.error('JSON содержит синтаксическую ошибку');
+        return;
+      }
+    }
+    setMode(nextMode);
+  };
+
   const handleGenerateFromTopic = async () => {
     if (!topicInput.trim()) {
       setErrorMsg('Пожалуйста, введите тему урока (например: Job Interview или Ordering Food).');
@@ -111,6 +133,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
     try {
       const data = await apiFetch('/api/ai/generate', {
         method: 'POST',
+        timeoutMs: 45000,
         body: JSON.stringify({
           topic: topicInput.trim(),
           level: topicLevel,
@@ -121,10 +144,11 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
 
       if (data.success && data.jsonText) {
         const parsed = JSON.parse(data.jsonText);
-        setCurrentLesson(parsed);
+        latestLessonRef.current = parsed;
+        setBuilderSeedLesson(parsed);
         setJsonText(data.jsonText);
         setMode('visual');
-        setBanner(`🎉 Урок на тему «${topicInput.trim()}» успешно сгенерирован AI!`);
+        setBanner(`Урок на тему «${topicInput.trim()}» успешно сгенерирован AI!`);
       } else {
         setErrorMsg(data.error || 'Ошибка генерации. Попробуйте ещё раз.');
       }
@@ -147,11 +171,11 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
 
     if (file.type.startsWith('image/') || fileNameLower.endsWith('.png') || fileNameLower.endsWith('.jpg') || fileNameLower.endsWith('.jpeg')) {
       setReadingFile(true);
-      setBanner('⌛ Обработка фото страницы...');
+      setBanner('Обработка фото страницы...');
       try {
         const compressedBase64 = await compressAndUploadImage(file, 1024, 0.75);
         setDocImages(prev => [...prev, compressedBase64]);
-        setBanner(`📷 Фото страницы ${file.name} прикреплено для Vision AI!`);
+        setBanner(`Фото страницы ${file.name} прикреплено для Vision AI!`);
       } catch (err) {
         setErrorMsg('Ошибка обработки фото: ' + err.message);
       } finally {
@@ -162,20 +186,20 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
 
     if (fileNameLower.endsWith('.pdf') || file.type === 'application/pdf') {
       setReadingFile(true);
-      setBanner('⌛ Анализ структуры PDF...');
+      setBanner('Анализ структуры PDF...');
       try {
         const extractedText = await extractTextFromPdfFile(file);
         const cleanChars = extractedText.replace(/--- PAGE \d+ ---/g, '').trim();
 
         if (cleanChars.length > 80) {
           setDocText(extractedText);
-          setBanner(`✅ Извлечен текстовый слой из файла ${file.name}!`);
+          setBanner(`Извлечён текстовый слой из файла ${file.name}!`);
         } else {
-          setBanner('⌛ Сканированный PDF без текста. Рендеринг страниц для Vision AI...');
+          setBanner('Сканированный PDF без текста. Рендеринг страниц для Vision AI...');
           const pagePhotos = await renderPdfPagesToImages(file, 6);
           setDocImages(pagePhotos);
           setDocText(`[Сканированный PDF: ${file.name} — ${pagePhotos.length} стр.]\nVision AI распознает задания с фотографий страниц.`);
-          setBanner(`📸 ${pagePhotos.length} стр. PDF преобразованы для Vision AI!`);
+          setBanner(`${pagePhotos.length} стр. PDF преобразованы для Vision AI!`);
         }
       } catch (err) {
         setErrorMsg('Ошибка чтения PDF: ' + err.message);
@@ -189,7 +213,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
     const reader = new FileReader();
     reader.onload = (event) => {
       setDocText(event.target.result);
-      setBanner(`✅ Файл ${file.name} успешно загружен!`);
+      setBanner(`Файл ${file.name} успешно загружен!`);
       setReadingFile(false);
     };
     reader.onerror = () => {
@@ -216,6 +240,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
     try {
       const data = await apiFetch('/api/ai/scan-doc', {
         method: 'POST',
+        timeoutMs: 45000,
         body: JSON.stringify({
           text: docText.trim(),
           images: docImages,
@@ -226,10 +251,11 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
 
       if (data.success && data.jsonText) {
         const parsed = JSON.parse(data.jsonText);
-        setCurrentLesson(parsed);
+        latestLessonRef.current = parsed;
+        setBuilderSeedLesson(parsed);
         setJsonText(data.jsonText);
         setMode('visual');
-        setBanner('🎉 Учебник успешно преобразован в интерактивный урок!');
+        setBanner('Учебник успешно преобразован в интерактивный урок!');
       } else {
         setErrorMsg(data.error || 'Ошибка сканирования документа.');
       }
@@ -240,70 +266,67 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
     }
   };
 
+  const tabs = [
+    { id: 'topic_ai', label: 'Быстрая AI тема', icon: Zap },
+    { id: 'scan_pdf', label: 'PDF / Учебник', icon: FileText },
+    { id: 'visual', label: 'Lego Конструктор', icon: LayoutGrid },
+    { id: 'json', label: 'JSON', icon: Code2 }
+  ];
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto w-full min-w-0">
+      {/* MODE TABS */}
       <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap gap-1.5 max-w-2xl mx-auto">
-        <button
-          type="button"
-          onClick={() => setMode('topic_ai')}
-          className={`flex-1 min-w-28 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            mode === 'topic_ai' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          ⚡ Быстрая AI тема
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('scan_pdf')}
-          className={`flex-1 min-w-32 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            mode === 'scan_pdf' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          📄 Сканировать PDF / Учебник
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('visual')}
-          className={`flex-1 min-w-28 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            mode === 'visual' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          🧩 Lego Конструктор
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('json')}
-          className={`flex-1 min-w-24 py-2.5 rounded-xl font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            mode === 'json' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          📋 JSON
-        </button>
+        {tabs.map(tab => {
+          const Icon = tab.icon;
+          const active = mode === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleModeSwitch(tab.id)}
+              className={`flex-1 min-w-28 py-2.5 px-3 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                active ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {banner && (
         <div className="p-4 bg-emerald-600 text-white font-bold text-xs rounded-2xl flex justify-between items-center shadow-md animate-fade-in">
           <span>{banner}</span>
-          <button type="button" onClick={() => setBanner('')} className="text-white text-base cursor-pointer">✕</button>
+          <button type="button" onClick={() => setBanner('')} className="text-white cursor-pointer p-1">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
       {errorMsg && (
         <div className="p-4 bg-rose-600 text-white font-bold text-xs rounded-2xl flex justify-between items-center shadow-md animate-fade-in">
           <span>⚠️ {errorMsg}</span>
-          <button type="button" onClick={() => setErrorMsg('')} className="text-white text-base cursor-pointer">✕</button>
+          <button type="button" onClick={() => setErrorMsg('')} className="text-white cursor-pointer p-1">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
       {mode === 'topic_ai' && (
-        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-soft max-w-2xl mx-auto space-y-6">
+        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200/90 shadow-soft max-w-2xl mx-auto space-y-6">
           <div className="border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-2xl">⚡</span>
-              <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Генерация урока по теме</h2>
+            <div className="flex items-center gap-2.5 mb-1">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                Генерация урока по теме
+              </h2>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
-              Введите тему — AI создаст структурированный текст (230–260 слов), словарь, фокус грамматики и план урока.
+              Введите тему — AI создаст текст (230–260 слов), словарь, грамматику и готовые интерактивные задания на все 4 страницы.
             </p>
           </div>
 
@@ -316,7 +339,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
                 type="text"
                 value={topicInput}
                 onChange={e => setTopicInput(e.target.value)}
-                placeholder="например: Job Interview, Travel in Rome..."
+                placeholder="например: Twenty One Pilots, Job Interview, Travel in Rome..."
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-sm font-bold text-slate-900 outline-none transition"
               />
             </div>
@@ -344,8 +367,8 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
                   onChange={e => setTopicFormat(e.target.value)}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
                 >
-                  <option value="live">🟢 Урок с учителем (Live)</option>
-                  <option value="homework">📚 Домашнее задание (ДЗ)</option>
+                  <option value="live">Урок с учителем (Live)</option>
+                  <option value="homework">Домашнее задание (ДЗ)</option>
                 </select>
               </div>
             </div>
@@ -376,20 +399,25 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
               type="button"
               disabled={generating || !topicInput.trim()}
               onClick={handleGenerateFromTopic}
-              className="px-8 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white font-extrabold rounded-2xl text-xs shadow-md transition disabled:opacity-40 cursor-pointer flex items-center gap-2"
+              className="px-7 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs shadow-sm transition disabled:opacity-40 cursor-pointer flex items-center gap-2"
             >
-              <span>{generating ? '⌛ AI создаёт урок...' : '🚀 Сгенерировать урок'}</span>
+              <Sparkles className="w-4 h-4" />
+              <span>{generating ? 'AI создаёт урок...' : 'Сгенерировать урок'}</span>
             </button>
           </div>
         </div>
       )}
 
       {mode === 'scan_pdf' && (
-        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-soft max-w-2xl mx-auto space-y-6 animate-fade-in">
+        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200/90 shadow-soft max-w-2xl mx-auto space-y-6 animate-fade-in">
           <div className="border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-2xl">📄</span>
-              <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">PDF / Фото Учебника в Урок</h2>
+            <div className="flex items-center gap-2.5 mb-1">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <FileText className="w-5 h-5" />
+              </div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                PDF / Фото Учебника в Урок
+              </h2>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
               Загрузите PDF или фото страниц (.jpg/.png). Vision AI распознает задания, решит ответы и создаст интерактивный урок.
@@ -428,7 +456,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
             {docImages.length > 0 && (
               <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-2xl space-y-2">
                 <span className="text-[10px] font-extrabold text-indigo-900 uppercase tracking-wider block">
-                  📷 Прикрепленные фото страниц Vision AI ({docImages.length}):
+                  Прикреплённые фото страниц Vision AI ({docImages.length}):
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {docImages.map((imgB64, imgIdx) => (
@@ -452,8 +480,9 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
                 <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">
                   Содержимое учебника / Текст теста *
                 </label>
-                <label className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold rounded-xl text-xs cursor-pointer transition flex items-center gap-1.5 shadow-2xs">
-                  {readingFile ? '⌛ Рендеринг PDF...' : '📁 Загрузить PDF / Фото (.jpg / .png / .pdf)'}
+                <label className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold rounded-xl text-xs cursor-pointer transition inline-flex items-center gap-1.5 shadow-2xs">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{readingFile ? 'Рендеринг PDF...' : 'Загрузить PDF / Фото'}</span>
                   <input
                     type="file"
                     ref={pdfInputRef}
@@ -487,9 +516,10 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
               type="button"
               disabled={scanningDoc || readingFile || (!docText.trim() && docImages.length === 0)}
               onClick={handleScanDocument}
-              className="px-8 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white font-extrabold rounded-2xl text-xs shadow-md transition disabled:opacity-40 cursor-pointer flex items-center gap-2"
+              className="px-7 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs shadow-sm transition disabled:opacity-40 cursor-pointer flex items-center gap-2"
             >
-              <span>{scanningDoc ? '⌛ AI решает и создаёт урок...' : '🚀 Сканировать и создать урок'}</span>
+              <Sparkles className="w-4 h-4" />
+              <span>{scanningDoc ? 'AI решает и создаёт урок...' : 'Сканировать и создать урок'}</span>
             </button>
           </div>
         </div>
@@ -497,9 +527,11 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
 
       {mode === 'visual' && (
         <VisualBuilderView
-          initialLesson={currentLesson}
+          initialLesson={builderSeedLesson}
           onSaveLesson={onSaveLesson}
-          onChangeLesson={l => { setCurrentLesson(l); setJsonText(JSON.stringify(l, null, 2)); }}
+          onChangeLesson={l => {
+            latestLessonRef.current = l;
+          }}
           onCancel={onCancel}
         />
       )}
@@ -528,7 +560,9 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
             onChange={e => {
               setJsonText(e.target.value);
               try {
-                setCurrentLesson(JSON.parse(e.target.value));
+                const parsed = JSON.parse(e.target.value);
+                latestLessonRef.current = parsed;
+                setBuilderSeedLesson(parsed);
               } catch {}
             }}
             className="w-full p-4 font-mono text-xs bg-slate-900 text-emerald-400 rounded-2xl outline-none shadow-inner leading-relaxed"
