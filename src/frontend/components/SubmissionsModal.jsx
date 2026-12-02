@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const SubmissionsModal = ({ lesson, onClose }) => {
+  const { toast } = useFeedback();
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedSub, setSelectedSub] = useState(null);
@@ -8,36 +11,21 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
   const [aiEvaluations, setAiEvaluations] = useState({});
   const [evaluatingBlockId, setEvaluatingBlockId] = useState(null);
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('teacher_jwt');
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return headers;
-  };
-
-  const fetchSubmissions = () => {
+  useEffect(() => {
     setLoading(true);
-    fetch('/api/homework/' + lesson.id, { headers: getAuthHeaders() })
-      .then(res => res.json())
-      .then(data => { 
-        setSubmissions(Array.isArray(data) ? data : []); 
-        setLoading(false); 
+    apiFetch(`/api/homework/${lesson.id}`)
+      .then(data => {
+        setSubmissions(Array.isArray(data) ? data : []);
+        setLoading(false);
       })
       .catch(() => setLoading(false));
-  };
 
-  useEffect(() => {
-    fetchSubmissions();
-
-    // Fetch full lesson to map block IDs to real question titles and choices
-    fetch(`/api/lessons/${lesson.id}`)
-      .then(res => res.json())
+    apiFetch(`/api/lessons/${lesson.id}`)
       .then(data => setFullLesson(data))
       .catch(() => {});
   }, [lesson.id]);
 
-  // Index blocks across all lesson pages by ID for instant lookup
-  const blockMap = React.useMemo(() => {
+  const blockMap = useMemo(() => {
     const map = {};
     if (!fullLesson) return map;
     (fullLesson.pages || []).forEach(p => {
@@ -51,36 +39,29 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
   const handleEvaluateOpenInput = async (blockId, prompt, studentText) => {
     setEvaluatingBlockId(blockId);
     try {
-      const res = await fetch('/api/homework/evaluate-open-input', {
+      const data = await apiFetch('/api/homework/evaluate-open-input', {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify({
           prompt: prompt || 'Answer the open question:',
           studentText: studentText || '',
           level: lesson.level || 'B1'
         })
       });
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        alert('Ошибка AI оценки: ' + (data.error || 'Попробуйте позже'));
-        return;
-      }
       setAiEvaluations(prev => ({ ...prev, [blockId]: data }));
+      toast.success('AI оценка готова!');
     } catch (e) {
-      alert('Ошибка соединения при оценке ответа');
+      toast.error(e.message || 'Ошибка AI оценки');
     } finally {
       setEvaluatingBlockId(null);
     }
   };
 
-  // Helper to render human-readable review cards for each task
   const renderAnswerCard = (blockId, val, idx, breakdown = {}) => {
     const block = blockMap[blockId] || {};
     const blockBreakdown = breakdown[blockId];
     const isOpenInput = (typeof val === 'object' && val?.text !== undefined) || block.type === 'open_input';
     const isMultipleChoice = (typeof val === 'object' && val?.selected !== undefined) || block.type === 'multiple_choice';
 
-    // 1. OPEN INPUT (WRITING / ESSAY)
     if (isOpenInput) {
       const studentText = typeof val === 'object' ? (val.text || '') : String(val);
       const promptText = block.prompt || 'Письменное задание:';
@@ -99,9 +80,9 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
               type="button"
               disabled={evaluatingBlockId === blockId}
               onClick={() => handleEvaluateOpenInput(blockId, promptText, studentText)}
-              className="px-3 py-1 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-extrabold rounded-xl text-xs shadow-xs hover:opacity-95 transition cursor-pointer disabled:opacity-40 shrink-0"
+              className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-extrabold rounded-xl text-xs shadow-xs hover:opacity-95 transition cursor-pointer disabled:opacity-40 shrink-0"
             >
-              {evaluatingBlockId === blockId ? '⌛ AI оценивает...' : '✨ AI Экспертная оценка'}
+              {evaluatingBlockId === blockId ? '⌛ AI оценивает...' : '✨ AI Оценка'}
             </button>
           </div>
 
@@ -111,11 +92,9 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
 
           {aiEval && (
             <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-2.5 animate-fade-in">
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-extrabold text-purple-950 uppercase tracking-wider">
-                  ⭐ Оценка: {aiEval.rubricScore} / {aiEval.maxRubric} ({aiEval.cefrEstimate})
-                </span>
-              </div>
+              <span className="text-xs font-extrabold text-purple-950 uppercase tracking-wider block">
+                ⭐ Оценка: {aiEval.rubricScore} / {aiEval.maxRubric} ({aiEval.cefrEstimate})
+              </span>
               <p className="text-xs text-purple-900 font-medium leading-relaxed">{aiEval.feedback}</p>
               {aiEval.corrections?.length > 0 && (
                 <div className="space-y-1 pt-1">
@@ -131,16 +110,14 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 2. MULTIPLE CHOICE QUESTION
     if (isMultipleChoice) {
       const selectedIdx = Number(val?.selected);
       const rawOptions = block.options || ['Option A', 'Option B'];
       const options = rawOptions.map(opt => typeof opt === 'object' && opt !== null ? (opt.text || opt.option || JSON.stringify(opt)) : String(opt));
-      
+
       const studentChosenText = options[selectedIdx] || `Вариант #${selectedIdx + 1}`;
       const correctIdx = typeof block.correct === 'number' ? block.correct : 0;
       const correctText = options[correctIdx] || `Вариант #${correctIdx + 1}`;
-
       const isCorrect = blockBreakdown ? Boolean(blockBreakdown.isFullyCorrect) : (selectedIdx === correctIdx);
 
       return (
@@ -184,7 +161,6 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
       );
     }
 
-    // 3. GAP FILL / WORD BANK / MATCHING / OTHER TASKS
     const isFullyCorrect = blockBreakdown ? Boolean(blockBreakdown.isFullyCorrect) : false;
     const earnedPts = blockBreakdown ? blockBreakdown.earned : 0;
     const maxPts = blockBreakdown ? blockBreakdown.max : 1;
@@ -230,7 +206,6 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
     );
   };
 
-  // Extract parsed submission data safely
   let parsedAnswers = {};
   let breakdownData = {};
   if (selectedSub) {
@@ -242,14 +217,15 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
       } else {
         parsedAnswers = raw || {};
       }
-    } catch (e) {}
+    } catch {}
   }
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-8 max-h-[88vh] overflow-y-auto shadow-2xl border border-slate-100 space-y-5">
-        
-        {/* MODAL HEADER */}
+    <div onClick={onClose} className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-8 max-h-[88vh] overflow-y-auto shadow-2xl border border-slate-100 space-y-5 animate-slide-up"
+      >
         <div className="flex justify-between items-start pb-4 border-b border-slate-100">
           <div>
             <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
@@ -259,9 +235,9 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
               Автоматическая проверка тестов и AI-разбор ответов
             </p>
           </div>
-          <button 
+          <button
             type="button"
-            onClick={onClose} 
+            onClick={onClose}
             className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 text-sm font-bold flex items-center justify-center cursor-pointer transition"
           >
             ✕
@@ -277,15 +253,14 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
           </div>
         ) : selectedSub ? (
           <div className="space-y-4">
-            <button 
+            <button
               type="button"
-              onClick={() => setSelectedSub(null)} 
+              onClick={() => setSelectedSub(null)}
               className="text-xs text-indigo-600 font-extrabold hover:underline cursor-pointer flex items-center gap-1"
             >
               ← Назад к списку учеников
             </button>
 
-            {/* STUDENT SUMMARY BANNER */}
             <div className="bg-indigo-50/80 p-4 sm:p-5 rounded-2xl border border-indigo-100 flex justify-between items-center gap-3">
               <div>
                 <h4 className="font-extrabold text-slate-900 text-base sm:text-lg">{selectedSub.student_name}</h4>
@@ -296,15 +271,13 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
               </span>
             </div>
 
-            {/* HUMAN-READABLE REVIEW CARDS */}
             <div className="space-y-3.5">
-              {Object.entries(parsedAnswers).map(([blockId, val], idx) => 
+              {Object.entries(parsedAnswers).map(([blockId, val], idx) =>
                 renderAnswerCard(blockId, val, idx, breakdownData)
               )}
             </div>
           </div>
         ) : (
-          /* SUBMISSIONS DIRECTORY LIST */
           <div className="space-y-2.5">
             {submissions.map(sub => {
               const pct = Math.round((sub.score / (sub.total_questions || 1)) * 100);
@@ -320,9 +293,9 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
                     }`}>
                       {sub.score} / {sub.total_questions} pts ({pct}%)
                     </span>
-                    <button 
+                    <button
                       type="button"
-                      onClick={() => setSelectedSub(sub)} 
+                      onClick={() => setSelectedSub(sub)}
                       className="px-3 sm:px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-xl transition cursor-pointer"
                     >
                       Просмотр ➔
