@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { BlockVideo } from '../BlockMedia.jsx';
 import { compressAndUploadImage } from '../../utils/youtube.js';
 import { normalizeBlockType } from '../BlockRenderer.jsx';
+import { apiFetch } from '../../utils/api.js';
+import { useFeedback } from '../ui/FeedbackProvider.jsx';
 
 function cleanVttToSentences(vttText = '') {
   if (!vttText) return '';
@@ -25,17 +27,20 @@ function cleanVttToSentences(vttText = '') {
 }
 
 const TextBlockEditor = ({ block, onChange }) => {
+  const { toast } = useFeedback();
   const [topicInput, setTopicInput] = useState('');
   const [textLength, setTextLength] = useState('250');
   const [generatingText, setGeneratingText] = useState(false);
 
   const handleAiAutoBuildText = async () => {
-    if (!topicInput.trim()) return alert('Type a topic or hint for the reading text first!');
+    if (!topicInput.trim()) {
+      toast.info('Введите тему или подсказку для текста');
+      return;
+    }
     setGeneratingText(true);
     try {
-      const res = await fetch('/api/ai/transform-block', {
+      const data = await apiFetch('/api/ai/transform-block', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actions: ['generate_text_passage'],
           sourceText: topicInput.trim(),
@@ -43,14 +48,14 @@ const TextBlockEditor = ({ block, onChange }) => {
           level: 'B1'
         })
       });
-      const data = await res.json();
-      if (res.ok && data.success && data.newBlocks?.[0]?.text) {
+      if (data.success && data.newBlocks?.[0]?.text) {
         onChange({ ...block, text: data.newBlocks[0].text });
+        toast.success('Текст сгенерирован!');
       } else {
-        alert('AI text generation failed: ' + (data.error || 'Unknown error'));
+        toast.error(data.error || 'Не удалось создать текст');
       }
     } catch (e) {
-      alert('Error generating reading text');
+      toast.error(e.message || 'Ошибка генерации текста');
     } finally {
       setGeneratingText(false);
     }
@@ -60,14 +65,14 @@ const TextBlockEditor = ({ block, onChange }) => {
     <div className="space-y-3">
       <div className="bg-gradient-to-r from-indigo-50/80 to-purple-50/80 p-3.5 rounded-2xl border border-indigo-100 space-y-2">
         <label className="block text-[11px] font-extrabold text-indigo-900 uppercase tracking-wider">
-          🪄 AI Text Auto-Writer: Type a topic and AI will write the passage
+          🪄 AI Text Auto-Writer: введите тему и AI напишет текст
         </label>
         <div className="flex flex-col sm:flex-row gap-2">
           <input
             type="text"
             value={topicInput}
             onChange={e => setTopicInput(e.target.value)}
-            placeholder="e.g. History of Twenty One Pilots, Ordering food..."
+            placeholder="например: History of Coffee, Ordering food..."
             className="flex-1 p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <div className="flex gap-2">
@@ -84,7 +89,7 @@ const TextBlockEditor = ({ block, onChange }) => {
               type="button"
               disabled={generatingText || !topicInput.trim()}
               onClick={handleAiAutoBuildText}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer flex-shrink-0"
+              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer shrink-0"
             >
               {generatingText ? '⌛ Writing...' : '🪄 AI Write'}
             </button>
@@ -96,41 +101,39 @@ const TextBlockEditor = ({ block, onChange }) => {
         rows="6"
         value={block.text || ''}
         onChange={e => onChange({ ...block, text: e.target.value })}
-        placeholder="Enter or paste reading story text..."
+        placeholder="Введите текст истории или статьи..."
         className="w-full p-3.5 border border-slate-200 rounded-xl text-slate-700 text-sm outline-none focus:ring-2 focus:ring-indigo-500 leading-relaxed font-sans"
-      ></textarea>
+      />
     </div>
   );
 };
 
 const GrammarCardEditor = ({ block, onChange }) => {
+  const { toast } = useFeedback();
   const [grammarTopicInput, setGrammarTopicInput] = useState(block.title || '');
   const [generatingGrammar, setGeneratingGrammar] = useState(false);
 
   const examples = Array.isArray(block.examples) ? block.examples : [];
-  const updateExample = (idx, val) => {
-    const updated = [...examples];
-    updated[idx] = val;
-    onChange({ ...block, examples: updated });
-  };
+  const updateExample = (idx, val) => onChange({ ...block, examples: examples.map((ex, i) => i === idx ? val : ex) });
   const addExample = () => onChange({ ...block, examples: [...examples, 'Example sentence'] });
   const removeExample = (idx) => onChange({ ...block, examples: examples.filter((_, i) => i !== idx) });
 
   const handleAiAutoBuildRule = async () => {
-    if (!grammarTopicInput.trim()) return alert('Type a grammar topic name first');
+    if (!grammarTopicInput.trim()) {
+      toast.info('Введите название грамматической темы');
+      return;
+    }
     setGeneratingGrammar(true);
     try {
-      const res = await fetch('/api/ai/transform-block', {
+      const data = await apiFetch('/api/ai/transform-block', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actions: ['generate_grammar_card'],
           sourceText: grammarTopicInput.trim(),
           level: 'B1'
         })
       });
-      const data = await res.json();
-      if (res.ok && data.success && data.newBlocks?.[0]) {
+      if (data.success && data.newBlocks?.[0]) {
         const rule = data.newBlocks[0];
         onChange({
           ...block,
@@ -139,9 +142,10 @@ const GrammarCardEditor = ({ block, onChange }) => {
           explanation: rule.explanation || '',
           examples: Array.isArray(rule.examples) ? rule.examples : ['Example sentence']
         });
+        toast.success('Карточка правила создана!');
       }
     } catch (e) {
-      alert('Error auto-building grammar card');
+      toast.error(e.message || 'Ошибка создания карточки правила');
     } finally {
       setGeneratingGrammar(false);
     }
@@ -151,14 +155,14 @@ const GrammarCardEditor = ({ block, onChange }) => {
     <div className="space-y-4 bg-gradient-to-r from-indigo-50/70 to-blue-50/70 p-5 rounded-3xl border border-indigo-100">
       <div className="bg-white p-3.5 rounded-2xl border border-indigo-100 space-y-2 shadow-2xs">
         <label className="block text-[11px] font-extrabold text-indigo-900 uppercase tracking-wider">
-          🪄 AI Rule Auto-Builder: Type topic name and let AI construct the rule card
+          🪄 AI Rule Auto-Builder: введите тему правила
         </label>
         <div className="flex gap-2">
           <input
             type="text"
             value={grammarTopicInput}
             onChange={e => setGrammarTopicInput(e.target.value)}
-            placeholder="e.g. Third Conditional, Used to vs Would..."
+            placeholder="например: Third Conditional, Used to vs Would..."
             className="flex-1 p-2.5 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <button
@@ -177,25 +181,25 @@ const GrammarCardEditor = ({ block, onChange }) => {
           type="text"
           value={block.title || ''}
           onChange={e => onChange({ ...block, title: e.target.value })}
-          placeholder="Grammar Rule Title..."
+          placeholder="Название правила..."
           className="p-2.5 border rounded-xl text-sm font-bold w-full bg-white"
         />
         <input
           type="text"
           value={block.formula || ''}
           onChange={e => onChange({ ...block, formula: e.target.value })}
-          placeholder="Formula (e.g. Subject + had + V3)..."
+          placeholder="Формула (напр. Subject + had + V3)..."
           className="p-2.5 border rounded-xl text-xs font-mono w-full bg-white text-indigo-900 font-bold"
         />
         <textarea
           rows="2"
           value={block.explanation || ''}
           onChange={e => onChange({ ...block, explanation: e.target.value })}
-          placeholder="Explanation of the rule..."
+          placeholder="Объяснение правила..."
           className="p-2.5 border rounded-xl text-xs w-full leading-relaxed bg-white font-medium"
-        ></textarea>
+        />
         <div className="space-y-1.5">
-          <label className="text-[10px] font-bold text-slate-500 uppercase">Context Examples:</label>
+          <label className="text-[10px] font-bold text-slate-500 uppercase">Примеры в контексте:</label>
           {examples.map((ex, i) => (
             <div key={i} className="flex gap-2 items-center">
               <input
@@ -204,11 +208,15 @@ const GrammarCardEditor = ({ block, onChange }) => {
                 onChange={e => updateExample(i, e.target.value)}
                 className="p-2 border rounded-xl text-xs flex-1 bg-white font-medium"
               />
-              {examples.length > 1 && <button onClick={() => removeExample(i)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>}
+              {examples.length > 1 && (
+                <button type="button" onClick={() => removeExample(i)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
+              )}
             </div>
           ))}
         </div>
-        <button onClick={addExample} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Add Example</button>
+        <button type="button" onClick={addExample} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">
+          + Добавить пример
+        </button>
       </div>
     </div>
   );
@@ -233,14 +241,14 @@ const TeacherNotesEditor = ({ block, onChange }) => (
       />
     </div>
     <div>
-      <label className="block text-[10px] font-bold text-amber-900 uppercase mb-1">💬 You can say (Речевой скрипт для учителя):</label>
+      <label className="block text-[10px] font-bold text-amber-900 uppercase mb-1">💬 Речевой скрипт для учителя:</label>
       <textarea
         rows="3"
         value={block.speech || ''}
         onChange={e => onChange({ ...block, speech: e.target.value })}
         placeholder="например: Look at these sentences and discuss what you notice..."
         className="w-full p-2.5 bg-white border border-amber-300 rounded-xl text-xs font-medium"
-      ></textarea>
+      />
     </div>
   </div>
 );
@@ -256,44 +264,46 @@ const InlineSelectEditor = ({ block, onChange }) => (
     />
     <div className="space-y-1">
       <label className="block text-[10px] font-bold text-indigo-900 uppercase">
-        Предложения с выпадающими списками (Укажите звёздочкой * правильный ответ):
+        Предложения с выбором (отметьте правильный ответ звёздочкой *):
       </label>
       <textarea
         rows="5"
         value={block.text || ''}
         onChange={e => onChange({ ...block, text: e.target.value })}
-        placeholder="1. We can [stop over* | set off] at Brussels.
-2. I like traveling [off the beaten path* | steer clear of]."
+        placeholder="1. We can [stop over* | set off] at Brussels.&#10;2. I like traveling [off the beaten path* | steer clear of]."
         className="w-full p-3 border border-indigo-200 rounded-xl text-xs font-mono bg-slate-900 text-emerald-400 outline-none focus:ring-2 focus:ring-indigo-500 leading-relaxed"
-      ></textarea>
+      />
     </div>
   </div>
 );
 
 const SpinningWheelEditor = ({ block, onChange }) => {
+  const { toast } = useFeedback();
   const [wheelPrompt, setWheelPrompt] = useState('');
   const [generatingWheel, setGeneratingWheel] = useState(false);
   const rawItems = Array.isArray(block.items) ? block.items.join('\n') : '';
 
   const handleAiAutoBuildWheel = async () => {
-    if (!wheelPrompt.trim()) return alert('Type a speaking theme or topic first!');
+    if (!wheelPrompt.trim()) {
+      toast.info('Введите тему для вопросов');
+      return;
+    }
     setGeneratingWheel(true);
     try {
-      const res = await fetch('/api/ai/transform-block', {
+      const data = await apiFetch('/api/ai/transform-block', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actions: ['spinning_wheel'],
           sourceText: wheelPrompt.trim(),
           level: 'B1'
         })
       });
-      const data = await res.json();
-      if (res.ok && data.success && data.newBlocks?.[0]?.items) {
+      if (data.success && data.newBlocks?.[0]?.items) {
         onChange({ ...block, items: data.newBlocks[0].items });
+        toast.success('Вопросы для колеса готовы!');
       }
     } catch (e) {
-      alert('Error generating questions');
+      toast.error(e.message || 'Ошибка генерации вопросов');
     } finally {
       setGeneratingWheel(false);
     }
@@ -303,15 +313,11 @@ const SpinningWheelEditor = ({ block, onChange }) => {
     <div className="space-y-4 bg-purple-50/60 p-5 rounded-3xl border border-purple-200">
       <div className="flex items-center gap-2">
         <span className="text-base">🎡</span>
-        <h5 className="font-extrabold text-purple-950 text-xs uppercase tracking-wider">
-          Колесо Вопросов и Слов
-        </h5>
+        <h5 className="font-extrabold text-purple-950 text-xs uppercase tracking-wider">Колесо Вопросов и Слов</h5>
       </div>
 
       <div className="bg-white p-3 rounded-2xl border border-purple-200 space-y-2">
-        <label className="block text-[10px] font-bold text-purple-900 uppercase">
-          🪄 AI Генератор Вопросов:
-        </label>
+        <label className="block text-[10px] font-bold text-purple-900 uppercase">🪄 AI Генератор Вопросов:</label>
         <div className="flex gap-2">
           <input
             type="text"
@@ -351,7 +357,7 @@ const SpinningWheelEditor = ({ block, onChange }) => {
           }}
           placeholder="Question 1...&#10;Question 2...&#10;Question 3..."
           className="w-full p-2.5 bg-white border border-purple-200 rounded-xl text-xs font-sans"
-        ></textarea>
+        />
       </div>
       <label className="flex items-center gap-2 text-xs font-bold text-purple-950 cursor-pointer pt-1">
         <input
@@ -367,6 +373,7 @@ const SpinningWheelEditor = ({ block, onChange }) => {
 };
 
 const VideoBlockEditor = ({ block, onChange }) => {
+  const { toast } = useFeedback();
   const [fetchingSubtitles, setFetchingSubtitles] = useState(false);
   const [subtitleStatus, setSubtitleStatus] = useState('');
 
@@ -377,11 +384,9 @@ const VideoBlockEditor = ({ block, onChange }) => {
         const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(newUrl)}&format=json`);
         if (res.ok) {
           const data = await res.json();
-          if (data.title) {
-            onChange({ ...block, url: newUrl, title: data.title });
-          }
+          if (data.title) onChange({ ...block, url: newUrl, title: data.title });
         }
-      } catch (e) {}
+      } catch {}
     }
   };
 
@@ -394,33 +399,31 @@ const VideoBlockEditor = ({ block, onChange }) => {
   };
 
   const handleAutoFetchSubtitles = async () => {
-    if (!block.url) return alert('Enter YouTube URL first!');
+    if (!block.url) {
+      toast.info('Сначала вставьте ссылку на YouTube');
+      return;
+    }
     setFetchingSubtitles(true);
-    setSubtitleStatus('⌛ Extracting transcript...');
+    setSubtitleStatus('⌛ Извлечение субтитров...');
 
     let transcript = null;
     try {
-      const res = await fetch('/api/youtube/transcript', {
+      const data = await apiFetch('/api/youtube/transcript', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: block.url })
       });
-      
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.transcript) {
-          transcript = cleanVttToSentences(data.transcript);
-        }
+      if (data.success && data.transcript) {
+        transcript = cleanVttToSentences(data.transcript);
       }
-    } catch (e) {}
+    } catch {}
 
     setFetchingSubtitles(false);
 
     if (transcript) {
       onChange({ ...block, transcript });
-      setSubtitleStatus(`✅ Transcript loaded! (${transcript.split(' ').length} words)`);
+      setSubtitleStatus(`✅ Субтитры загружены! (${transcript.split(' ').length} слов)`);
     } else {
-      setSubtitleStatus(`ℹ️ Subtitles not found automatically. Please paste transcript below.`);
+      setSubtitleStatus('ℹ️ Субтитры не найдены автоматически — вставьте текст вручную.');
     }
   };
 
@@ -446,7 +449,7 @@ const VideoBlockEditor = ({ block, onChange }) => {
       <div className="space-y-1.5">
         <div className="flex justify-between items-center">
           <label className="text-[10px] font-bold text-slate-500 uppercase">
-            📝 Video Transcript / Script (Used by AI Assistant)
+            📝 Транскрипт видео (используется AI Ассистентом)
           </label>
           <button
             type="button"
@@ -458,15 +461,19 @@ const VideoBlockEditor = ({ block, onChange }) => {
           </button>
         </div>
 
-        {subtitleStatus && <p className="text-xs font-semibold text-indigo-600 bg-indigo-50/80 p-2 rounded-lg border border-indigo-100">{subtitleStatus}</p>}
+        {subtitleStatus && (
+          <p className="text-xs font-semibold text-indigo-600 bg-indigo-50/80 p-2 rounded-lg border border-indigo-100">
+            {subtitleStatus}
+          </p>
+        )}
 
         <textarea
           rows="5"
           value={block.transcript || ''}
           onChange={handleTranscriptInput}
-          placeholder="Paste raw transcripts here..."
+          placeholder="Вставьте субтитры или текст видео..."
           className="w-full p-2.5 border rounded-xl text-xs font-sans bg-slate-50 outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500 leading-relaxed"
-        ></textarea>
+        />
       </div>
 
       {block.url && <BlockVideo block={block} />}
@@ -475,6 +482,7 @@ const VideoBlockEditor = ({ block, onChange }) => {
 };
 
 const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }) => {
+  const { toast, prompt } = useFeedback();
   const [promptInput, setPromptInput] = useState('');
   const [imageStyle, setImageStyle] = useState('cinematic, photorealistic, 4k, natural lighting');
   const [generatingAiImg, setGeneratingAiImg] = useState(false);
@@ -483,13 +491,15 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
   const images = Array.isArray(block.images) ? block.images : (block.url ? [{ url: block.url, caption: block.caption || '' }] : []);
 
   const updateImg = (idx, field, val) => {
-    const updated = [...images];
-    updated[idx] = { ...updated[idx], [field]: val };
+    const updated = images.map((img, i) => i === idx ? { ...img, [field]: val } : img);
     onChange({ ...block, images: updated, url: updated[0]?.url || '' });
   };
 
   const handleGenerateAiImage = () => {
-    if (!promptInput.trim()) return alert('Please enter an image description first!');
+    if (!promptInput.trim()) {
+      toast.info('Опишите картинку, которую нужно сгенерировать');
+      return;
+    }
     setGeneratingAiImg(true);
 
     const cleanInput = promptInput.trim().slice(0, 160);
@@ -499,10 +509,9 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
 
     const updated = [{ url: generatedUrl, caption: cleanInput }];
     onChange({ ...block, images: updated, url: generatedUrl, caption: cleanInput });
+    toast.success('Изображение создаётся...');
 
-    setTimeout(() => {
-      setGeneratingAiImg(false);
-    }, 2500);
+    setTimeout(() => setGeneratingAiImg(false), 2000);
   };
 
   const handleAutoSuggestPrompt = () => {
@@ -515,8 +524,12 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
     }
   };
 
-  const handleAddUrl = () => {
-    const rawUrl = prompt('Enter or paste image URL:');
+  const handleAddUrl = async () => {
+    const rawUrl = await prompt({
+      title: 'Добавить изображение по ссылке',
+      placeholder: 'https://example.com/photo.jpg',
+      confirmText: 'Добавить'
+    });
     if (!rawUrl || !rawUrl.trim()) return;
 
     let cleanUrl = rawUrl.trim();
@@ -525,7 +538,7 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
         const urlObj = new URL(cleanUrl);
         const realImg = urlObj.searchParams.get('imgurl');
         if (realImg) cleanUrl = decodeURIComponent(realImg);
-      } catch (e) {}
+      } catch {}
     }
 
     const updated = [...images, { url: cleanUrl, caption: '' }];
@@ -541,8 +554,9 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
       const compressedBase64 = await compressAndUploadImage(file);
       const updated = [...images, { url: compressedBase64, caption: file.name }];
       onChange({ ...block, images: updated, url: updated[0]?.url || '' });
+      toast.success('Фото загружено!');
     } catch (err) {
-      alert('Image upload error: ' + err.message);
+      toast.error('Ошибка загрузки фото: ' + err.message);
     } finally {
       setUploadingImage(false);
     }
@@ -560,7 +574,7 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
           <div className="flex items-center gap-2">
             <span className="text-xl">🎨</span>
             <label className="block text-[11px] font-extrabold text-indigo-900 uppercase tracking-wider">
-              AI Image Generator (0 Tokens & 0 Neurons via FLUX / SDXL)
+              AI Image Generator (FLUX / SDXL)
             </label>
           </div>
           <button
@@ -568,7 +582,7 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
             onClick={handleAutoSuggestPrompt}
             className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 transition cursor-pointer shadow-2xs"
           >
-            🪄 Suggest from Lesson
+            🪄 Предложить по теме
           </button>
         </div>
 
@@ -577,7 +591,7 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
             type="text"
             value={promptInput}
             onChange={e => setPromptInput(e.target.value)}
-            placeholder="Describe image (e.g. Band members in Trench, Victorian library)..."
+            placeholder="Опишите картинку на английском..."
             className="flex-1 p-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-medium text-slate-800 outline-none"
           />
 
@@ -586,10 +600,10 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
             onChange={e => setImageStyle(e.target.value)}
             className="p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer"
           >
-            <option value="cinematic, photorealistic, 4k, natural lighting">📸 Photorealistic</option>
-            <option value="colorful digital art illustration, clean, modern">🎨 Digital Illustration</option>
-            <option value="vintage watercolor painting, artistic, soft lighting">🖌️ Watercolor / Art</option>
-            <option value="editorial documentary photo, National Geographic style">📰 Editorial Photo</option>
+            <option value="cinematic, photorealistic, 4k, natural lighting">📸 Фотореализм</option>
+            <option value="colorful digital art illustration, clean, modern">🎨 Иллюстрация</option>
+            <option value="vintage watercolor painting, artistic, soft lighting">🖌️ Акварель</option>
+            <option value="editorial documentary photo, National Geographic style">📰 Репортаж</option>
           </select>
 
           <button
@@ -607,7 +621,7 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
         type="text"
         value={block.caption || ''}
         onChange={e => onChange({ ...block, caption: e.target.value })}
-        placeholder="Gallery caption / description..."
+        placeholder="Общая подпись для галереи..."
         className="p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold w-full outline-none focus:border-indigo-500"
       />
 
@@ -616,19 +630,13 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
           {images.map((img, i) => (
             <div key={i} className="p-2.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 relative group shadow-2xs">
               <div className="w-full h-32 relative bg-slate-100 rounded-xl overflow-hidden flex items-center justify-center border border-slate-200">
-                <img
-                  src={img.url}
-                  alt="Visual"
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  className="w-full h-full object-cover"
-                />
+                <img src={img.url} alt="Visual" referrerPolicy="no-referrer" loading="lazy" className="w-full h-full object-cover" />
               </div>
               <input
                 type="text"
                 value={img.caption || ''}
                 onChange={e => updateImg(i, 'caption', e.target.value)}
-                placeholder="Caption..."
+                placeholder="Подпись..."
                 className="p-1.5 border border-slate-200 rounded-lg text-xs w-full bg-white outline-none"
               />
               <button
@@ -649,10 +657,10 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
           onClick={handleAddUrl}
           className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition flex items-center gap-1"
         >
-          🔗 Add Image URL
+          🔗 Добавить по ссылке
         </button>
         <label className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-xs font-bold cursor-pointer transition flex items-center gap-1">
-          {uploadingImage ? '⌛ Compressing photo...' : '📁 Upload Local Photo'}
+          {uploadingImage ? '⌛ Сжатие фото...' : '📁 Загрузить с устройства'}
           <input type="file" accept="image/*" onChange={handleFileUpload} disabled={uploadingImage} className="hidden" />
         </label>
       </div>
@@ -670,17 +678,19 @@ const AudioBlockEditor = ({
   level = 'B1',
   extractLessonContext
 }) => {
+  const { toast } = useFeedback();
   const [sourceMode, setSourceMode] = useState('page1');
-  const [customTopic, setCustomTopic] = useState(block.title && !block.title.includes('аудиозапись') && !block.title.includes('Story Discussion') ? block.title : '');
+  const [customTopic, setCustomTopic] = useState(
+    block.title && !block.title.includes('аудиозапись') && !block.title.includes('Story Discussion') ? block.title : ''
+  );
   const [generatingPodcast, setGeneratingPodcast] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
   const handleGeneratePodcast = async () => {
     setGeneratingPodcast(true);
-    setStatusMsg('⌛ AI writing 2-min podcast script and synthesizing audio...');
+    setStatusMsg('⌛ AI пишет сценарий подкаста и синтезирует озвучку...');
 
     let sourceContent = '';
-    
     if (pages && Array.isArray(pages)) {
       for (const p of pages) {
         for (const b of (p.blocks || [])) {
@@ -707,9 +717,8 @@ const AudioBlockEditor = ({
     if (!topicToUse) topicToUse = 'Lesson Story Discussion';
 
     try {
-      const res = await fetch('/api/ai/generate-podcast', {
+      const data = await apiFetch('/api/ai/generate-podcast', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic: topicToUse,
           lessonTitle: lessonTitle || lesson?.title || lesson?.topic || '',
@@ -719,22 +728,23 @@ const AudioBlockEditor = ({
           extraInstructions: 'Make the audio script approximately 2 minutes long (around 250-300 words). Maintain a natural pace.'
         })
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+
+      if (data.success) {
         onChange({
           ...block,
           title: data.title || topicToUse,
           transcript: data.script || block.transcript,
           url: data.audioUrl || block.url,
-          tracks: data.tracks || [] // Save the 3 paragraph tracks!
+          tracks: data.tracks || []
         });
-        setStatusMsg('✅ 3-Part Audio & Podcast generated!');
+        setStatusMsg('✅ Аудио-подкаст из 3 частей создан!');
+        toast.success('Подкаст сгенерирован!');
       } else {
-        alert('Podcast generation failed: ' + (data.error || 'Unknown error'));
+        toast.error(data.error || 'Ошибка создания подкаста');
         setStatusMsg('');
       }
     } catch (e) {
-      alert('Error connecting to podcast generation service');
+      toast.error(e.message || 'Ошибка соединения с сервисом подкастов');
       setStatusMsg('');
     } finally {
       setGeneratingPodcast(false);
@@ -750,19 +760,19 @@ const AudioBlockEditor = ({
           <div className="flex items-center gap-2">
             <span className="text-xl">🎙️</span>
             <label className="block text-[11px] font-extrabold text-indigo-900 uppercase tracking-wider">
-              AI Podcast Studio: Auto-generate 2-min spoken dialogue & voiceover
+              AI Podcast Studio: озвучка и сценарий (~2 мин)
             </label>
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-slate-500 font-bold uppercase">Source:</span>
+            <span className="text-[10px] text-slate-500 font-bold uppercase">Источник:</span>
             <select
               value={sourceMode}
               onChange={(e) => setSourceMode(e.target.value)}
               className="bg-slate-50 border border-slate-200 text-indigo-700 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none cursor-pointer hover:bg-slate-100 transition"
             >
-              <option value="page1">📄 Use Lesson Story: {resolvedThemeDisplay}</option>
-              <option value="custom">✍️ Custom Topic Prompt</option>
+              <option value="page1">📄 История урока: {resolvedThemeDisplay}</option>
+              <option value="custom">✍️ Своя тема</option>
             </select>
           </div>
         </div>
@@ -772,7 +782,7 @@ const AudioBlockEditor = ({
             type="text"
             value={customTopic}
             onChange={e => setCustomTopic(e.target.value)}
-            placeholder={sourceMode === 'page1' ? `Topic: ${resolvedThemeDisplay}...` : 'Type podcast topic (e.g. Travel tips, Job interview)...'}
+            placeholder={sourceMode === 'page1' ? `Тема: ${resolvedThemeDisplay}...` : 'Введите тему подкаста...'}
             className="flex-1 p-2.5 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-500 rounded-xl text-xs font-bold text-slate-800 outline-none transition"
           />
           <button
@@ -794,7 +804,7 @@ const AudioBlockEditor = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
-          <label className="text-[10px] font-bold text-slate-500 uppercase">Episode Title:</label>
+          <label className="text-[10px] font-bold text-slate-500 uppercase">Название эпизода:</label>
           <input
             type="text"
             value={block.title || ''}
@@ -804,12 +814,12 @@ const AudioBlockEditor = ({
           />
         </div>
         <div className="space-y-1">
-          <label className="text-[10px] font-bold text-slate-500 uppercase">Audio Source (MP3 URL or Generated Base64):</label>
+          <label className="text-[10px] font-bold text-slate-500 uppercase">Аудио источник (MP3 URL):</label>
           <input
             type="text"
             value={block.url || ''}
             onChange={e => onChange({ ...block, url: e.target.value })}
-            placeholder="Direct MP3 URL or generated voiceover..."
+            placeholder="Direct MP3 URL..."
             className="w-full p-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-mono text-slate-700 outline-none transition"
           />
         </div>
@@ -818,7 +828,7 @@ const AudioBlockEditor = ({
       {block.tracks && block.tracks.length > 0 ? (
         <div className="p-3.5 bg-white rounded-2xl border border-slate-200 space-y-2 shadow-2xs">
           <span className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider block">
-            Live Audio Preview ({block.tracks.length} Parts = ~2 Min Total):
+            Предпрослушивание ({block.tracks.length} части):
           </span>
           <div className="space-y-2">
             {block.tracks.map((t, idx) => (
@@ -833,7 +843,7 @@ const AudioBlockEditor = ({
         </div>
       ) : block.url ? (
         <div className="p-3.5 bg-white rounded-2xl border border-slate-200 space-y-1.5 shadow-2xs">
-          <span className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider block">Live Audio Preview:</span>
+          <span className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider block">Предпрослушивание:</span>
           <audio controls className="w-full h-10" key={block.url}>
             <source src={block.url} type="audio/mpeg" />
             <source src={block.url} type="audio/wav" />
@@ -843,28 +853,27 @@ const AudioBlockEditor = ({
 
       <div className="space-y-1.5">
         <label className="text-[10px] font-bold text-slate-500 uppercase block">
-          📝 Spoken Podcast Script / Transcript (Used by AI Assistant for Tasks):
+          📝 Текст подкаста / Транскрипт:
         </label>
         <textarea
           rows="4"
           value={block.transcript || ''}
           onChange={e => onChange({ ...block, transcript: e.target.value })}
-          placeholder="The spoken script text will appear here. Teachers can click '✨ Generate / Fill with AI' to build comprehension questions from this script..."
+          placeholder="Текст аудиозаписи..."
           className="w-full p-3 bg-white border border-slate-200 rounded-xl text-xs font-sans text-slate-800 outline-none focus:border-indigo-500 leading-relaxed transition"
-        ></textarea>
+        />
       </div>
     </div>
   );
 };
 
 const SentenceReorderEditor = ({ block, onChange }) => {
-  const sentences = Array.isArray(block.sentences) && block.sentences.length > 0 
-    ? block.sentences 
+  const sentences = Array.isArray(block.sentences) && block.sentences.length > 0
+    ? block.sentences
     : (block.sentence ? [block.sentence] : ['Consistent practice builds conversational fluency.']);
 
   const updateSentence = (idx, text) => {
-    const updated = [...sentences];
-    updated[idx] = text;
+    const updated = sentences.map((s, i) => i === idx ? text : s);
     onChange({ ...block, sentences: updated, sentence: updated[0] || '' });
   };
 
@@ -885,17 +894,17 @@ const SentenceReorderEditor = ({ block, onChange }) => {
         type="text"
         value={block.instruction || ''}
         onChange={e => onChange({ ...block, instruction: e.target.value })}
-        placeholder="Instruction..."
+        placeholder="Инструкция..."
         className="p-2 border rounded-xl text-xs w-full"
       />
 
       <div className="space-y-3">
-        <div className="flex justify-between items-center">
+        <div className="flex justify-between items-center flex-wrap gap-2">
           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
             Предложения для сборки ({sentences.length}):
           </label>
           <span className="text-[11px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
-            AI автоматически сгруппирует длинные предложения в фразы
+            Длинные фразы автоматически группируются по 2 слова
           </span>
         </div>
 
@@ -911,11 +920,11 @@ const SentenceReorderEditor = ({ block, onChange }) => {
                   type="text"
                   value={sent}
                   onChange={e => updateSentence(i, e.target.value)}
-                  placeholder="Target sentence..."
+                  placeholder="Целевое предложение..."
                   className="p-2 border rounded-xl text-xs flex-1 bg-white font-bold text-slate-800"
                 />
                 {sentences.length > 1 && (
-                  <button onClick={() => removeSentence(i)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>
+                  <button type="button" onClick={() => removeSentence(i)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
                 )}
               </div>
 
@@ -948,30 +957,16 @@ const CategorizationEditor = ({ block, onChange }) => {
   const categories = block.categories || ['Категория 1', 'Категория 2'];
   const items = block.items || [];
 
-  const updateCategory = (idx, val) => {
-    const updated = [...categories];
-    updated[idx] = val;
-    onChange({ ...block, categories: updated });
-  };
+  const updateCategory = (idx, val) => onChange({ ...block, categories: categories.map((c, i) => i === idx ? val : c) });
   const addCategory = () => onChange({ ...block, categories: [...categories, `Категория ${categories.length + 1}`] });
-  const removeCategory = (idx) => {
-    const updated = categories.filter((_, i) => i !== idx);
-    onChange({ ...block, categories: updated });
-  };
+  const removeCategory = (idx) => onChange({ ...block, categories: categories.filter((_, i) => i !== idx) });
 
-  const updateItem = (idx, field, val) => {
-    const updated = [...items];
-    updated[idx] = { ...updated[idx], [field]: val };
-    onChange({ ...block, items: updated });
-  };
+  const updateItem = (idx, field, val) => onChange({ ...block, items: items.map((it, i) => i === idx ? { ...it, [field]: val } : it) });
   const addItem = () => onChange({
     ...block,
-    items: [...items, { id: `it-${Date.now()}`, text: 'Новое слово', categoryIndex: 0 }]
+    items: [...items, { id: `it-${crypto.randomUUID().slice(0, 6)}`, text: 'Новое слово', categoryIndex: 0 }]
   });
-  const removeItem = (idx) => {
-    const updated = items.filter((_, i) => i !== idx);
-    onChange({ ...block, items: updated });
-  };
+  const removeItem = (idx) => onChange({ ...block, items: items.filter((_, i) => i !== idx) });
 
   return (
     <div className="space-y-4">
@@ -979,7 +974,7 @@ const CategorizationEditor = ({ block, onChange }) => {
         type="text"
         value={block.instruction || ''}
         onChange={e => onChange({ ...block, instruction: e.target.value })}
-        placeholder="Instruction..."
+        placeholder="Инструкция..."
         className="p-2 border rounded-xl text-xs w-full"
       />
 
@@ -995,12 +990,12 @@ const CategorizationEditor = ({ block, onChange }) => {
                 className="p-2 border rounded-xl text-xs font-bold flex-1 bg-white"
               />
               {categories.length > 2 && (
-                <button onClick={() => removeCategory(idx)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>
+                <button type="button" onClick={() => removeCategory(idx)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
               )}
             </div>
           ))}
         </div>
-        <button onClick={addCategory} className="px-3 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold cursor-pointer">+ Добавить категорию</button>
+        <button type="button" onClick={addCategory} className="px-3 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold cursor-pointer">+ Добавить категорию</button>
       </div>
 
       <div className="space-y-2">
@@ -1024,11 +1019,11 @@ const CategorizationEditor = ({ block, onChange }) => {
                   <option key={cIdx} value={cIdx}>{cat}</option>
                 ))}
               </select>
-              <button onClick={() => removeItem(idx)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>
+              <button type="button" onClick={() => removeItem(idx)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
             </div>
           ))}
         </div>
-        <button onClick={addItem} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Добавить слово</button>
+        <button type="button" onClick={addItem} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Добавить слово</button>
       </div>
     </div>
   );
@@ -1038,9 +1033,7 @@ const LinkBlockEditor = ({ block, onChange }) => (
   <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
     <div className="flex items-center gap-2">
       <span className="text-base">🔗</span>
-      <h5 className="font-extrabold text-slate-900 text-xs uppercase tracking-wider">
-        Веб-ссылка и Окно Просмотра
-      </h5>
+      <h5 className="font-extrabold text-slate-900 text-xs uppercase tracking-wider">Веб-ссылка и Окно Просмотра</h5>
     </div>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <input
@@ -1075,7 +1068,7 @@ const LinkBlockEditor = ({ block, onChange }) => (
           onChange={() => onChange({ ...block, displayMode: 'modal' })}
           className="accent-indigo-600"
         />
-        <span>Плавающее окно (Hover Modal)</span>
+        <span>Плавающее окно</span>
       </label>
       <label className="flex items-center gap-1.5 cursor-pointer">
         <input
@@ -1085,7 +1078,7 @@ const LinkBlockEditor = ({ block, onChange }) => (
           onChange={() => onChange({ ...block, displayMode: 'new_tab' })}
           className="accent-indigo-600"
         />
-        <span>Новая вкладка (New Tab)</span>
+        <span>Новая вкладка</span>
       </label>
     </div>
   </div>
@@ -1096,7 +1089,6 @@ export const EditableBlockCard = ({
   onChange,
   lesson,
   pages = [],
-  availableSourceBlocks = [],
   extractLessonContext,
   sourceText = '',
   lessonTitle = '',
@@ -1136,7 +1128,7 @@ export const EditableBlockCard = ({
   if (type === 'teacher_notes') return <TeacherNotesEditor block={block} onChange={onChange} />;
   if (type === 'inline_select') return <InlineSelectEditor block={block} onChange={onChange} />;
   if (type === 'spinning_wheel') return <SpinningWheelEditor block={block} onChange={onChange} />;
-  
+
   if (type === 'image') {
     return (
       <ImageBlockEditor
@@ -1149,7 +1141,7 @@ export const EditableBlockCard = ({
   }
 
   if (type === 'video') return <VideoBlockEditor block={block} onChange={onChange} />;
-  
+
   if (type === 'audio') {
     return (
       <AudioBlockEditor
@@ -1171,11 +1163,7 @@ export const EditableBlockCard = ({
 
   if (type === 'flashcards') {
     const cards = Array.isArray(block.cards) ? block.cards : [];
-    const updateCard = (idx, field, val) => {
-      const updated = [...cards];
-      updated[idx] = { ...updated[idx], [field]: val };
-      onChange({ ...block, cards: updated });
-    };
+    const updateCard = (idx, field, val) => onChange({ ...block, cards: cards.map((c, i) => i === idx ? { ...c, [field]: val } : c) });
     const addCard = () => onChange({ ...block, cards: [...cards, { front: 'Word', back: 'Translation', example: '' }] });
     const removeCard = (idx) => onChange({ ...block, cards: cards.filter((_, i) => i !== idx) });
 
@@ -1185,7 +1173,7 @@ export const EditableBlockCard = ({
           type="text"
           value={block.title || ''}
           onChange={e => onChange({ ...block, title: e.target.value })}
-          placeholder="Flashcards Title..."
+          placeholder="Заголовок карточек..."
           className="p-2 border rounded-xl text-xs font-bold w-full"
         />
         <div className="space-y-2">
@@ -1195,28 +1183,28 @@ export const EditableBlockCard = ({
                 type="text"
                 value={c.front || ''}
                 onChange={e => updateCard(i, 'front', e.target.value)}
-                placeholder="Target Word..."
+                placeholder="Слово..."
                 className="p-2 border rounded-lg text-xs w-full sm:w-1/3 font-bold bg-white"
               />
               <input
                 type="text"
                 value={c.back || ''}
                 onChange={e => updateCard(i, 'back', e.target.value)}
-                placeholder="Translation..."
+                placeholder="Перевод..."
                 className="p-2 border rounded-lg text-xs w-full sm:w-1/3 bg-white text-indigo-700 font-semibold"
               />
               <input
                 type="text"
                 value={c.example || ''}
                 onChange={e => updateCard(i, 'example', e.target.value)}
-                placeholder="Context Example Sentence..."
+                placeholder="Пример в предложении..."
                 className="p-2 border rounded-lg text-xs w-full sm:w-1/3 italic bg-white"
               />
-              <button onClick={() => removeCard(i)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>
+              <button type="button" onClick={() => removeCard(i)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
             </div>
           ))}
         </div>
-        <button onClick={addCard} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Add Flashcard</button>
+        <button type="button" onClick={addCard} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Добавить карточку</button>
       </div>
     );
   }
@@ -1225,11 +1213,7 @@ export const EditableBlockCard = ({
     const rawOptions = Array.isArray(block.options) ? block.options : ['Option A', 'Option B'];
     const options = rawOptions.map(opt => typeof opt === 'object' && opt !== null ? (opt.text || opt.option || JSON.stringify(opt)) : String(opt));
 
-    const updateOpt = (idx, val) => {
-      const updated = [...options];
-      updated[idx] = val;
-      onChange({ ...block, options: updated });
-    };
+    const updateOpt = (idx, val) => onChange({ ...block, options: options.map((o, i) => i === idx ? val : o) });
     const addOpt = () => onChange({ ...block, options: [...options, 'New Option'] });
     const removeOpt = (idx) => onChange({ ...block, options: options.filter((_, i) => i !== idx) });
 
@@ -1239,11 +1223,11 @@ export const EditableBlockCard = ({
           type="text"
           value={block.question || ''}
           onChange={e => onChange({ ...block, question: e.target.value })}
-          placeholder="Quiz question..."
+          placeholder="Вопрос теста..."
           className="p-2.5 border rounded-xl text-sm font-bold w-full"
         />
         <div className="space-y-2">
-          <label className="text-[10px] font-bold text-slate-400 uppercase">Answer Options (Select correct radio):</label>
+          <label className="text-[10px] font-bold text-slate-400 uppercase">Варианты ответа (отметьте правильный):</label>
           {options.map((opt, i) => (
             <div key={i} className="flex gap-2 items-center">
               <input
@@ -1259,11 +1243,13 @@ export const EditableBlockCard = ({
                 onChange={e => updateOpt(i, e.target.value)}
                 className="p-2 border rounded-xl text-xs flex-1 bg-white font-medium"
               />
-              {options.length > 2 && <button onClick={() => removeOpt(i)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>}
+              {options.length > 2 && (
+                <button type="button" onClick={() => removeOpt(i)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
+              )}
             </div>
           ))}
         </div>
-        <button onClick={addOpt} className="px-3 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold cursor-pointer">+ Add Option</button>
+        <button type="button" onClick={addOpt} className="px-3 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold cursor-pointer">+ Добавить вариант</button>
       </div>
     );
   }
@@ -1275,7 +1261,7 @@ export const EditableBlockCard = ({
           type="text"
           value={block.instruction || ''}
           onChange={e => onChange({ ...block, instruction: e.target.value })}
-          placeholder="Instruction..."
+          placeholder="Инструкция..."
           className="p-2 border rounded-xl text-xs w-full"
         />
         <textarea
@@ -1288,10 +1274,12 @@ export const EditableBlockCard = ({
               .filter(w => !/^[-_.\s]+$/.test(w));
             onChange({ ...block, text: textVal, answers: matches });
           }}
-          placeholder="Sentences with gaps in brackets:&#10;1. Yesterday she [went] to school.&#10;2. They [have seen] this movie before."
+          placeholder="Предложения с пропусками в скобках:&#10;1. Yesterday she [went] to school."
           className="p-2.5 border rounded-xl text-sm font-medium w-full font-mono leading-relaxed"
-        ></textarea>
-        <p className="text-[11px] text-slate-400">Распознанные ответы: <strong className="text-indigo-600 font-bold">{block.answers?.join(', ') || 'нет'}</strong></p>
+        />
+        <p className="text-[11px] text-slate-400">
+          Распознанные ответы: <strong className="text-indigo-600 font-bold">{block.answers?.join(', ') || 'нет'}</strong>
+        </p>
       </div>
     );
   }
@@ -1304,21 +1292,21 @@ export const EditableBlockCard = ({
           type="text"
           value={block.instruction || ''}
           onChange={e => onChange({ ...block, instruction: e.target.value })}
-          placeholder="Instruction..."
+          placeholder="Инструкция..."
           className="p-2 border rounded-xl text-xs w-full"
         />
         <textarea
           rows="3"
           value={block.text || ''}
           onChange={e => onChange({ ...block, text: e.target.value })}
-          placeholder="Paragraph with correct answers in brackets [word]..."
+          placeholder="Текст с правильными словами в скобках [word]..."
           className="p-2.5 border rounded-xl text-sm font-medium w-full leading-relaxed"
-        ></textarea>
+        />
         <input
           type="text"
           value={distractors.join(', ')}
           onChange={e => onChange({ ...block, distractors: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })}
-          placeholder="Distractor words (comma separated): barrier, hesitation, distraction..."
+          placeholder="Лишние слова (через запятую): barrier, hesitation..."
           className="p-2 border rounded-xl text-xs w-full text-amber-800 bg-amber-50/50"
         />
       </div>
@@ -1327,11 +1315,7 @@ export const EditableBlockCard = ({
 
   if (type === 'matching') {
     const pairs = Array.isArray(block.pairs) ? block.pairs : [];
-    const updatePair = (idx, field, val) => {
-      const updated = [...pairs];
-      updated[idx] = { ...updated[idx], [field]: val };
-      onChange({ ...block, pairs: updated });
-    };
+    const updatePair = (idx, field, val) => onChange({ ...block, pairs: pairs.map((p, i) => i === idx ? { ...p, [field]: val } : p) });
     const addPair = () => onChange({ ...block, pairs: [...pairs, { left: 'Word', right: 'Definition' }] });
     const removePair = (idx) => onChange({ ...block, pairs: pairs.filter((_, i) => i !== idx) });
 
@@ -1341,7 +1325,7 @@ export const EditableBlockCard = ({
           type="text"
           value={block.instruction || ''}
           onChange={e => onChange({ ...block, instruction: e.target.value })}
-          placeholder="Instruction..."
+          placeholder="Инструкция..."
           className="p-2 border rounded-xl text-xs w-full"
         />
         <div className="space-y-2">
@@ -1351,7 +1335,7 @@ export const EditableBlockCard = ({
                 type="text"
                 value={p.left || ''}
                 onChange={e => updatePair(i, 'left', e.target.value)}
-                placeholder="Left word..."
+                placeholder="Слово..."
                 className="p-2 border rounded-lg text-xs flex-1 font-bold bg-white"
               />
               <span className="text-slate-400">➔</span>
@@ -1359,14 +1343,14 @@ export const EditableBlockCard = ({
                 type="text"
                 value={p.right || ''}
                 onChange={e => updatePair(i, 'right', e.target.value)}
-                placeholder="Right pair..."
+                placeholder="Пара..."
                 className="p-2 border rounded-lg text-xs flex-1 font-bold text-indigo-700 bg-white"
               />
-              <button onClick={() => removePair(i)} className="text-red-500 font-bold px-2 cursor-pointer">✕</button>
+              <button type="button" onClick={() => removePair(i)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
             </div>
           ))}
         </div>
-        <button onClick={addPair} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Add Pair</button>
+        <button type="button" onClick={addPair} className="px-3.5 py-1.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">+ Добавить пару</button>
       </div>
     );
   }
@@ -1374,11 +1358,11 @@ export const EditableBlockCard = ({
   if (type === 'open_input') {
     return (
       <div className="space-y-2">
-        <input
-          type="text"
+        <textarea
+          rows="3"
           value={block.prompt || ''}
           onChange={e => onChange({ ...block, prompt: e.target.value })}
-          placeholder="Discussion question / Prompt..."
+          placeholder="Вопрос для обсуждения или эссе..."
           className="p-2.5 border rounded-xl text-sm font-bold w-full"
         />
       </div>
@@ -1387,13 +1371,13 @@ export const EditableBlockCard = ({
 
   return (
     <div className="p-3 bg-slate-50 rounded-xl text-xs space-y-1">
-      <span className="font-bold text-slate-600">Block Content:</span>
+      <span className="font-bold text-slate-600">Содержимое блока:</span>
       <textarea
         rows="3"
         value={block.text || block.content || JSON.stringify(block)}
         onChange={e => onChange({ ...block, text: e.target.value })}
         className="w-full p-2 bg-white border rounded-lg"
-      ></textarea>
+      />
     </div>
   );
 };
