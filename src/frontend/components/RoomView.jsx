@@ -1,4 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  Timer, Play, Pause, RotateCcw, Users, Link2, StickyNote,
+  Menu, X, ChevronLeft, ChevronRight, Check, Radio, Flag,
+  LogOut, PenTool, Star, Plus, Minus, Layers
+} from 'lucide-react';
 import { BlockRenderer } from './BlockRenderer.jsx';
 import { triggerConfetti, playVictorySound, playReactionSound } from '../utils/sounds.js';
 import { FloatingWhiteboard } from './FloatingWhiteboard.jsx';
@@ -33,10 +38,11 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   const [xpAward, setXpAward] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Built-in Classroom Timer (Seconds)
+  // Built-in Classroom Timer
   const [timerSeconds, setTimerSeconds] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
+  const timerWrapperRef = useRef(null);
 
   // Live Teacher Reactions
   const [floatingReactions, setFloatingReactions] = useState([]);
@@ -94,6 +100,18 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   const activeSlide = slides[safeSlideIdx] || { blocks: [] };
   const isSyncNeeded = isTeacher && currentSlideIdx !== broadcastSlideIdx;
   const progressPct = Math.round(((safeSlideIdx + 1) / Math.max(1, totalSlides)) * 100);
+
+  // Close timer popover when clicking outside
+  useEffect(() => {
+    if (!showTimerMenu) return;
+    const onDocClick = (e) => {
+      if (timerWrapperRef.current && !timerWrapperRef.current.contains(e.target)) {
+        setShowTimerMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showTimerMenu]);
 
   // Timer Countdown Tick
   useEffect(() => {
@@ -164,7 +182,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     return () => clearInterval(interval);
   }, [roomId, studentId, studentName, isTeacher, hasStarted, isHomeworkMode]);
 
-  // Live Co-Op Polling (Diff-checked to prevent unnecessary re-renders)
+  // Live Co-Op Polling
   useEffect(() => {
     if (!roomId || isHomeworkMode) return;
 
@@ -200,7 +218,6 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           }));
         }
 
-        // Synchronized reset wipe
         if (!isTeacher && data.resetEpoch) {
           if (lastResetEpochRef.current === 0) {
             lastResetEpochRef.current = data.resetEpoch;
@@ -214,7 +231,6 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           }
         }
 
-        // Whiteboard auto-sync
         if (data.whiteboard) {
           setWhiteboardState(data.whiteboard);
           if (!isTeacher && data.whiteboard.publishedAt) {
@@ -225,7 +241,6 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           }
         }
 
-        // Reaction bubbles
         if (data.reaction?.id && data.reaction.id !== lastReactionIdRef.current) {
           lastReactionIdRef.current = data.reaction.id;
           const emoji = data.reaction.emoji;
@@ -245,7 +260,6 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           }
         }
 
-        // Teacher page broadcast
         if (!isTeacher && typeof data.broadcastPage === 'number') {
           if (data.broadcastPage !== currentSlideIdxRef.current) {
             setCurrentSlideIdx(data.broadcastPage);
@@ -350,7 +364,8 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         method: 'POST',
         body: JSON.stringify({ whiteboard: updated })
       });
-    } catch (e) {
+      toast.success('Заметка отправлена ученикам');
+    } catch {
       toast.error('Не удалось отправить заметку ученику');
     }
   };
@@ -380,7 +395,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         method: 'POST',
         body: JSON.stringify({ notepad: notepadText })
       });
-      toast.success('Заметки сохранены на доске');
+      toast.success('Заметки сохранены');
     } catch {
       toast.error('Ошибка сохранения заметок');
     }
@@ -450,29 +465,16 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   };
 
   const renderSidebarContent = () => (
-    <>
-      <div className="space-y-5">
-        <button
-          type="button"
-          onClick={() => handleBringEveryoneHere(safeSlideIdx)}
-          className={`w-full py-3 px-4 rounded-2xl font-extrabold text-xs transition flex items-center justify-center gap-2 shadow-xs cursor-pointer ${
-            isSyncNeeded
-              ? 'bg-amber-500 hover:bg-amber-600 text-white animate-pulse'
-              : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-          }`}
-        >
-          <span>{isSyncNeeded ? '🚀' : '✓'}</span>
-          <span>{isSyncNeeded ? `Всех на Слайд #${safeSlideIdx + 1}` : 'Ученики на этом слайде'}</span>
-        </button>
-
-        {/* SLIDES LIST */}
-        <div className="space-y-2">
-          <div className="flex justify-between items-center text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-            <span>Слайды ({totalSlides})</span>
+    <div className="flex flex-col justify-between h-full gap-6">
+      <div className="space-y-6">
+        {/* SLIDES RAIL */}
+        <div className="space-y-2.5">
+          <div className="flex justify-between items-center text-[11px] font-bold text-slate-400 uppercase tracking-wider px-1">
+            <span className="flex items-center gap-1.5"><Layers className="w-3.5 h-3.5" /><span>Слайды</span></span>
             <span>{safeSlideIdx + 1} / {totalSlides}</span>
           </div>
 
-          <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
+          <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
             {slides.map((s, idx) => {
               const isTeacherViewing = safeSlideIdx === idx;
               const isBroadcast = broadcastSlideIdx === idx;
@@ -485,15 +487,22 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     setCurrentSlideIdx(idx);
                     setSidebarOpen(false);
                   }}
-                  className={`w-full text-left p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer border ${
+                  className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition flex items-center justify-between cursor-pointer border ${
                     isTeacherViewing
-                      ? 'bg-indigo-50 border-indigo-200 text-indigo-900 shadow-2xs'
-                      : 'bg-slate-50 border-transparent text-slate-600 hover:bg-slate-100'
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-900 font-bold'
+                      : 'bg-transparent border-transparent text-slate-600 hover:bg-slate-100/80'
                   }`}
                 >
-                  <span className="truncate max-w-[175px]">#{idx + 1} {s.title}</span>
+                  <span className="truncate max-w-[180px] flex items-center gap-2">
+                    <span className={`w-5 h-5 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                      isTeacherViewing ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}>
+                      {idx + 1}
+                    </span>
+                    <span className="truncate">{s.title}</span>
+                  </span>
                   {isBroadcast && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Активный слайд у учеников" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Ученики видят этот слайд" />
                   )}
                 </button>
               );
@@ -502,57 +511,80 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         </div>
 
         {/* STUDENTS LIST */}
-        <div className="space-y-2.5 pt-3 border-t border-slate-100">
-          <div className="flex justify-between items-center text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-            <span>Ученики ({onlineCount})</span>
+        <div className="space-y-3 pt-4 border-t border-slate-100">
+          <div className="flex justify-between items-center text-[11px] font-bold text-slate-400 uppercase tracking-wider px-1">
+            <span className="flex items-center gap-1.5"><Users className="w-3.5 h-3.5" /><span>Участники ({onlineCount})</span></span>
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
           </div>
 
           <button
             type="button"
             onClick={handleCopyStudentLink}
-            className="w-full py-2 px-3 bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-indigo-700 text-xs font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5"
+            className="w-full py-2.5 px-3 bg-indigo-50/70 hover:bg-indigo-100/80 border border-indigo-200/70 text-indigo-700 text-xs font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5"
           >
-            🔗 Скопировать ссылку
+            <Link2 className="w-3.5 h-3.5" />
+            <span>Пригласить ученика</span>
           </button>
 
-          <div className="max-h-32 overflow-y-auto space-y-1">
+          <div className="max-h-36 overflow-y-auto space-y-1.5">
             {Object.keys(participants).length === 0 ? (
-              <p className="text-[11px] text-slate-400 italic">Ожидание подключения...</p>
+              <p className="text-[11px] text-slate-400 italic px-1">Ожидание подключения...</p>
             ) : (
               Object.values(participants).map(p => (
-                <div key={p.id} className="flex items-center justify-between text-xs py-1.5 px-2.5 bg-slate-50 rounded-xl">
-                  <span className="font-bold text-slate-700 truncate max-w-[125px]">{p.name}</span>
-                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                    p.isOnline ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'
-                  }`}>
-                    {p.isOnline ? 'Онлайн' : 'Офлайн'}
-                  </span>
+                <div key={p.id} className="flex items-center justify-between text-xs py-1.5 px-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 font-bold text-[10px] flex items-center justify-center shrink-0">
+                      {(p.name || 'S').charAt(0).toUpperCase()}
+                    </span>
+                    <span className="font-semibold text-slate-700 truncate">{p.name}</span>
+                  </div>
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${p.isOnline ? 'bg-emerald-500' : 'bg-slate-300'}`} title={p.isOnline ? 'Онлайн' : 'Офлайн'} />
                 </div>
               ))
             )}
           </div>
         </div>
+
+        {/* XP AWARD WIDGET */}
+        <div className="pt-4 border-t border-slate-100 flex items-center justify-between px-1">
+          <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+            <Star className="w-4 h-4 text-amber-500" />
+            <span>Бонус XP</span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => setXpAward(Math.max(0, xpAward - 1))} className="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center cursor-pointer transition">
+              <Minus className="w-3.5 h-3.5 text-slate-700" />
+            </button>
+            <span className="font-extrabold text-xs px-1.5 text-indigo-700 min-w-[2.5rem] text-center">{xpAward} XP</span>
+            <button type="button" onClick={() => setXpAward(xpAward + 1)} className="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center cursor-pointer transition">
+              <Plus className="w-3.5 h-3.5 text-slate-700" />
+            </button>
+          </div>
+        </div>
       </div>
 
+      {/* FOOTER TOOLS */}
       <div className="pt-4 border-t border-slate-100 flex gap-2">
         <button
           type="button"
           onClick={() => { setShowNotepad(!showNotepad); setSidebarOpen(false); }}
-          className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition"
+          className={`flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition flex items-center justify-center gap-1.5 border ${
+            showNotepad ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+          }`}
         >
-          📝 Заметки
+          <StickyNote className="w-3.5 h-3.5" />
+          <span>Заметки</span>
         </button>
         <button
           type="button"
           onClick={handleResetRoom}
-          className="px-3 py-2.5 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold cursor-pointer transition"
+          className="px-3 py-2.5 text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-xl text-xs font-bold cursor-pointer transition flex items-center justify-center"
           title="Сбросить все ответы"
         >
-          🔄
+          <RotateCcw className="w-4 h-4" />
         </button>
       </div>
-    </>
+    </div>
   );
 
   return (
@@ -626,15 +658,15 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
       {isTeacher && sidebarOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" onClick={() => setSidebarOpen(false)} />
-          <aside className="relative w-4/5 max-w-xs bg-white h-full p-5 flex flex-col justify-between shadow-2xl overflow-y-auto space-y-6 z-10">
-            <div className="flex justify-between items-center pb-2 border-b border-slate-100">
-              <span className="font-extrabold text-sm text-slate-900">👨‍🏫 Панель Учителя</span>
+          <aside className="relative w-4/5 max-w-xs bg-white h-full p-5 flex flex-col justify-between shadow-2xl overflow-y-auto z-10">
+            <div className="flex justify-between items-center pb-3 mb-4 border-b border-slate-100">
+              <span className="font-extrabold text-sm text-slate-900">Управление уроком</span>
               <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
             {renderSidebarContent()}
@@ -677,267 +709,328 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
           </div>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col md:flex-row min-h-screen w-full min-w-0">
-          {isTeacher && (
-            <aside className="hidden md:flex w-72 bg-white border-r border-slate-200/90 p-5 flex-col justify-between shrink-0 space-y-6">
-              {renderSidebarContent()}
-            </aside>
-          )}
+        <div className="flex-1 flex flex-col min-h-screen w-full min-w-0">
 
-          <main className="flex-1 flex flex-col justify-between p-3 sm:p-6 md:p-8 max-w-4xl mx-auto w-full min-w-0 pb-24">
-            <div className="space-y-4 sm:space-y-5 min-w-0">
+          {/* FULL-WIDTH MODERN STICKY TOP BAR (NO overflow-hidden SO POPOVERS NEVER CLIP!) */}
+          <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+            <div className="px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+              {/* LEFT: MENU + TITLE + SLIDE INDICATOR */}
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                {isTeacher && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarOpen(true)}
+                    className="md:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <Menu className="w-4 h-4" />
+                  </button>
+                )}
 
-              {/* MODERN CALM ROOM HEADER WITH PROGRESS BAR & TIMER */}
-              <div className="bg-white/95 backdrop-blur-sm rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden">
-                <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      {isTeacher && (
-                        <button
-                          type="button"
-                          onClick={() => setSidebarOpen(true)}
-                          className="md:hidden px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-xl cursor-pointer shrink-0"
-                        >
-                          ☰
-                        </button>
-                      )}
-                      <h2 className="text-base sm:text-xl font-extrabold text-slate-900 leading-snug truncate">
-                        {activeLesson.title}
-                      </h2>
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px] sm:text-xs text-slate-400 font-medium mt-0.5">
-                      <span>{isTeacher ? '👨‍🏫 Преподаватель' : `🧑‍🎓 ${studentName || 'Гость'}`}</span>
-                      <span>&bull;</span>
-                      <span className="text-indigo-600 font-bold">Слайд {safeSlideIdx + 1} из {totalSlides}</span>
-                      {!isHomeworkMode && (
-                        <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Live
-                        </span>
-                      )}
-                    </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-extrabold text-slate-900 truncate leading-tight">
+                    {activeLesson.title}
+                  </h2>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium">
+                    <span className="truncate">{isTeacher ? 'Преподаватель' : (studentName || 'Гость')}</span>
+                    <span>&bull;</span>
+                    <span className="text-indigo-600 font-bold">Слайд {safeSlideIdx + 1} / {totalSlides}</span>
+                    {!isHomeworkMode && (
+                      <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Live
+                      </span>
+                    )}
                   </div>
+                </div>
+              </div>
 
-                  {/* TIMER + ACTIONS */}
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center flex-wrap">
-                    {/* CLASSROOM TIMER PILL */}
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (timerSeconds > 0) setTimerRunning(!timerRunning);
-                          else setShowTimerMenu(!showTimerMenu);
-                        }}
-                        className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer ${
-                          timerRunning
-                            ? 'bg-amber-50 border-amber-300 text-amber-800'
-                            : timerSeconds > 0
-                            ? 'bg-slate-100 border-slate-200 text-slate-700'
-                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
-                        }`}
-                        title="Таймер для заданий"
-                      >
-                        <span>⏱️</span>
-                        <span>{timerSeconds > 0 ? formatTimer(timerSeconds) : 'Таймер'}</span>
-                      </button>
+              {/* RIGHT: TIMER + SYNC + FINISH + EXIT */}
+              <div className="flex items-center gap-2 shrink-0">
+                {/* 1-CLICK TEACHER SLIDE SYNC */}
+                {isTeacher && (
+                  <button
+                    type="button"
+                    onClick={() => handleBringEveryoneHere(safeSlideIdx)}
+                    className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      isSyncNeeded
+                        ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-xs animate-pulse'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                    title="Переключить всех учеников на ваш текущий слайд"
+                  >
+                    {isSyncNeeded ? <Radio className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                    <span>{isSyncNeeded ? `Всех на #${safeSlideIdx + 1}` : 'Синхр.'}</span>
+                  </button>
+                )}
 
-                      {showTimerMenu && (
-                        <div className="absolute right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 flex gap-1 z-40 animate-fade-in">
-                          {[1, 2, 3, 5].map(m => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => startPresetTimer(m)}
-                              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 rounded-xl text-xs font-extrabold cursor-pointer transition"
-                            >
-                              {m}m
-                            </button>
-                          ))}
-                          {timerSeconds > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => { setTimerSeconds(0); setTimerRunning(false); setShowTimerMenu(false); }}
-                              className="px-2 py-1.5 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold cursor-pointer"
-                            >
-                              ✕
-                            </button>
-                          )}
+                {/* UNCLIPPED TIMER POPOVER */}
+                <div ref={timerWrapperRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowTimerMenu(!showTimerMenu)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+                      timerRunning
+                        ? 'bg-amber-50 border-amber-300 text-amber-800 shadow-2xs'
+                        : timerSeconds > 0
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                    title="Таймер"
+                  >
+                    <Timer className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">{timerSeconds > 0 ? formatTimer(timerSeconds) : 'Таймер'}</span>
+                  </button>
+
+                  {showTimerMenu && (
+                    <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 space-y-2.5 z-50 animate-slide-up">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                        <span>Таймер задания</span>
+                        {timerSeconds > 0 && (
+                          <span className="text-indigo-600 font-extrabold tabular-nums">{formatTimer(timerSeconds)}</span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[1, 2, 3, 5].map(m => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => startPresetTimer(m)}
+                            className="py-2 bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 rounded-xl text-xs font-extrabold cursor-pointer transition"
+                          >
+                            {m}m
+                          </button>
+                        ))}
+                      </div>
+
+                      {timerSeconds > 0 && (
+                        <div className="flex gap-1.5 pt-1 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => setTimerRunning(!timerRunning)}
+                            className="flex-1 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            {timerRunning ? <><Pause className="w-3 h-3" /><span>Пауза</span></> : <><Play className="w-3 h-3" /><span>Старт</span></>}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setTimerSeconds(0); setTimerRunning(false); setShowTimerMenu(false); }}
+                            className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-bold flex items-center justify-center cursor-pointer"
+                            title="Сбросить таймер"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       )}
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={handleFinish}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold rounded-xl cursor-pointer shadow-xs transition disabled:opacity-50"
-                    >
-                      {isTeacher ? '🏁 Завершить' : submitting ? '⌛ Отправка...' : '🏁 Сдать работу'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onExitRoom}
-                      className="px-3 py-2 border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-bold rounded-xl cursor-pointer transition"
-                    >
-                      Выйти
-                    </button>
-                  </div>
+                  )}
                 </div>
 
-                {/* SLEEK SLIDE PROGRESS LINE */}
-                <div className="h-1 w-full bg-slate-100">
-                  <div
-                    className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 transition-all duration-300"
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleFinish}
+                  className="px-3.5 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl cursor-pointer shadow-xs transition disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>{isTeacher ? 'Завершить' : submitting ? 'Отправка...' : 'Сдать'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExitRoom}
+                  className="p-2 border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-800 rounded-xl cursor-pointer transition"
+                  title="Выйти из комнаты"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
               </div>
+            </div>
 
-              {/* TEACHER NOTEPAD DRAWER */}
-              {isTeacher && showNotepad && (
-                <div className="bg-amber-50/90 border border-amber-200 p-4 rounded-2xl space-y-2 shadow-xs animate-fade-in">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">📝 Доска заметок</span>
-                    <button
-                      type="button"
-                      onClick={handleSaveNotepad}
-                      className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer transition"
-                    >
-                      Сохранить
-                    </button>
-                  </div>
-                  <textarea
-                    rows="3"
-                    value={notepadText}
-                    onChange={e => setNotepadText(e.target.value)}
-                    placeholder="Записывайте новые фразы, исправления ошибок..."
-                    className="w-full p-2.5 bg-white border border-amber-300 rounded-xl text-xs font-mono text-slate-800 outline-none"
-                  />
+            {/* PROGRESS BAR */}
+            <div className="h-0.5 w-full bg-slate-100">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </header>
+
+          {/* WORKSPACE BODY: SIDEBAR + OPEN EDITORIAL STAGE */}
+          <div className="flex-1 flex min-w-0">
+            {isTeacher && (
+              <aside className="hidden md:block w-72 bg-white border-r border-slate-200/80 p-4 shrink-0">
+                <div className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
+                  {renderSidebarContent()}
                 </div>
-              )}
+              </aside>
+            )}
 
-              {/* MAIN LESSON CONTENT STAGE */}
-              <div className="bg-white p-4 sm:p-8 rounded-3xl border border-slate-200/90 shadow-soft space-y-6 min-h-[350px] w-full min-w-0 overflow-x-hidden">
-                {activeSlide.blocks.length === 0 ? (
-                  <div className="text-center py-20 text-slate-400">
-                    <span className="text-4xl block mb-2">📄</span>
-                    <p className="font-bold">На этом слайде пока нет заданий.</p>
+            <main className="flex-1 flex flex-col justify-between p-4 sm:p-8 max-w-3xl mx-auto w-full min-w-0 pb-28">
+              <div className="space-y-6 min-w-0">
+                {/* SLIDE TITLE PILL */}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200/90 text-xs font-bold text-slate-600 shadow-2xs">
+                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                    {activeSlide.title}
+                  </span>
+                </div>
+
+                {/* TEACHER NOTEPAD DRAWER */}
+                {isTeacher && showNotepad && (
+                  <div className="bg-amber-50/95 border border-amber-200 p-4 rounded-2xl space-y-2.5 shadow-xs animate-fade-in">
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-extrabold text-amber-950 uppercase tracking-wider flex items-center gap-1.5">
+                        <StickyNote className="w-3.5 h-3.5" />
+                        <span>Быстрые заметки урока</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleSaveNotepad}
+                          className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer transition"
+                        >
+                          Сохранить
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowNotepad(false)}
+                          className="p-1 text-amber-800 hover:bg-amber-100 rounded-lg cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      rows="3"
+                      value={notepadText}
+                      onChange={e => setNotepadText(e.target.value)}
+                      placeholder="Записывайте новые фразы, исправления ошибок..."
+                      className="w-full p-3 bg-white border border-amber-200 rounded-xl text-xs font-mono text-slate-800 outline-none"
+                    />
                   </div>
-                ) : (
-                  activeSlide.blocks.map((b, idx) => {
-                    const blockId = b.id || `s${safeSlideIdx}-b${idx}`;
-                    return (
-                      <BlockRenderer
-                        key={blockId}
-                        block={{ ...b, id: blockId }}
-                        value={roomAnswers[blockId]}
-                        onChange={val => handleAnswerChange(blockId, val)}
-                        isTeacher={isTeacher}
-                      />
-                    );
-                  })
                 )}
-              </div>
 
-              {isTeacher && (
-                <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 flex items-center justify-between shadow-2xs">
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">⭐</span>
-                    <span className="text-xs font-bold text-slate-700">Наградить баллами XP:</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setXpAward(Math.max(0, xpAward - 1))} className="w-7 h-7 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg font-bold cursor-pointer">-</button>
-                    <span className="font-extrabold text-sm px-2 text-indigo-700">{xpAward} XP</span>
-                    <button type="button" onClick={() => setXpAward(xpAward + 1)} className="w-7 h-7 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg font-bold cursor-pointer">+</button>
-                  </div>
+                {/* OPEN CALM LESSON CANVAS (NO DOUBLE-NESTED WHITE BOX!) */}
+                <div className="space-y-5 min-h-[360px] w-full min-w-0">
+                  {activeSlide.blocks.length === 0 ? (
+                    <div className="bg-white rounded-3xl border border-slate-200/80 text-center py-20 text-slate-400">
+                      <p className="font-bold text-sm">На этом слайде пока нет заданий.</p>
+                    </div>
+                  ) : (
+                    activeSlide.blocks.map((b, idx) => {
+                      const blockId = b.id || `s${safeSlideIdx}-b${idx}`;
+                      return (
+                        <BlockRenderer
+                          key={blockId}
+                          block={{ ...b, id: blockId }}
+                          value={roomAnswers[blockId]}
+                          onChange={val => handleAnswerChange(blockId, val)}
+                          isTeacher={isTeacher}
+                        />
+                      );
+                    })
+                  )}
                 </div>
-              )}
-            </div>
-
-            {/* BOTTOM SLIDE NAVIGATION */}
-            <div className="flex justify-between items-center pt-6 pb-2 gap-3">
-              <button
-                type="button"
-                disabled={safeSlideIdx === 0}
-                onClick={() => {
-                  const prev = Math.max(0, safeSlideIdx - 1);
-                  setCurrentSlideIdx(prev);
-                  if (isTeacher) handleBringEveryoneHere(prev);
-                }}
-                className="px-5 sm:px-6 py-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-extrabold rounded-2xl text-xs transition disabled:opacity-30 cursor-pointer shadow-2xs"
-              >
-                ← Назад
-              </button>
-
-              {/* SLIDE DOTS */}
-              <div className="hidden sm:flex items-center gap-1.5">
-                {slides.map((_, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    disabled={!isTeacher && !isHomeworkMode}
-                    onClick={() => {
-                      if (!isTeacher && !isHomeworkMode) return;
-                      setCurrentSlideIdx(idx);
-                      if (isTeacher) handleBringEveryoneHere(idx);
-                    }}
-                    className={`h-2 rounded-full transition-all ${
-                      idx === safeSlideIdx
-                        ? 'w-6 bg-indigo-600'
-                        : 'w-2 bg-slate-300 hover:bg-slate-400'
-                    }`}
-                  />
-                ))}
               </div>
 
-              <button
-                type="button"
-                disabled={safeSlideIdx === totalSlides - 1}
-                onClick={() => {
-                  const next = Math.min(totalSlides - 1, safeSlideIdx + 1);
-                  setCurrentSlideIdx(next);
-                  if (isTeacher) handleBringEveryoneHere(next);
-                }}
-                className="px-6 sm:px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs transition disabled:opacity-30 shadow-md cursor-pointer"
-              >
-                Далее →
-              </button>
-            </div>
-          </main>
+              {/* BOTTOM SLIDE NAVIGATION */}
+              <div className="flex justify-between items-center pt-8 pb-2 gap-3 border-t border-slate-200/70 mt-10">
+                <button
+                  type="button"
+                  disabled={safeSlideIdx === 0}
+                  onClick={() => {
+                    const prev = Math.max(0, safeSlideIdx - 1);
+                    setCurrentSlideIdx(prev);
+                    if (isTeacher) handleBringEveryoneHere(prev);
+                  }}
+                  className="px-4 sm:px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold rounded-2xl text-xs transition disabled:opacity-30 cursor-pointer shadow-2xs flex items-center gap-1.5"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Назад</span>
+                </button>
+
+                <div className="hidden sm:flex items-center gap-1.5">
+                  {slides.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={!isTeacher && !isHomeworkMode}
+                      onClick={() => {
+                        if (!isTeacher && !isHomeworkMode) return;
+                        setCurrentSlideIdx(idx);
+                        if (isTeacher) handleBringEveryoneHere(idx);
+                      }}
+                      className={`h-2 rounded-full transition-all ${
+                        idx === safeSlideIdx
+                          ? 'w-6 bg-indigo-600'
+                          : 'w-2 bg-slate-300 hover:bg-slate-400'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={safeSlideIdx === totalSlides - 1}
+                  onClick={() => {
+                    const next = Math.min(totalSlides - 1, safeSlideIdx + 1);
+                    setCurrentSlideIdx(next);
+                    if (isTeacher) handleBringEveryoneHere(next);
+                  }}
+                  className="px-5 sm:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-2xl text-xs transition disabled:opacity-30 shadow-xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>Далее</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </main>
+          </div>
         </div>
       )}
 
-      {/* TEACHER FLOATING LIVE REACTION & WHITEBOARD BAR */}
+      {/* SLEEK DARK-GLASS TEACHER FLOATING DOCK */}
       {isTeacher && hasStarted && (
-        <div className="fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-200/90 shadow-2xl flex items-center gap-1.5 select-none animate-fade-in">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-1.5 hidden sm:inline">
-            Реакция:
-          </span>
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-700/80 shadow-2xl flex items-center gap-1.5 select-none animate-fade-in">
+          <div className="flex items-center gap-1">
+            {['👍', '❤️', '❓', '❌'].map(emoji => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => handleSendReaction(emoji)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 hover:scale-110 active:scale-95 transition text-base flex items-center justify-center cursor-pointer"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
 
-          {['👍', '❤️', '❓', '❌'].map(emoji => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => handleSendReaction(emoji)}
-              className="w-9 h-9 rounded-full bg-slate-50 hover:bg-indigo-50 hover:scale-110 active:scale-95 transition text-lg flex items-center justify-center cursor-pointer shadow-2xs border border-slate-200/70"
-            >
-              {emoji}
-            </button>
-          ))}
-
-          <div className="w-px h-5 bg-slate-200 mx-1" />
+          <div className="w-px h-5 bg-slate-700 mx-1" />
 
           <button
             type="button"
             onClick={() => setShowWhiteboard(!showWhiteboard)}
-            className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
               showWhiteboard
-                ? 'bg-amber-400 text-amber-950 shadow-xs border border-amber-300'
-                : 'bg-slate-100 hover:bg-amber-100 text-slate-700'
+                ? 'bg-amber-400 text-slate-950'
+                : 'bg-white/10 hover:bg-white/20 text-white'
             }`}
           >
-            <span>📌</span>
+            <PenTool className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Доска</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowNotepad(!showNotepad)}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+              showNotepad
+                ? 'bg-indigo-500 text-white'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
+          >
+            <StickyNote className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Заметки</span>
           </button>
         </div>
       )}
