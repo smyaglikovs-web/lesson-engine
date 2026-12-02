@@ -8,35 +8,35 @@ const MARKER_COLORS = [
 ];
 
 const NOTE_THEMES = [
-  { 
-    id: 0, 
-    name: 'Желтый', 
-    icon: '🟡', 
-    bg: 'bg-amber-100', 
-    border: 'border-amber-300', 
-    headerBg: 'bg-amber-200/90', 
+  {
+    id: 0,
+    name: 'Желтый',
+    icon: '🟡',
+    bg: 'bg-amber-100',
+    border: 'border-amber-300',
+    headerBg: 'bg-amber-200/90',
     textCol: 'text-amber-950',
     lineColor: 'rgba(180, 83, 9, 0.09)',
     foldGrad: 'linear-gradient(225deg, rgba(217,119,6,0.3) 0%, rgba(254,243,199,0.95) 50%, #fef3c7 100%)'
   },
-  { 
-    id: 1, 
-    name: 'Розовый', 
-    icon: '🌸', 
-    bg: 'bg-pink-100', 
-    border: 'border-pink-300', 
-    headerBg: 'bg-pink-200/90', 
+  {
+    id: 1,
+    name: 'Розовый',
+    icon: '🌸',
+    bg: 'bg-pink-100',
+    border: 'border-pink-300',
+    headerBg: 'bg-pink-200/90',
     textCol: 'text-pink-950',
     lineColor: 'rgba(190, 24, 93, 0.09)',
     foldGrad: 'linear-gradient(225deg, rgba(219,39,119,0.3) 0%, rgba(252,231,243,0.95) 50%, #fce7f3 100%)'
   },
-  { 
-    id: 2, 
-    name: 'Голубой', 
-    icon: '🩵', 
-    bg: 'bg-sky-100', 
-    border: 'border-sky-300', 
-    headerBg: 'bg-sky-200/90', 
+  {
+    id: 2,
+    name: 'Голубой',
+    icon: '🩵',
+    bg: 'bg-sky-100',
+    border: 'border-sky-300',
+    headerBg: 'bg-sky-200/90',
     textCol: 'text-sky-950',
     lineColor: 'rgba(2, 132, 199, 0.09)',
     foldGrad: 'linear-gradient(225deg, rgba(2,132,199,0.3) 0%, rgba(224,242,254,0.95) 50%, #e0f2fe 100%)'
@@ -52,7 +52,6 @@ export const FloatingWhiteboard = ({
   const [minimized, setMinimized] = useState(false);
   const [activeNoteIdx, setActiveNoteIdx] = useState(whiteboardState?.activeNoteIdx || 0);
 
-  // Store 3 independent notes
   const [notes, setNotes] = useState(() => {
     if (Array.isArray(whiteboardState?.notes) && whiteboardState.notes.length === 3) {
       return whiteboardState.notes;
@@ -66,15 +65,13 @@ export const FloatingWhiteboard = ({
 
   const [activeColor, setActiveColor] = useState('#0f172a');
   const [isEraser, setIsEraser] = useState(false);
-  const [lineWidth, setLineWidth] = useState(3.5);
+  const [lineWidth] = useState(3.5);
   const [publishSuccess, setPublishSuccess] = useState(false);
 
-  // Position coordinates for dragging
   const [position, setPosition] = useState({ x: 20, y: 100 });
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0, posX: 0, posY: 0 });
 
-  // Canvas drawing references
   const canvasRef = useRef(null);
   const isDrawingRef = useRef(false);
   const lastPointRef = useRef({ x: 0, y: 0 });
@@ -89,37 +86,30 @@ export const FloatingWhiteboard = ({
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (dataUrl) {
       const img = new Image();
-      img.onload = () => {
-        ctx.drawImage(img, 0, 0);
-      };
+      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       img.src = dataUrl;
     }
   };
 
+  // Restore canvas when switching note tab, toggling back from text mode, or un-minimizing
   useEffect(() => {
-    if (currentNote.drawing) {
-      restoreCanvasFromDataUrl(currentNote.drawing);
-    } else if (canvasRef.current) {
-      const ctx = canvasRef.current.getContext('2d');
-      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-    }
-  }, [activeNoteIdx]);
+    if (minimized || currentNote.mode === 'text') return;
+    restoreCanvasFromDataUrl(currentNote.drawing || '');
+  }, [activeNoteIdx, currentNote.mode, minimized]);
 
-  // Sync state received from teacher (on student's side)
+  // Sync remote state on student's side
   useEffect(() => {
     if (!isTeacher && whiteboardState?.notes) {
       setNotes(whiteboardState.notes);
-      if (whiteboardState.activeNoteIdx !== undefined) {
-        setActiveNoteIdx(whiteboardState.activeNoteIdx);
-      }
-      const remoteNote = whiteboardState.notes[whiteboardState.activeNoteIdx || 0];
-      if (remoteNote?.drawing) {
-        restoreCanvasFromDataUrl(remoteNote.drawing);
+      const nextIdx = whiteboardState.activeNoteIdx ?? 0;
+      setActiveNoteIdx(nextIdx);
+      const remoteNote = whiteboardState.notes[nextIdx];
+      if (remoteNote?.mode !== 'text') {
+        restoreCanvasFromDataUrl(remoteNote?.drawing || '');
       }
     }
   }, [whiteboardState, isTeacher]);
 
-  // Window dragging via Pointer Events
   const handlePointerDownHeader = (e) => {
     isDraggingRef.current = true;
     dragStartRef.current = {
@@ -128,14 +118,13 @@ export const FloatingWhiteboard = ({
       posX: position.x,
       posY: position.y
     };
-    e.target.setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const handlePointerMoveHeader = (e) => {
     if (!isDraggingRef.current) return;
     const deltaX = e.clientX - dragStartRef.current.x;
     const deltaY = e.clientY - dragStartRef.current.y;
-
     const maxX = Math.max(0, (window.innerWidth || 800) - 360);
     const maxY = Math.max(0, (window.innerHeight || 600) - 400);
 
@@ -148,11 +137,10 @@ export const FloatingWhiteboard = ({
   const handlePointerUpHeader = (e) => {
     isDraggingRef.current = false;
     try {
-      e.target.releasePointerCapture(e.pointerId);
-    } catch (err) {}
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
   };
 
-  // Pixel-perfect coordinate calculation with display-to-canvas ratio scaling
   const getCanvasCoords = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
@@ -175,28 +163,32 @@ export const FloatingWhiteboard = ({
     const coords = getCanvasCoords(e);
     lastPointRef.current = coords;
 
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvasRef.current.getContext('2d');
+    ctx.save();
+    if (isEraser) ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath();
     ctx.arc(coords.x, coords.y, isEraser ? 10 : lineWidth / 2, 0, 2 * Math.PI);
-    ctx.fillStyle = isEraser ? '#ffffff' : activeColor;
+    ctx.fillStyle = activeColor;
     ctx.fill();
+    ctx.restore();
   };
 
   const draw = (e) => {
     if (!isDrawingRef.current || !isTeacher) return;
     const coords = getCanvasCoords(e);
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvasRef.current.getContext('2d');
 
+    ctx.save();
+    if (isEraser) ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath();
     ctx.moveTo(lastPointRef.current.x, lastPointRef.current.y);
     ctx.lineTo(coords.x, coords.y);
-    ctx.strokeStyle = isEraser ? '#ffffff' : activeColor;
+    ctx.strokeStyle = activeColor;
     ctx.lineWidth = isEraser ? 22 : lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.stroke();
+    ctx.restore();
 
     lastPointRef.current = coords;
   };
@@ -206,58 +198,50 @@ export const FloatingWhiteboard = ({
     isDrawingRef.current = false;
 
     if (canvasRef.current) {
-      const dataUrl = canvasRef.current.toDataURL('image/png', 0.85);
-      setNotes(prev => {
-        const updated = [...prev];
-        updated[activeNoteIdx] = { ...updated[activeNoteIdx], drawing: dataUrl };
-        return updated;
-      });
+      const dataUrl = canvasRef.current.toDataURL('image/png');
+      setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, drawing: dataUrl } : n));
     }
   };
 
   const handleClearCanvas = () => {
-    if (!isTeacher || !canvasRef.current) return;
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-
-    setNotes(prev => {
-      const updated = [...prev];
-      updated[activeNoteIdx] = { ...updated[activeNoteIdx], drawing: '' };
-      return updated;
-    });
+    if (!isTeacher) return;
+    if (canvasRef.current) {
+      const ctx = canvasRef.current.getContext('2d');
+      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+    }
+    setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, drawing: '', text: n.mode === 'text' ? '' : n.text } : n));
   };
 
   const handleTextChange = (val) => {
-    setNotes(prev => {
-      const updated = [...prev];
-      updated[activeNoteIdx] = { ...updated[activeNoteIdx], text: val };
-      return updated;
-    });
+    setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, text: val } : n));
   };
 
   const handleSwitchNoteTab = (newIdx) => {
-    if (canvasRef.current && isTeacher) {
-      const currentData = canvasRef.current.toDataURL('image/png', 0.85);
-      notes[activeNoteIdx].drawing = currentData;
+    if (canvasRef.current && isTeacher && currentNote.mode !== 'text') {
+      const currentData = canvasRef.current.toDataURL('image/png');
+      setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, drawing: currentData } : n));
     }
     setActiveNoteIdx(newIdx);
   };
 
-  // 🚀 PUBLISH WITH TIMESTAMP (PREVENTS ACCIDENTAL RE-OPENING ON STUDENT POLLS)
   const handlePublishToStudent = () => {
     if (!isTeacher || !onUpdate) return;
-    
+
     let currentDrawing = currentNote.drawing;
-    if (canvasRef.current) {
-      currentDrawing = canvasRef.current.toDataURL('image/png', 0.85);
-      notes[activeNoteIdx].drawing = currentDrawing;
+    if (canvasRef.current && currentNote.mode !== 'text') {
+      currentDrawing = canvasRef.current.toDataURL('image/png');
     }
+
+    const updatedNotes = notes.map((n, i) =>
+      i === activeNoteIdx ? { ...n, drawing: currentDrawing } : n
+    );
+    setNotes(updatedNotes);
 
     onUpdate({
       isOpen: true,
       publishedAt: Date.now(),
       activeNoteIdx,
-      notes,
+      notes: updatedNotes,
       drawing: currentDrawing,
       text: currentNote.text,
       mode: currentNote.mode || 'draw',
@@ -268,13 +252,9 @@ export const FloatingWhiteboard = ({
     setTimeout(() => setPublishSuccess(false), 2000);
   };
 
-  // MINIMIZED FLOATING PILL
   if (minimized) {
     return (
-      <div
-        style={{ left: `${position.x}px`, top: `${position.y}px` }}
-        className="fixed z-50 animate-fade-in select-none"
-      >
+      <div style={{ left: `${position.x}px`, top: `${position.y}px` }} className="fixed z-50 animate-fade-in select-none">
         <button
           type="button"
           onClick={() => setMinimized(false)}
@@ -292,7 +272,7 @@ export const FloatingWhiteboard = ({
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
       className="fixed z-50 w-84 sm:w-92 flex flex-col items-center animate-fade-in select-none drop-shadow-2xl"
     >
-      {/* 1. TOP TABS: SWITCH BETWEEN 3 POST-IT COLOR NOTES */}
+      {/* NOTE TABS */}
       <div className="flex items-center gap-1 mb-1 self-start pl-2">
         {NOTE_THEMES.map((theme, i) => (
           <button
@@ -300,9 +280,9 @@ export const FloatingWhiteboard = ({
             type="button"
             onClick={() => handleSwitchNoteTab(i)}
             className={`px-3 py-1 rounded-t-xl text-xs font-extrabold transition cursor-pointer border-t-2 border-x-2 ${
-              activeNoteIdx === i 
-                ? `${theme.bg} ${theme.border} ${theme.textCol} shadow-xs` 
-                : 'bg-white/80 border-slate-200 text-slate-500 hover:bg-white'
+              activeNoteIdx === i
+                ? `${theme.bg} ${theme.border} ${theme.textCol} shadow-xs`
+                : 'bg-white/85 border-slate-200 text-slate-500 hover:bg-white'
             }`}
           >
             <span>{theme.icon}</span>
@@ -311,14 +291,10 @@ export const FloatingWhiteboard = ({
         ))}
       </div>
 
-      {/* 2. REALISTIC SQUARE POST-IT NOTE WITH 3D TOP-RIGHT FOLDED CORNER */}
+      {/* SQUARE STICKY NOTE */}
       <div
         className={`relative w-full aspect-square ${currentTheme.bg} rounded-b-3xl rounded-tl-3xl border-2 ${currentTheme.border} shadow-xl flex flex-col justify-between overflow-hidden`}
-        style={{
-          boxShadow: '0 15px 35px -5px rgba(0,0,0,0.18), 0 0 0 1px rgba(0,0,0,0.04)'
-        }}
       >
-        {/* 📐 3D FOLDED CORNER IN THE TOP-RIGHT */}
         <div
           className="absolute top-0 right-0 w-8 h-8 pointer-events-none z-20"
           style={{
@@ -328,18 +304,17 @@ export const FloatingWhiteboard = ({
           }}
         />
 
-        {/* DRAGGABLE HEADER TITLE BAR */}
         <div
           onPointerDown={handlePointerDownHeader}
           onPointerMove={handlePointerMoveHeader}
           onPointerUp={handlePointerUpHeader}
           className={`${currentTheme.headerBg} px-3.5 py-2 flex items-center justify-between cursor-grab active:cursor-grabbing border-b border-black/5 pr-10`}
-          title="Потяните для перемещения записки по экрану"
+          title="Потяните для перемещения"
         >
           <div className="flex items-center gap-1.5">
             <span className="text-xs">📌</span>
             <span className={`font-extrabold text-[11px] ${currentTheme.textCol} uppercase tracking-wider`}>
-              {isTeacher ? `Заметка #${activeNoteIdx + 1} (${currentTheme.name})` : `Заметки учителя`}
+              {isTeacher ? `Заметка #${activeNoteIdx + 1} (${currentTheme.name})` : 'Заметки учителя'}
             </span>
           </div>
 
@@ -363,7 +338,6 @@ export const FloatingWhiteboard = ({
           </div>
         </div>
 
-        {/* 3. SQUARE WRITING / DRAWING SURFACE WITH RULED MEMO LINES */}
         <div
           className="flex-1 w-full relative touch-none overflow-hidden"
           style={{
@@ -371,21 +345,19 @@ export const FloatingWhiteboard = ({
           }}
         >
           {currentNote.mode === 'text' ? (
-            /* TEXT CHEAT-SHEET MODE */
             <textarea
               rows="9"
               value={currentNote.text}
               disabled={!isTeacher}
               onChange={(e) => handleTextChange(e.target.value)}
-              placeholder={isTeacher ? "Записывайте правила, лексику или подсказки для ученика..." : "Здесь появятся заметки учителя..."}
+              placeholder={isTeacher ? 'Записывайте правила, лексику или подсказки...' : 'Здесь появятся заметки учителя...'}
               className="w-full h-full p-4 bg-transparent text-slate-900 font-serif text-sm outline-none leading-6 resize-none"
-            ></textarea>
+            />
           ) : (
-            /* FREEHAND STYLUS & MOUSE CANVAS */
             <canvas
               ref={canvasRef}
-              width={340}
-              height={260}
+              width={360}
+              height={360}
               onMouseDown={startDrawing}
               onMouseMove={draw}
               onMouseUp={stopDrawing}
@@ -398,21 +370,16 @@ export const FloatingWhiteboard = ({
           )}
 
           {!isTeacher && (
-            <div className="absolute bottom-2 right-3 text-[10px] font-bold text-slate-400 bg-white/70 px-2 py-0.5 rounded-md">
+            <div className="absolute bottom-2 right-3 text-[10px] font-bold text-slate-500 bg-white/80 px-2 py-0.5 rounded-md">
               Синхронизировано с учителем ✓
             </div>
           )}
         </div>
       </div>
 
-      {/* 4. EXTERNAL BOTTOM TOOLBAR */}
       {isTeacher && (
         <div className="w-full mt-2 bg-white/95 backdrop-blur-md p-2.5 rounded-2xl border border-slate-200/90 shadow-lg flex flex-col gap-2">
-          
-          {/* TOP ROW: 4 MARKERS, ERASER, CLEAR & MODE SWITCH */}
           <div className="flex items-center justify-between gap-1.5 flex-wrap">
-            
-            {/* 4 MARKER COLORS */}
             <div className="flex items-center gap-1.5">
               {MARKER_COLORS.map(c => (
                 <button
@@ -440,17 +407,12 @@ export const FloatingWhiteboard = ({
               </button>
             </div>
 
-            {/* DRAW VS TEXT TOGGLE */}
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
                   const newMode = currentNote.mode === 'text' ? 'draw' : 'text';
-                  setNotes(prev => {
-                    const upd = [...prev];
-                    upd[activeNoteIdx].mode = newMode;
-                    return upd;
-                  });
+                  setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, mode: newMode } : n));
                 }}
                 className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition cursor-pointer"
               >
@@ -461,14 +423,13 @@ export const FloatingWhiteboard = ({
                 type="button"
                 onClick={handleClearCanvas}
                 className="p-1 text-slate-400 hover:text-rose-600 text-xs font-bold transition cursor-pointer"
-                title="Очистить холст"
+                title="Очистить заметку"
               >
                 🗑️
               </button>
             </div>
           </div>
 
-          {/* 🚀 DRAFT ➔ PUBLISH / SHARE BUTTON */}
           <button
             type="button"
             onClick={handlePublishToStudent}
@@ -478,7 +439,7 @@ export const FloatingWhiteboard = ({
                 : 'bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white'
             }`}
           >
-            <span>{publishSuccess ? '✓ Опубликовано на экране ученика!' : '🚀 Поделиться с учеником (Publish Note)'}</span>
+            <span>{publishSuccess ? '✓ Опубликовано на экране ученика!' : '🚀 Поделиться с учеником'}</span>
           </button>
         </div>
       )}
