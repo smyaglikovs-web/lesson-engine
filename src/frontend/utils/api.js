@@ -16,26 +16,40 @@ export function getAuthHeaders(extra = {}) {
 }
 
 export async function apiFetch(url, options = {}) {
-  const { headers: customHeaders = {}, ...rest } = options;
-  const res = await fetch(url, {
-    ...rest,
-    headers: getAuthHeaders(customHeaders)
-  });
+  const { headers: customHeaders = {}, timeoutMs = 35000, ...rest } = options;
 
-  let data = null;
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
-    data = await res.json();
-  } catch {
-    data = null;
-  }
+    const res = await fetch(url, {
+      ...rest,
+      signal: controller.signal,
+      headers: getAuthHeaders(customHeaders)
+    });
 
-  if (!res.ok) {
-    const message = data?.error || data?.message || `Request failed (${res.status})`;
-    const error = new Error(message);
-    error.status = res.status;
-    error.data = data;
-    throw error;
-  }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
 
-  return data;
+    if (!res.ok) {
+      const message = data?.error || data?.message || `Request failed (${res.status})`;
+      const error = new Error(message);
+      error.status = res.status;
+      error.data = data;
+      throw error;
+    }
+
+    return data;
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error('Превышено время ожидания ответа от сервера (35 сек). Попробуйте ещё раз.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+  }
 }
