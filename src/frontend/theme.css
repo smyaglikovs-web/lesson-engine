@@ -2,27 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-
 :root {
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
-  /* Semantic Feedback Tokens */
-  --state-positive-bg: #dbffde;
-  --state-positive-border: #b9fdbf;
-  --state-positive-text: #062108;
-  --state-positive-accent: #14b331;
-
-  --state-negative-bg: #ffebed;
-  --state-negative-border: #ffd6da;
-  --state-negative-text: #2e0509;
-  --state-negative-accent: #e12e3c;
-
-  --state-warning-bg: #fff2e0;
-  --state-warning-border: #ffe4c2;
-  --state-warning-text: #2b1707;
-  --state-warning-accent: #ec7813;
-
+  /* Semantic Design Tokens */
   --surface-ground: #f8fafc;
   --surface-card: #ffffff;
   --surface-border: #e2e8f0;
@@ -32,8 +15,7 @@
 }
 
 html {
-  height: calc(100vh - (100vh - 100%));
-  min-height: calc(100vh - (100vh - 100%));
+  min-height: 100%;
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
 }
@@ -47,6 +29,14 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--surface-ground);
   color: var(--text-primary);
+}
+
+/* Subtle Modern Calm Background Surface */
+.bg-calm-canvas {
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.04) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(168, 85, 247, 0.04) 0px, transparent 50%);
 }
 
 /* Custom Sleek Scrollbar */
