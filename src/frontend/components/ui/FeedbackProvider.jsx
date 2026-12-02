@@ -1,11 +1,10 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
 
 const FeedbackContext = createContext(null);
 
 export function useFeedback() {
   const ctx = useContext(FeedbackContext);
   if (!ctx) {
-    // Safe fallback if rendered outside provider
     return {
       toast: {
         success: (msg) => console.log(msg),
@@ -34,11 +33,12 @@ export const FeedbackProvider = ({ children }) => {
     setTimeout(() => removeToast(id), 3600);
   }, [removeToast]);
 
-  const toast = {
+  // Memoized so consumers in useEffect/useCallback never re-trigger when a toast opens
+  const toast = useMemo(() => ({
     success: (msg) => pushToast('success', msg),
     error: (msg) => pushToast('error', msg),
     info: (msg) => pushToast('info', msg),
-  };
+  }), [pushToast]);
 
   const confirm = useCallback(({
     title = 'Подтверждение',
@@ -99,8 +99,10 @@ export const FeedbackProvider = ({ children }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [dialog]);
 
+  const contextValue = useMemo(() => ({ toast, confirm, prompt }), [toast, confirm, prompt]);
+
   return (
-    <FeedbackContext.Provider value={{ toast, confirm, prompt }}>
+    <FeedbackContext.Provider value={contextValue}>
       {children}
 
       {/* TOAST STACK */}
