@@ -1,10 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
+import { ArrowUpDown, CheckCircle2, RotateCcw, ChevronRight, X } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
 
 export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
   const instruction = block.instruction || 'Put the words in order to form correct sentences:';
 
-  // Normalize to multi-sentence array
   const sentences = useMemo(() => {
     if (Array.isArray(block.sentences) && block.sentences.length > 0) {
       return block.sentences.map(s => String(s).trim()).filter(Boolean);
@@ -18,7 +18,6 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
   const totalSentences = sentences.length;
   const [activeIdx, setActiveIdx] = useState(0);
 
-  // Store completed sentences state map: { [idx]: { selectedWordObjects, isCorrect, submitted } }
   const answersMap = value?.sentenceAnswers || {};
   const isAllSubmitted = Boolean(value?.submitted);
 
@@ -27,7 +26,6 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
   const currentSelected = currentAnswerState.selectedWordObjects || [];
   const currentIsSubmitted = Boolean(currentAnswerState.submitted);
 
-  // Chunk long sentences into pairs of words to prevent mobile screen clutter
   const chunkSentence = (sentence) => {
     const words = sentence.split(/\s+/).filter(Boolean);
     if (words.length <= 10) return words;
@@ -38,12 +36,9 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
     return chunks;
   };
 
-  // Shuffle word pool for active sentence
   const poolWords = useMemo(() => {
     const rawChunks = chunkSentence(currentSentence);
     const list = rawChunks.map((w, i) => ({ id: `w-${activeIdx}-${i}-${w}`, text: w }));
-    
-    // Fisher-Yates shuffle
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [list[i], list[j]] = [list[j], list[i]];
@@ -56,42 +51,32 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
   const handleWordClick = (wordObj) => {
     if (currentIsSubmitted || isAllSubmitted || !onChange) return;
     const updatedSelected = [...currentSelected, wordObj];
-    const updatedAnswers = {
-      ...answersMap,
-      [activeIdx]: {
-        selectedWordObjects: updatedSelected,
-        isCorrect: false,
-        submitted: false
-      }
-    };
-    onChange({ sentenceAnswers: updatedAnswers, submitted: false });
+    onChange({
+      sentenceAnswers: {
+        ...answersMap,
+        [activeIdx]: { selectedWordObjects: updatedSelected, isCorrect: false, submitted: false }
+      },
+      submitted: false
+    });
   };
 
   const handleRemoveWord = (wordObjId) => {
     if (currentIsSubmitted || isAllSubmitted || !onChange) return;
     const updatedSelected = currentSelected.filter(w => w.id !== wordObjId);
-    const updatedAnswers = {
-      ...answersMap,
-      [activeIdx]: {
-        selectedWordObjects: updatedSelected,
-        isCorrect: false,
-        submitted: false
-      }
-    };
-    onChange({ sentenceAnswers: updatedAnswers, submitted: false });
+    onChange({
+      sentenceAnswers: {
+        ...answersMap,
+        [activeIdx]: { selectedWordObjects: updatedSelected, isCorrect: false, submitted: false }
+      },
+      submitted: false
+    });
   };
 
-  const normalizeForCheck = (str = '') => {
-    return str
-      .toLowerCase()
-      .replace(/[.,/#!$%^&*;:{}=\-_`~()?"'«»]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  };
+  const normalizeForCheck = (str = '') =>
+    str.toLowerCase().replace(/[.,/#!$%^&*;:{}=\-_`~()?"'«»]/g, '').replace(/\s+/g, ' ').trim();
 
   const handleCheckCurrentSentence = () => {
     if (currentSelected.length === 0 || !onChange) return;
-
     const userText = currentSelected.map(w => w.text).join(' ');
     const isCorrect = normalizeForCheck(userText) === normalizeForCheck(currentSentence);
 
@@ -100,20 +85,15 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
 
     const updatedAnswers = {
       ...answersMap,
-      [activeIdx]: {
-        selectedWordObjects: currentSelected,
-        isCorrect,
-        submitted: true
-      }
+      [activeIdx]: { selectedWordObjects: currentSelected, isCorrect, submitted: true }
     };
 
-    // Calculate total score
     let earned = 0;
     sentences.forEach((_, idx) => {
       if (updatedAnswers[idx]?.isCorrect) earned++;
     });
 
-    const allDone = Object.keys(updatedAnswers).length === totalSentences && 
+    const allDone = Object.keys(updatedAnswers).length === totalSentences &&
       Object.values(updatedAnswers).every(a => a.submitted);
 
     onChange({
@@ -143,49 +123,40 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
   });
 
   return (
-    <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs mb-6 space-y-5">
-      {/* HEADER & STEPPER BADGES */}
-      <div>
-        <div className="flex justify-between items-center mb-2.5">
-          <span className="px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 font-extrabold text-[11px] uppercase tracking-wider">
-            Sentence Unscramble
+    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
+      <div className="flex justify-between items-start gap-2">
+        <div className="space-y-1.5">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+            <ArrowUpDown className="w-3 h-3" />
+            <span>Sentence Unscramble</span>
           </span>
-          {totalSentences > 1 && (
-            <span className="text-xs font-extrabold text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
-              Sentence {activeIdx + 1} of {totalSentences}
-            </span>
-          )}
+          <h4 className="font-bold text-base sm:text-[17px] text-slate-900 leading-snug">{instruction}</h4>
         </div>
-        <h4 className="font-extrabold text-base sm:text-lg text-slate-900 border-l-4 border-indigo-600 pl-3 leading-snug">
-          {instruction}
-        </h4>
+        {totalSentences > 1 && (
+          <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full shrink-0">
+            {activeIdx + 1} / {totalSentences}
+          </span>
+        )}
       </div>
 
-      {/* MULTI-SENTENCE STEPPER PILLS */}
       {totalSentences > 1 && (
-        <div className="flex gap-2 items-center overflow-x-auto pb-1">
+        <div className="flex gap-1.5 items-center overflow-x-auto pb-1">
           {sentences.map((_, idx) => {
             const state = answersMap[idx];
             const isCurrent = activeIdx === idx;
-            
-            let pillClass = "w-8 h-8 rounded-xl font-bold text-xs flex items-center justify-center transition cursor-pointer border ";
+            let pillClass = 'w-8 h-8 rounded-xl font-bold text-xs flex items-center justify-center transition cursor-pointer border ';
             if (state?.submitted) {
-              pillClass += state.isCorrect 
-                ? "bg-emerald-100 border-emerald-400 text-emerald-900 font-extrabold" 
-                : "bg-rose-100 border-rose-400 text-rose-900 font-extrabold";
+              pillClass += state.isCorrect
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                : 'bg-rose-50 border-rose-300 text-rose-800';
             } else if (isCurrent) {
-              pillClass += "bg-indigo-600 border-indigo-600 text-white shadow-xs scale-105";
+              pillClass += 'bg-indigo-600 border-indigo-600 text-white shadow-2xs';
             } else {
-              pillClass += "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100";
+              pillClass += 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100';
             }
 
             return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setActiveIdx(idx)}
-                className={pillClass}
-              >
+              <button key={idx} type="button" onClick={() => setActiveIdx(idx)} className={pillClass}>
                 {state?.submitted ? (state.isCorrect ? '✓' : '✕') : idx + 1}
               </button>
             );
@@ -193,11 +164,10 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
         </div>
       )}
 
-      {/* DROP / PLACEMENT ZONE */}
-      <div className="min-h-20 p-4 bg-slate-50 border-2 border-dashed border-slate-300 rounded-2xl flex flex-wrap gap-2 items-center">
+      <div className="min-h-20 p-4 bg-slate-50/80 border-2 border-dashed border-slate-200 rounded-xl flex flex-wrap gap-2 items-center">
         {currentSelected.length === 0 ? (
-          <span className="text-slate-400 text-xs font-medium pl-1">
-            Tap words below to assemble the sentence in the correct order...
+          <span className="text-slate-400 text-xs font-medium">
+            Нажимайте на слова ниже, чтобы собрать предложение...
           </span>
         ) : (
           currentSelected.map(wObj => (
@@ -206,17 +176,16 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
               type="button"
               disabled={currentIsSubmitted}
               onClick={() => handleRemoveWord(wObj.id)}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-full text-xs shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-full text-xs shadow-2xs transition cursor-pointer flex items-center gap-1"
             >
               <span>{wObj.text}</span>
-              {!currentIsSubmitted && <span className="text-[10px] opacity-75">✕</span>}
+              {!currentIsSubmitted && <X className="w-3 h-3 opacity-80" />}
             </button>
           ))
         )}
       </div>
 
-      {/* AVAILABLE WORD POOL */}
-      <div className="flex flex-wrap gap-2 pt-1 min-h-12 items-center">
+      <div className="flex flex-wrap gap-2 min-h-10 items-center">
         {poolWords.map(wObj => {
           const isUsed = usedWordIds.includes(wObj.id);
           return (
@@ -225,10 +194,10 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
               type="button"
               disabled={isUsed || currentIsSubmitted}
               onClick={() => handleWordClick(wObj)}
-              className={`px-4 py-2 rounded-full border text-xs font-bold transition select-none ${
-                isUsed 
-                  ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed' 
-                  : 'bg-white text-slate-800 border-slate-300 hover:border-indigo-500 shadow-2xs hover:scale-105 cursor-pointer'
+              className={`px-3.5 py-1.5 rounded-full border text-xs font-bold transition select-none ${
+                isUsed
+                  ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
+                  : 'bg-white text-slate-800 border-slate-300 hover:border-indigo-500 shadow-2xs cursor-pointer'
               }`}
             >
               {wObj.text}
@@ -237,66 +206,68 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
         })}
       </div>
 
-      {/* CONTROLS & FEEDBACK */}
       {!currentIsSubmitted ? (
-        <div className="flex gap-2 pt-2">
+        <div className="flex gap-2">
           <button
             type="button"
             disabled={currentSelected.length === 0}
             onClick={handleCheckCurrentSentence}
-            className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs shadow-md transition disabled:opacity-40 cursor-pointer"
+            className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer inline-flex items-center gap-1.5"
           >
-            Check Sentence
+            <CheckCircle2 className="w-4 h-4" />
+            <span>Check Sentence</span>
           </button>
           {currentSelected.length > 0 && (
             <button
               type="button"
               onClick={handleResetCurrent}
-              className="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-2xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              className="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
             >
               Clear
             </button>
           )}
         </div>
       ) : (
-        <div className="space-y-3 pt-2">
-          <div className={`p-4 rounded-2xl text-xs font-bold flex flex-col sm:flex-row justify-between sm:items-center gap-3 ${
-            currentAnswerState.isCorrect ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-900'
+        <div className="space-y-3">
+          <div className={`p-3.5 rounded-xl text-xs font-bold flex flex-col sm:flex-row justify-between sm:items-center gap-3 border ${
+            currentAnswerState.isCorrect ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
           }`}>
             <span>
-              {currentAnswerState.isCorrect 
-                ? '🎉 Perfect! Sentence ordered correctly.' 
-                : `❌ Incorrect. Target: "${currentSentence}"`}
+              {currentAnswerState.isCorrect
+                ? '🎉 Perfect! Sentence ordered correctly.'
+                : `Target: "${currentSentence}"`}
             </span>
             <button
               type="button"
               onClick={handleResetCurrent}
-              className="px-3 py-1.5 bg-white/80 hover:bg-white text-slate-800 rounded-xl text-xs font-bold cursor-pointer shrink-0 self-start sm:self-center"
+              className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg text-xs font-bold cursor-pointer shrink-0 self-start sm:self-center inline-flex items-center gap-1.5"
             >
-              Retry 🔄
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Retry</span>
             </button>
           </div>
 
-          {/* NEXT SENTENCE NAVIGATION */}
           <div className="flex justify-between items-center pt-1">
             <span className="text-xs font-bold text-slate-500">
-              Score: <strong className="text-indigo-600">{totalScore}</strong> of {totalSentences} correct
+              Score: <strong className="text-indigo-600">{totalScore}</strong> of {totalSentences}
             </span>
             {activeIdx < totalSentences - 1 ? (
               <button
                 type="button"
                 onClick={() => setActiveIdx(prev => prev + 1)}
-                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition cursor-pointer"
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
               >
-                Next Sentence ➔
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleResetAll}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5"
               >
-                Restart All 🔄
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restart All</span>
               </button>
             )}
           </div>
