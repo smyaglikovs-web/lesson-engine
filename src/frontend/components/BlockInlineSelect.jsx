@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { ListChecks, CheckCircle2, RotateCcw } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
 import { areAnswersEquivalent } from '../utils/grading.js';
 
@@ -51,17 +52,14 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
       if (seg.type === 'select') {
         totalGaps++;
         const studentPick = selections[seg.gapKey];
-        if (studentPick && areAnswersEquivalent(studentPick, seg.correct)) {
-          correctCount++;
-        }
+        if (studentPick && areAnswersEquivalent(studentPick, seg.correct)) correctCount++;
       }
     });
   });
 
   const handleSelectChange = (gapKey, chosenVal) => {
     if (submitted || !onChange) return;
-    const updated = { ...selections, [gapKey]: chosenVal };
-    onChange({ selections: updated, submitted: false });
+    onChange({ selections: { ...selections, [gapKey]: chosenVal }, submitted: false });
   };
 
   const handleSubmit = () => {
@@ -78,43 +76,40 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
   if (parsedLines.length === 0 || totalGaps === 0) return null;
 
   return (
-    <div className="bg-white p-4 sm:p-8 rounded-3xl border border-slate-200 shadow-xs mb-6 space-y-4 w-full min-w-0 overflow-hidden">
-      <div>
-        <div className="mb-2">
-          <span className="px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 font-extrabold text-[11px] uppercase tracking-wider">
-            Inline Select
-          </span>
-        </div>
-        <h4 className="font-extrabold text-slate-900 text-sm sm:text-base border-l-4 border-indigo-600 pl-3 leading-snug break-words">
+    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 w-full min-w-0">
+      <div className="space-y-1.5">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+          <ListChecks className="w-3 h-3" />
+          <span>Inline Select</span>
+        </span>
+        <h4 className="font-bold text-slate-900 text-base sm:text-[17px] leading-snug break-words">
           {block.instruction || 'Choose the correct word in context:'}
         </h4>
       </div>
 
-      <div className="space-y-3 text-sm sm:text-base leading-relaxed font-serif text-slate-800">
+      <div className="space-y-3 text-sm sm:text-[15px] leading-loose text-slate-800 font-medium">
         {parsedLines.map((lineSegments, lIdx) => (
-          <div key={lIdx} className="py-0.5 leading-loose">
+          <div key={lIdx} className="py-0.5">
             {lineSegments.map((seg, sIdx) => {
-              if (seg.type === 'text') {
-                return <span key={sIdx} className="text-slate-800">{seg.text}</span>;
-              }
+              if (seg.type === 'text') return <span key={sIdx}>{seg.text}</span>;
 
               const selectedVal = selections[seg.gapKey] || '';
               const isCorrect = areAnswersEquivalent(selectedVal, seg.correct);
 
-              let borderStyle = 'border-indigo-300 bg-indigo-50/70 text-indigo-900';
+              let selectStyle = 'border-indigo-300 bg-indigo-50/60 text-indigo-900';
               if (submitted) {
-                borderStyle = isCorrect 
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-900 font-bold' 
-                  : 'border-rose-500 bg-rose-50 text-rose-900 font-bold';
+                selectStyle = isCorrect
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                  : 'border-rose-500 bg-rose-50 text-rose-900';
               }
 
               return (
-                <span key={seg.gapKey} className="inline-flex items-center gap-1 mx-1 flex-wrap">
+                <span key={seg.gapKey} className="inline-flex items-center gap-1.5 mx-1 flex-wrap">
                   <select
                     disabled={submitted}
                     value={selectedVal}
                     onChange={e => handleSelectChange(seg.gapKey, e.target.value)}
-                    className={`px-2.5 py-1 border-2 rounded-xl text-xs sm:text-sm font-bold outline-none transition cursor-pointer shadow-2xs font-sans ${borderStyle}`}
+                    className={`px-2.5 py-1 border rounded-lg text-xs sm:text-sm font-bold outline-none transition cursor-pointer ${selectStyle}`}
                   >
                     <option value="">-- select --</option>
                     {seg.options.map((opt, oIdx) => (
@@ -123,7 +118,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
                   </select>
 
                   {submitted && !isCorrect && (
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 font-extrabold text-xs rounded-md border border-emerald-200 shadow-2xs font-sans">
+                    <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 font-bold text-xs rounded-md border border-emerald-200">
                       ✓ {seg.correct}
                     </span>
                   )}
@@ -135,39 +130,39 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
       </div>
 
       {!submitted ? (
-        <div className="flex gap-2 pt-2">
+        <div className="flex gap-2 pt-1">
           <button
             type="button"
             onClick={handleSubmit}
-            className="w-full sm:w-auto px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs shadow-md transition cursor-pointer"
+            className="w-full sm:w-auto px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5"
           >
-            Check Answers
+            <CheckCircle2 className="w-4 h-4" />
+            <span>Check Answers</span>
           </button>
           {Object.keys(selections).length > 0 && (
-            <button 
+            <button
               type="button"
-              onClick={handleReset} 
-              className="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-2xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              onClick={handleReset}
+              className="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
             >
               Clear
             </button>
           )}
         </div>
       ) : (
-        <div className={`p-4 rounded-2xl text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-          correctCount === totalGaps ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+        <div className={`p-3.5 rounded-xl text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+          correctCount === totalGaps ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'
         }`}>
           <span>
-            {correctCount === totalGaps 
-              ? '🎉 All selections are correct!' 
-              : `Result: ${correctCount} of ${totalGaps} correct.`}
+            {correctCount === totalGaps ? '🎉 All selections are correct!' : `Result: ${correctCount} of ${totalGaps} correct.`}
           </span>
-          <button 
+          <button
             type="button"
-            onClick={handleReset} 
-            className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer shadow-2xs self-start sm:self-center shrink-0"
+            onClick={handleReset}
+            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 self-start sm:self-center shrink-0"
           >
-            Try Again 🔄
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Try Again</span>
           </button>
         </div>
       )}
