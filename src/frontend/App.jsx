@@ -35,6 +35,8 @@ export default function App() {
   const [roomId, setRoomId] = useState('');
   const [viewSubmissionsLesson, setViewSubmissionsLesson] = useState(null);
 
+  const didInitRef = useRef(false);
+
   const handleLogout = useCallback(() => {
     localStorage.removeItem('teacher_jwt');
     localStorage.removeItem('auth_jwt');
@@ -192,7 +194,14 @@ export default function App() {
     }
   }, [fetchLessons, openLesson, openRoomSession]);
 
+  const resolveRouteRef = useRef(resolveRoute);
+  resolveRouteRef.current = resolveRoute;
+
+  // Run initial auth bootstrap STRICTLY ONCE on app mount
   useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
+
     const initAuth = async () => {
       const token = getAuthToken();
       let identifiedUser = null;
@@ -212,20 +221,20 @@ export default function App() {
             localStorage.removeItem('teacher_jwt');
             localStorage.removeItem('auth_jwt');
           }
-        } catch {
-          // Do not escalate to Master Admin on network failure
-        }
+        } catch {}
       }
 
-      resolveRoute(identifiedUser);
+      resolveRouteRef.current(identifiedUser);
     };
 
     initAuth();
+  }, []);
 
-    const handlePopState = () => resolveRoute();
+  useEffect(() => {
+    const handlePopState = () => resolveRouteRef.current();
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [resolveRoute]);
+  }, []);
 
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);
