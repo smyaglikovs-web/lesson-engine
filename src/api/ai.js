@@ -373,17 +373,10 @@ export function sanitizeBlockStructure(b) {
   return [b];
 }
 
-// ---------------------------------------------------------------------------
-// FAST & VERIFIED 2026 AI PIPELINE
-// 1) Groq (gpt-oss-120b / gpt-oss-20b with low reasoning_effort for 2s JSON)
-// 2) Cloudflare Workers AI (llama-4-scout / llama-3.3-70b-fast / gemma-3-12b)
-// 3) Google Gemini (gemini-3.5-flash-lite / gemini-3.8-flash)
-// ---------------------------------------------------------------------------
 export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 2600, expectJson = true) {
   const errors = [];
   const isMultimodal = Array.isArray(userContent);
 
-  // 1. GROQ
   if (env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 5 && !isMultimodal) {
     const groqKey = env.GROQ_API_KEY.trim();
     const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
@@ -430,7 +423,6 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
-  // 2. CLOUDFLARE WORKERS AI (Free + Paid Compatible Active Models with 9s Hard Timeout)
   if (env.AI && !isMultimodal) {
     const cfModels = [
       '@cf/meta/llama-4-scout-17b-16e-instruct',
@@ -476,7 +468,6 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
-  // 3. GOOGLE GEMINI (Text + Vision OCR)
   if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 5) {
     const apiKey = env.GEMINI_API_KEY.trim();
     const geminiModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
@@ -515,7 +506,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             contents: gContents,
             generationConfig: genConfig
           })
-        }, 10000);
+        }, isMultimodal ? 25000 : 12000);
 
         if (gRes.ok) {
           const gData = await gRes.json();
@@ -534,7 +525,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
-  return { data: null, error: errors.join('; ') || 'No AI providers configured (check GROQ_API_KEY, GEMINI_API_KEY, or Workers AI binding).', isFallback: true };
+  return { data: null, error: errors.join('; ') || 'No AI providers configured.', isFallback: true };
 }
 
 export async function scanDocumentAndBuildLesson(env, payload) {
@@ -645,7 +636,6 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
   if (!text || !text.trim()) return { error: 'Text is required.' };
   const cleanText = text.trim();
 
-  // 1. Cloudflare Workers AI Deepgram (Aura-2 -> cheaper Aura-1 fallback)
   if (env.AI && lang.startsWith('en')) {
     for (const [model, speaker] of [
       ['@cf/deepgram/aura-2-en', 'orion'],
@@ -660,7 +650,6 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
     }
   }
 
-  // 2. Lightweight MP3 Chunk Fallback
   try {
     const words = cleanText.split(/\s+/);
     const chunks = [];
@@ -743,7 +732,7 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
     return { error: `Podcast script failed: ${scriptResult.error || 'No AI response'}` };
   }
 
-  let rawScript = typeof scriptResult.data === 'string'
+  const rawScript = typeof scriptResult.data === 'string'
     ? scriptResult.data.trim()
     : JSON.stringify(scriptResult.data);
 
@@ -791,6 +780,7 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
     tracks
   };
 }
+
 export async function fetchYouTubeTranscriptNative(videoUrl) {
   try {
     const videoId = getYouTubeId(videoUrl);
