@@ -10,9 +10,19 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
 
   const [localAnswers, setLocalAnswers] = useState(value?.userAnswers || {});
   const syncTimerRef = useRef(null);
+  const lastTypedAtRef = useRef(0);
 
-  // Sync incoming remote co-op answers cleanly
   useEffect(() => {
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, []);
+
+  // Only accept remote co-op updates if the user isn't actively typing right now
+  useEffect(() => {
+    const isActivelyTyping = (Date.now() - lastTypedAtRef.current) < 1500;
+    if (isActivelyTyping && !submitted) return;
+
     const incoming = value?.userAnswers || {};
     setLocalAnswers(prev => {
       if (JSON.stringify(prev) === JSON.stringify(incoming)) return prev;
@@ -22,12 +32,15 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
 
   const handleLocalChange = (key, val) => {
     if (submitted) return;
+    lastTypedAtRef.current = Date.now();
     const nextAnswers = { ...localAnswers, [key]: val };
     setLocalAnswers(nextAnswers);
 
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
-      onChange({ userAnswers: nextAnswers, userAnswer: Object.values(nextAnswers).join(', '), submitted: false });
+      if (onChange) {
+        onChange({ userAnswers: nextAnswers, userAnswer: Object.values(nextAnswers).join(', '), submitted: false });
+      }
     }, 220);
   };
 
@@ -50,13 +63,18 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
     if (total > 0 && correct === total) playCorrectSound();
     else playWrongSound();
 
-    onChange({ userAnswers: localAnswers, userAnswer: Object.values(localAnswers).join(', '), submitted: true });
+    if (onChange) {
+      onChange({ userAnswers: localAnswers, userAnswer: Object.values(localAnswers).join(', '), submitted: true });
+    }
   };
 
   const handleReset = () => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    lastTypedAtRef.current = 0;
     setLocalAnswers({});
-    onChange({ userAnswers: {}, userAnswer: '', submitted: false });
+    if (onChange) {
+      onChange({ userAnswers: {}, userAnswer: '', submitted: false });
+    }
   };
 
   let totalGaps = 0;
