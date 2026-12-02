@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { TeacherHeader } from './components/TeacherHeader.jsx';
 import { StudentHeader } from './components/StudentHeader.jsx';
 import { TeacherAuthModal } from './components/TeacherAuthModal.jsx';
@@ -12,8 +12,12 @@ import { VocabTrainerView } from './components/VocabTrainerView.jsx';
 import { DictionaryView } from './components/DictionaryView.jsx';
 import { StudentDashboard } from './components/StudentDashboard.jsx';
 import { generateVocabLesson } from './utils/vocabParser.js';
+import { apiFetch, getAuthHeaders, getAuthToken } from './utils/api.js';
+import { useFeedback } from './components/ui/FeedbackProvider.jsx';
 
 export default function App() {
+  const { toast, confirm } = useFeedback();
+
   const [view, setView] = useState('loading');
   const [lessons, setLessons] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -21,6 +25,9 @@ export default function App() {
   const [editingLesson, setEditingLesson] = useState(null);
 
   const [currentUser, setCurrentUser] = useState(null);
+  const currentUserRef = useRef(null);
+  currentUserRef.current = currentUser;
+
   const [isTeacher, setIsTeacher] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loginError, setLoginError] = useState(false);
@@ -28,26 +35,21 @@ export default function App() {
   const [roomId, setRoomId] = useState('');
   const [viewSubmissionsLesson, setViewSubmissionsLesson] = useState(null);
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('teacher_jwt') || localStorage.getItem('auth_jwt');
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return headers;
-  };
-
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     localStorage.removeItem('teacher_jwt');
     localStorage.removeItem('auth_jwt');
     setIsAuthenticated(false);
     setIsTeacher(false);
     setCurrentUser(null);
+    currentUserRef.current = null;
     window.history.pushState({}, '', '/');
     setView('role_select');
-  };
+  }, []);
 
-  const fetchLessons = async (scope = '') => {
+  const fetchLessons = useCallback(async (scope = '') => {
+    setLoading(true);
     try {
-      const scopeParam = scope ? `?scope=${scope}` : '';
+      const scopeParam = scope ? `?scope=${encodeURIComponent(scope)}` : '';
       const res = await fetch(`/api/lessons${scopeParam}`, { headers: getAuthHeaders() });
       if (res.status === 401 || res.status === 403) {
         handleLogout();
@@ -58,13 +60,63 @@ export default function App() {
         if (Array.isArray(data)) setLessons(data);
       }
     } catch (e) {
-      console.error("Could not fetch lessons:", e);
+      console.error('Could not fetch lessons:', e);
     } finally {
       setLoading(false);
     }
-  };
+  }, [handleLogout]);
 
-  const resolveRoute = (user = currentUser) => {
+  const openLesson = useCallback(async (lessonId, _navigate = true, teacherRole = true) => {
+    try {
+      const res = await fetch(`/api/lessons/${lessonId}`, { headers: getAuthHeaders() });
+      if (!res.ok) {
+        toast.error('Урок не найден или был удалён');
+        setView(teacherRole ? 'library' : 'student_dashboard');
+        return;
+      }
+      const data = await res.json();
+      if (data?.error) {
+        toast.error(data.error);
+        return;
+      }
+      setActiveLesson(data);
+      setRoomId(lessonId);
+      setIsTeacher(teacherRole);
+      setView('room');
+    } catch {
+      toast.error('Ошибка загрузки урока');
+    }
+  }, [toast]);
+
+  const openRoomSession = useCallback(async (targetRoomId, teacherRole = true) => {
+    try {
+      const stateRes = await fetch(`/api/rooms/${targetRoomId}/state`, { headers: getAuthHeaders() });
+      if (!stateRes.ok) {
+        await openLesson(targetRoomId, false, teacherRole);
+        return;
+      }
+      const stateData = await stateRes.json();
+      const targetLessonId = stateData.lessonId || targetRoomId;
+
+      const lessonRes = await fetch(`/api/lessons/${targetLessonId}`, { headers: getAuthHeaders() });
+      if (!lessonRes.ok) {
+        toast.error('Урок для этой комнаты не найден');
+        setView(teacherRole ? 'library' : 'student_dashboard');
+        return;
+      }
+      const lessonData = await lessonRes.json();
+
+      setActiveLesson(lessonData);
+      setRoomId(targetRoomId);
+      setIsTeacher(teacherRole);
+      setView('room');
+    } catch {
+      await openLesson(targetRoomId, false, teacherRole);
+    }
+  }, [openLesson, toast]);
+
+  const resolveRoute = useCallback((explicitUser) => {
+    const user = explicitUser !== undefined ? explicitUser : currentUserRef.current;
     const pathname = window.location.pathname.toLowerCase();
     const params = new URLSearchParams(window.location.search);
 
@@ -89,15 +141,16 @@ export default function App() {
     }
 
     if (activeRoomId) {
-      const teacher = roleParam === 'teacher' && !!localStorage.getItem('teacher_jwt');
+      const isTeacherUser = Boolean(user?.role === 'teacher' || user?.role === 'admin' || user?.isMaster);
+      const teacher = roleParam === 'teacher' && isTeacherUser;
       setIsTeacher(teacher);
       openRoomSession(activeRoomId, teacher);
       return;
     }
 
     if (pathname.startsWith('/teacher')) {
-      const hasTeacherToken = !!localStorage.getItem('teacher_jwt') || user?.role === 'teacher' || user?.isMaster;
-      if (hasTeacherToken) {
+      const isTeacherUser = Boolean(user && (user.role === 'teacher' || user.role === 'admin' || user.isMaster));
+      if (isTeacherUser) {
         setIsTeacher(true);
         setIsAuthenticated(true);
         fetchLessons();
@@ -111,8 +164,7 @@ export default function App() {
     }
 
     if (pathname.startsWith('/student')) {
-      const hasStudentToken = !!localStorage.getItem('auth_jwt') || user?.role === 'student';
-      if (hasStudentToken && user) {
+      if (user && user.role === 'student') {
         setIsTeacher(false);
         setIsAuthenticated(true);
         setView('student_dashboard');
@@ -124,13 +176,13 @@ export default function App() {
       return;
     }
 
-    if (user?.role === 'teacher' || user?.isMaster || localStorage.getItem('teacher_jwt')) {
+    if (user && (user.role === 'teacher' || user.role === 'admin' || user.isMaster)) {
       window.history.replaceState({}, '', '/teacher');
       setIsTeacher(true);
       setIsAuthenticated(true);
       fetchLessons();
       setView('library');
-    } else if (user?.role === 'student' || localStorage.getItem('auth_jwt')) {
+    } else if (user && user.role === 'student') {
       window.history.replaceState({}, '', '/student');
       setIsTeacher(false);
       setIsAuthenticated(true);
@@ -138,32 +190,30 @@ export default function App() {
     } else {
       setView('role_select');
     }
-  };
+  }, [fetchLessons, openLesson, openRoomSession]);
 
   useEffect(() => {
     const initAuth = async () => {
-      const token = localStorage.getItem('auth_jwt') || localStorage.getItem('teacher_jwt');
+      const token = getAuthToken();
       let identifiedUser = null;
 
       if (token) {
         try {
-          const res = await fetch('/api/auth/me', { headers: { 'Authorization': `Bearer ${token}` } });
+          const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } });
           if (res.ok) {
             const data = await res.json();
-            identifiedUser = data.user;
-            setCurrentUser(identifiedUser);
-            setIsAuthenticated(true);
-          } else if (localStorage.getItem('teacher_jwt')) {
-            identifiedUser = { role: 'admin', isMaster: true, name: 'Владелец (Master)' };
-            setCurrentUser(identifiedUser);
-            setIsAuthenticated(true);
+            identifiedUser = data.user || null;
+            if (identifiedUser) {
+              setCurrentUser(identifiedUser);
+              currentUserRef.current = identifiedUser;
+              setIsAuthenticated(true);
+            }
+          } else {
+            localStorage.removeItem('teacher_jwt');
+            localStorage.removeItem('auth_jwt');
           }
-        } catch (e) {
-          if (localStorage.getItem('teacher_jwt')) {
-            identifiedUser = { role: 'admin', isMaster: true, name: 'Владелец (Master)' };
-            setCurrentUser(identifiedUser);
-            setIsAuthenticated(true);
-          }
+        } catch {
+          // Do not escalate to Master Admin on network failure
         }
       }
 
@@ -172,20 +222,18 @@ export default function App() {
 
     initAuth();
 
-    const handlePopState = () => {
-      resolveRoute();
-    };
-
+    const handlePopState = () => resolveRoute();
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [resolveRoute]);
 
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);
+    currentUserRef.current = user;
     setIsAuthenticated(true);
     setLoginError(false);
 
-    if (user.role === 'teacher' || user.isMaster) {
+    if (user.role === 'teacher' || user.role === 'admin' || user.isMaster) {
       window.history.pushState({}, '', '/teacher');
       setIsTeacher(true);
       fetchLessons();
@@ -214,6 +262,7 @@ export default function App() {
         localStorage.setItem('auth_jwt', data.token);
         const masterUser = data.user || { role: 'admin', isMaster: true, name: 'Владелец (Master)' };
         setCurrentUser(masterUser);
+        currentUserRef.current = masterUser;
         setIsAuthenticated(true);
         setIsTeacher(true);
         setLoginError(false);
@@ -223,24 +272,20 @@ export default function App() {
       } else {
         setLoginError(true);
       }
-    } catch (e) {
+    } catch {
       setLoginError(true);
     }
   };
 
   const handleLaunchClassroom = async (lessonId) => {
     try {
-      const [createRes, lessonRes] = await Promise.all([
-        fetch('/api/rooms/create', {
+      const [createData, lessonData] = await Promise.all([
+        apiFetch('/api/rooms/create', {
           method: 'POST',
-          headers: getAuthHeaders(),
           body: JSON.stringify({ lessonId })
         }),
-        fetch(`/api/lessons/${lessonId}`)
+        apiFetch(`/api/lessons/${lessonId}`)
       ]);
-
-      const createData = await createRes.json();
-      const lessonData = await lessonRes.json();
 
       if (createData.sessionId) {
         window.history.pushState({}, '', `/?room=${createData.sessionId}&role=teacher`);
@@ -250,49 +295,17 @@ export default function App() {
         setView('room');
       }
     } catch (e) {
-      alert('Ошибка запуска сессии');
-    }
-  };
-
-  const openRoomSession = async (targetRoomId, teacherRole = true) => {
-    try {
-      const stateRes = await fetch(`/api/rooms/${targetRoomId}/state`);
-      const stateData = await stateRes.json();
-      const targetLessonId = stateData.lessonId || targetRoomId;
-
-      const lessonRes = await fetch(`/api/lessons/${targetLessonId}`);
-      const lessonData = await lessonRes.json();
-
-      setActiveLesson(lessonData);
-      setRoomId(targetRoomId);
-      setIsTeacher(teacherRole);
-      setView('room');
-    } catch (e) {
-      openLesson(targetRoomId, false, teacherRole);
-    }
-  };
-
-  const openLesson = async (lessonId, navigate = true, teacherRole = true) => {
-    try {
-      const res = await fetch(`/api/lessons/${lessonId}`);
-      const data = await res.json();
-      setActiveLesson(data);
-      setRoomId(lessonId);
-      setView('room');
-      setIsTeacher(teacherRole);
-    } catch (e) {
-      alert('Ошибка загрузки урока');
+      toast.error(e.message || 'Ошибка запуска сессии');
     }
   };
 
   const handleEditLesson = async (lessonSummary) => {
     try {
-      const res = await fetch(`/api/lessons/${lessonSummary.id}`);
-      const fullLessonData = await res.json();
+      const fullLessonData = await apiFetch(`/api/lessons/${lessonSummary.id}`);
       setEditingLesson(fullLessonData);
       setView('create');
-    } catch (e) {
-      alert('Ошибка загрузки содержимого урока');
+    } catch {
+      toast.error('Ошибка загрузки содержимого урока');
     }
   };
 
@@ -303,38 +316,39 @@ export default function App() {
 
   const handleSaveLesson = async (newLesson) => {
     try {
-      const res = await fetch('/api/lessons', {
+      const data = await apiFetch('/api/lessons', {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify(newLesson)
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        alert('🎉 Урок успешно сохранен!');
+      if (data.success) {
+        toast.success('Урок успешно сохранён!');
         setEditingLesson(null);
         fetchLessons();
         setView('library');
-      } else {
-        alert('Ошибка: ' + (data.error || 'Доступ запрещен'));
       }
     } catch (e) {
-      alert('Ошибка сохранения');
+      toast.error(e.message || 'Ошибка сохранения урока');
     }
   };
 
   const handleDeleteLesson = async (id, e) => {
     e.stopPropagation();
-    if (!confirm('Вы уверены, что хотите удалить этот урок из базы данных?')) return;
+    const ok = await confirm({
+      title: 'Удалить урок?',
+      message: 'Урок и все связанные с ним результаты ДЗ будут удалены безвозвратно.',
+      confirmText: 'Удалить',
+      danger: true
+    });
+    if (!ok) return;
+
     try {
-      const res = await fetch('/api/lessons/' + id, { 
-        method: 'DELETE',
-        headers: getAuthHeaders()
-      });
-      const data = await res.json();
-      if (res.ok && data.success) fetchLessons();
-      else alert('Ошибка: ' + (data.error || 'Доступ запрещен'));
+      const data = await apiFetch(`/api/lessons/${id}`, { method: 'DELETE' });
+      if (data.success) {
+        toast.success('Урок удалён');
+        fetchLessons();
+      }
     } catch (err) {
-      alert('Ошибка удаления');
+      toast.error(err.message || 'Ошибка удаления');
     }
   };
 
@@ -350,18 +364,16 @@ export default function App() {
   const isMasterUser = Boolean(currentUser?.isMaster || currentUser?.role === 'admin');
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
-      {/* 1. TEACHER HEADER WITH MASTER BADGE */}
+    <div className="min-h-screen bg-calm-canvas text-slate-900 font-sans">
       {isTeacher && isAuthenticated && view !== 'room' && (
-        <TeacherHeader 
-          view={view} 
-          setView={setView} 
-          user={currentUser} 
-          onLogout={handleLogout} 
+        <TeacherHeader
+          view={view}
+          setView={setView}
+          user={currentUser}
+          onLogout={handleLogout}
         />
       )}
 
-      {/* 2. STUDENT HEADER */}
       {!isTeacher && isAuthenticated && view !== 'room' && (
         <StudentHeader
           user={currentUser}
@@ -371,17 +383,24 @@ export default function App() {
       )}
 
       <main className={view === 'room' ? 'w-full' : 'max-w-6xl mx-auto px-4 py-8'}>
-        
-        {/* ROLE SELECTION */}
+        {view === 'loading' && (
+          <div className="max-w-md mx-auto my-24 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto text-xl animate-pulse">
+              🎓
+            </div>
+            <p className="text-xs font-bold text-slate-400">Загрузка Lesson Engine...</p>
+          </div>
+        )}
+
         {view === 'role_select' && (
-          <div className="max-w-md mx-auto my-16 bg-white p-8 sm:p-10 rounded-3xl border border-slate-200 shadow-xl text-center space-y-6">
-            <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-3xl flex items-center justify-center mx-auto text-3xl font-extrabold shadow-2xs">
+          <div className="max-w-md mx-auto my-14 bg-white p-8 sm:p-10 rounded-3xl border border-slate-200/90 shadow-soft text-center space-y-6 animate-slide-up">
+            <div className="w-16 h-16 bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-100 text-indigo-600 rounded-3xl flex items-center justify-center mx-auto text-3xl font-extrabold shadow-2xs">
               🎓
             </div>
             <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Добро пожаловать в Lesson Engine</h2>
+              <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Lesson Engine</h2>
               <p className="text-slate-500 text-xs mt-1.5 leading-relaxed">
-                Выберите ваш профиль для входа в платформу:
+                Выберите ваш профиль для входа на платформу
               </p>
             </div>
 
@@ -392,10 +411,10 @@ export default function App() {
                   window.history.pushState({}, '', '/student');
                   setView('auth_student');
                 }}
-                className="w-full p-4 rounded-2xl border-2 border-indigo-200 hover:border-indigo-600 bg-indigo-50/50 hover:bg-indigo-50 transition text-left flex items-center justify-between cursor-pointer group shadow-2xs"
+                className="w-full p-4 rounded-2xl border border-indigo-200 hover:border-indigo-500 bg-indigo-50/40 hover:bg-indigo-50/80 transition text-left flex items-center justify-between cursor-pointer group shadow-2xs"
               >
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl">🧑‍🎓</span>
+                <div className="flex items-center gap-3.5">
+                  <span className="w-10 h-10 rounded-xl bg-white border border-indigo-100 flex items-center justify-center text-xl shadow-2xs">🧑‍🎓</span>
                   <div>
                     <h4 className="font-extrabold text-slate-900 text-sm">Я Ученик</h4>
                     <p className="text-[11px] text-slate-500 font-medium">Мой словарь, задания и вход в класс</p>
@@ -410,10 +429,10 @@ export default function App() {
                   window.history.pushState({}, '', '/teacher');
                   setView('auth_teacher');
                 }}
-                className="w-full p-4 rounded-2xl border-2 border-slate-200 hover:border-indigo-600 bg-white hover:bg-slate-50 transition text-left flex items-center justify-between cursor-pointer group shadow-2xs"
+                className="w-full p-4 rounded-2xl border border-slate-200 hover:border-indigo-500 bg-white hover:bg-slate-50 transition text-left flex items-center justify-between cursor-pointer group shadow-2xs"
               >
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl">👨‍🏫</span>
+                <div className="flex items-center gap-3.5">
+                  <span className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xl">👨‍🏫</span>
                   <div>
                     <h4 className="font-extrabold text-slate-900 text-sm">Я Преподаватель</h4>
                     <p className="text-[11px] text-slate-500 font-medium">Конструктор уроков, библиотека, ученики</p>
@@ -425,7 +444,6 @@ export default function App() {
           </div>
         )}
 
-        {/* STUDENT AUTH */}
         {view === 'auth_student' && (
           <TeacherAuthModal
             initialRole="student"
@@ -437,7 +455,6 @@ export default function App() {
           />
         )}
 
-        {/* TEACHER AUTH */}
         {view === 'auth_teacher' && (
           <TeacherAuthModal
             initialRole="teacher"
@@ -451,7 +468,6 @@ export default function App() {
           />
         )}
 
-        {/* STUDENT DASHBOARD */}
         {view === 'student_dashboard' && isAuthenticated && (
           <StudentDashboard
             onOpenLesson={(id) => openLesson(id, true, false)}
@@ -461,15 +477,13 @@ export default function App() {
           />
         )}
 
-        {/* DICTIONARY VIEW */}
         {view === 'dictionary' && (
-          <DictionaryView 
-            onLaunchTrainer={handleLaunchTrainerFromDictionary} 
-            onBack={() => setView(isTeacher ? 'library' : 'student_dashboard')} 
+          <DictionaryView
+            onLaunchTrainer={handleLaunchTrainerFromDictionary}
+            onBack={() => setView(isTeacher ? 'library' : 'student_dashboard')}
           />
         )}
 
-        {/* TEACHER LIBRARY WITH MASTER FILTER */}
         {view === 'library' && isTeacher && isAuthenticated && (
           <LibraryView
             lessons={lessons}
@@ -481,12 +495,11 @@ export default function App() {
             onEditLesson={handleEditLesson}
             onDeleteLesson={handleDeleteLesson}
             onViewSubmissions={l => setViewSubmissionsLesson(l)}
+            onReloadLessons={() => fetchLessons()}
           />
         )}
 
-        {view === 'students' && isTeacher && isAuthenticated && (
-          <StudentsView />
-        )}
+        {view === 'students' && isTeacher && isAuthenticated && <StudentsView />}
 
         {view === 'vocab' && isTeacher && isAuthenticated && (
           <VocabTrainerView
@@ -496,24 +509,23 @@ export default function App() {
         )}
 
         {view === 'create' && isTeacher && isAuthenticated && (
-          <CreateLessonView 
-            initialLesson={editingLesson} 
-            onSaveLesson={handleSaveLesson} 
-            onCancel={() => { setEditingLesson(null); setView('library'); }} 
+          <CreateLessonView
+            initialLesson={editingLesson}
+            onSaveLesson={handleSaveLesson}
+            onCancel={() => { setEditingLesson(null); setView('library'); }}
           />
         )}
 
         {view === 'prompts' && isTeacher && isAuthenticated && <AIPromptsView />}
 
-        {/* LIVE ROOM */}
         {view === 'room' && activeLesson && (
           <RoomView
             activeLesson={activeLesson}
             roomId={roomId}
             isTeacher={isTeacher}
-            onExitRoom={() => { 
-              window.history.pushState({}, '', isTeacher ? '/teacher' : '/student'); 
-              setView(isTeacher && isAuthenticated ? 'library' : 'student_dashboard'); 
+            onExitRoom={() => {
+              window.history.pushState({}, '', isTeacher ? '/teacher' : '/student');
+              setView(isTeacher && isAuthenticated ? 'library' : 'student_dashboard');
             }}
           />
         )}
