@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BuilderPagesBar } from './builder/BuilderPagesBar.jsx';
 import { BuilderPalette } from './builder/BuilderPalette.jsx';
 import { EditableBlockCard } from './builder/EditableBlockCard.jsx';
@@ -42,13 +42,23 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   const [dragOverTarget, setDragOverTarget] = useState(null);
   const [activeInsertMenuIdx, setActiveInsertMenuIdx] = useState(null);
 
+  const onChangeLessonRef = useRef(onChangeLesson);
+  onChangeLessonRef.current = onChangeLesson;
+  const isFirstSyncRef = useRef(true);
+
   const updateLessonState = (updater) => {
-    setLesson(prev => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      if (onChangeLesson) onChangeLesson(next);
-      return next;
-    });
+    setLesson(updater);
   };
+
+  useEffect(() => {
+    if (isFirstSyncRef.current) {
+      isFirstSyncRef.current = false;
+      return;
+    }
+    if (onChangeLessonRef.current) {
+      onChangeLessonRef.current(lesson);
+    }
+  }, [lesson]);
 
   useEffect(() => {
     if (initialLesson) {
@@ -248,7 +258,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     return newBlock;
   };
 
-  // Immutable Block Insertion
   const handleInsertBlockAt = (targetIdx, rawType = 'text') => {
     const newBlock = createDefaultBlock(rawType);
     updateLessonState(prev => {
@@ -268,7 +277,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     handleInsertBlockAt(activePage.blocks?.length || 0, rawType);
   };
 
-  // Fixed Universal Drop Handler (Handles Palette Drops + Card vs Divider Reordering cleanly)
   const handleUniversalDrop = (e, targetIdx, dropKind = 'divider') => {
     e.preventDefault();
     setDragOverTarget(null);
@@ -448,7 +456,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
   return (
     <div className="space-y-4 w-full min-w-0">
-      {/* STICKY COMPACT BUILDER HEADER */}
       <div className="bg-white p-3 sm:p-4 rounded-3xl border border-slate-200/90 shadow-xs sticky top-16 z-30 transition">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 flex-1 min-w-0">
