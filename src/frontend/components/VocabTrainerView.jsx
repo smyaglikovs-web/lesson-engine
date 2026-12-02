@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { parseWordListText, generateVocabLesson } from '../utils/vocabParser.js';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
-export const VocabTrainerView = ({ onSaveLesson, onCancel }) => {
+export const VocabTrainerView = ({ onCancel }) => {
+  const { toast } = useFeedback();
   const [inputText, setInputText] = useState('');
   const [topicTitle, setTopicTitle] = useState('Appearance & Clothes Vocabulary');
   const [level, setLevel] = useState('B2');
@@ -11,8 +14,7 @@ export const VocabTrainerView = ({ onSaveLesson, onCancel }) => {
 
   const handleTextChange = (text) => {
     setInputText(text);
-    const parsed = parseWordListText(text);
-    setParsedWords(parsed);
+    setParsedWords(parseWordListText(text));
   };
 
   const handleFileUpload = (e) => {
@@ -20,41 +22,47 @@ export const VocabTrainerView = ({ onSaveLesson, onCancel }) => {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target.result;
-      handleTextChange(content);
-    };
+    reader.onload = (event) => handleTextChange(event.target.result);
     reader.readAsText(file);
   };
 
   const handleCreateAndSave = async () => {
     if (parsedWords.length === 0) {
-      alert('Пожалуйста, вставьте список слов или загрузите файл.');
+      toast.info('Пожалуйста, вставьте список слов или загрузите файл.');
       return;
     }
 
     setSaving(true);
     try {
       const lessonObj = generateVocabLesson(topicTitle, level, parsedWords);
-      await onSaveLesson(lessonObj);
-      
-      const shareUrl = `${window.location.origin}/?trainer=${lessonObj.id}`;
+      const data = await apiFetch('/api/lessons', {
+        method: 'POST',
+        body: JSON.stringify(lessonObj)
+      });
+
+      const savedId = data.id || lessonObj.id;
+      const shareUrl = `${window.location.origin}/?trainer=${savedId}`;
       setGeneratedLink(shareUrl);
+      toast.success('Vocab Trainer сохранён! Ссылка готова.');
     } catch (e) {
-      alert('Ошибка создания тренажёра: ' + e.message);
+      toast.error(e.message || 'Ошибка создания тренажёра');
     } finally {
       setSaving(false);
     }
   };
 
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(generatedLink);
-    alert('🔗 Ссылка для учеников скопирована в буфер обмена!');
+  const copyToClipboard = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedLink);
+      toast.success('Ссылка для учеников скопирована!');
+    } catch {
+      toast.info(generatedLink);
+    }
   };
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-soft space-y-6">
         <div className="flex justify-between items-start border-b border-slate-100 pb-4">
           <div>
             <div className="flex items-center gap-2">
@@ -65,12 +73,15 @@ export const VocabTrainerView = ({ onSaveLesson, onCancel }) => {
               Вставьте слова с табуляцией (<code className="bg-slate-100 px-1 py-0.5 rounded text-indigo-600">Слово [Tab] Перевод [Tab] Пример</code>) или загрузите файл.
             </p>
           </div>
-          <button onClick={onCancel} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+          >
             ✕ Закрыть
           </button>
         </div>
 
-        {/* SETTINGS BAR */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2 space-y-1">
             <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">Название темы</label>
@@ -94,7 +105,6 @@ export const VocabTrainerView = ({ onSaveLesson, onCancel }) => {
           </div>
         </div>
 
-        {/* INPUT & FILE UPLOAD */}
         <div className="space-y-2">
           <div className="flex justify-between items-center">
             <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">Вставьте список слов:</label>
@@ -107,21 +117,19 @@ export const VocabTrainerView = ({ onSaveLesson, onCancel }) => {
             rows="8"
             value={inputText}
             onChange={e => handleTextChange(e.target.value)}
-            placeholder="Garment	Предмет одежды	We speak about ourselves in the language of garments.
-Be liable to	Быть склонным к...	Others are liable to judge quickly."
+            placeholder={'Garment\tПредмет одежды\tWe speak about ourselves in the language of garments.\nBe liable to\tБыть склонным к...\tOthers are liable to judge quickly.'}
             className="w-full p-4 border border-slate-200 rounded-2xl text-xs font-mono bg-slate-900 text-emerald-400 outline-none focus:ring-2 focus:ring-indigo-500 leading-relaxed"
-          ></textarea>
+          />
         </div>
 
-        {/* PARSED PREVIEW STATS */}
         {parsedWords.length > 0 && (
           <div className="bg-indigo-50/80 p-4 rounded-2xl border border-indigo-100 space-y-3">
-            <div className="flex justify-between items-center">
+            <div className="flex justify-between items-center flex-wrap gap-2">
               <span className="text-xs font-extrabold text-indigo-900 uppercase">
                 Распознано слов: <strong className="text-indigo-600 text-sm">{parsedWords.length}</strong>
               </span>
               <span className="text-[11px] font-bold text-slate-500">
-                Будет создано 4 этапа: Карточки ➔ Пары ➔ Тест ➔ Контекстные пропуски
+                4 этапа: Карточки ➔ Пары ➔ Тест ➔ Контекстные пропуски
               </span>
             </div>
 
@@ -141,7 +149,6 @@ Be liable to	Быть склонным к...	Others are liable to judge quickly.
           </div>
         )}
 
-        {/* GENERATED LINK SUCCESS MODAL */}
         {generatedLink && (
           <div className="bg-emerald-50 border-2 border-emerald-500 p-5 rounded-2xl space-y-3 animate-fade-in">
             <div className="flex items-center gap-2 text-emerald-800 font-extrabold text-base">
@@ -149,9 +156,9 @@ Be liable to	Быть склонным к...	Others are liable to judge quickly.
               <span>Vocab Trainer успешно создан и сохранён!</span>
             </div>
             <p className="text-xs text-slate-600">
-              Отправьте эту ссылку ученикам. Каждый ученик введёт своё имя, пройдёт 4 этапа, а результаты сохранятся у вас в базе.
+              Отправьте эту ссылку ученикам. Каждый ученик пройдёт 4 этапа, а результаты сохранятся в вашей библиотеке.
             </p>
-            <div className="flex gap-2 items-center">
+            <div className="flex gap-2 items-center flex-wrap sm:flex-nowrap">
               <input
                 type="text"
                 readOnly
@@ -159,8 +166,9 @@ Be liable to	Быть склонным к...	Others are liable to judge quickly.
                 className="w-full p-3 bg-white border border-emerald-300 rounded-xl text-xs font-mono text-slate-800 font-bold"
               />
               <button
+                type="button"
                 onClick={copyToClipboard}
-                className="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-md transition cursor-pointer flex-shrink-0"
+                className="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-md transition cursor-pointer shrink-0"
               >
                 📋 Копировать
               </button>
@@ -168,7 +176,7 @@ Be liable to	Быть склонным к...	Others are liable to judge quickly.
                 href={generatedLink}
                 target="_blank"
                 rel="noreferrer"
-                className="px-4 py-3 bg-slate-900 text-white font-bold rounded-xl text-xs shadow-md hover:bg-slate-800 flex-shrink-0"
+                className="px-4 py-3 bg-slate-900 text-white font-bold rounded-xl text-xs shadow-md hover:bg-slate-800 shrink-0"
               >
                 ▶ Тест
               </a>
@@ -176,13 +184,17 @@ Be liable to	Быть склонным к...	Others are liable to judge quickly.
           </div>
         )}
 
-        {/* ACTION BUTTON */}
         {!generatedLink && (
           <div className="flex justify-end gap-3 pt-2">
-            <button onClick={onCancel} className="px-5 py-2.5 border rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-5 py-2.5 border rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
               Отмена
             </button>
             <button
+              type="button"
               onClick={handleCreateAndSave}
               disabled={saving || parsedWords.length === 0}
               className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-sm shadow-md transition disabled:opacity-40 cursor-pointer"
