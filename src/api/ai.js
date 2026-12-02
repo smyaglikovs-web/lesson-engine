@@ -32,7 +32,7 @@ export function getYouTubeId(url = '') {
   return null;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -43,6 +43,13 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
     clearTimeout(id);
     throw err;
   }
+}
+
+function promiseWithTimeout(promise, timeoutMs = 10000, label = 'Timeout') {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(label)), timeoutMs))
+  ]);
 }
 
 function bufferToBase64(buffer) {
@@ -367,13 +374,16 @@ export function sanitizeBlockStructure(b) {
 }
 
 // ---------------------------------------------------------------------------
-// 2026 ACTIVE AI PIPELINE (Groq GPT-OSS -> Workers AI DeepSeek/Qwen/Gemma -> Gemini 3.5)
+// FAST & VERIFIED 2026 AI PIPELINE
+// 1) Groq (gpt-oss-120b / gpt-oss-20b with low reasoning_effort for 2s JSON)
+// 2) Cloudflare Workers AI (llama-4-scout / llama-3.3-70b-fast / gemma-3-12b)
+// 3) Google Gemini (gemini-3.5-flash-lite / gemini-3.8-flash)
 // ---------------------------------------------------------------------------
-export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 3000, expectJson = true) {
+export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 2600, expectJson = true) {
   const errors = [];
   const isMultimodal = Array.isArray(userContent);
 
-  // 1. GROQ (Ultra-fast 120B / 20B models)
+  // 1. GROQ
   if (env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 5 && !isMultimodal) {
     const groqKey = env.GROQ_API_KEY.trim();
     const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
@@ -386,8 +396,9 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             { role: 'system', content: expectJson ? `${systemPrompt}\nReturn ONLY a valid JSON object.` : systemPrompt },
             { role: 'user', content: expectJson ? `${userContent}\nRespond with valid JSON.` : userContent }
           ],
-          temperature: 0.45,
-          max_tokens: maxTokens
+          temperature: 0.4,
+          max_completion_tokens: maxTokens,
+          reasoning_effort: 'low'
         };
         if (expectJson) bodyPayload.response_format = { type: 'json_object' };
 
@@ -398,7 +409,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             'Authorization': `Bearer ${groqKey}`
           },
           body: JSON.stringify(bodyPayload)
-        }, 12000);
+        }, 9000);
 
         if (res.ok) {
           const data = await res.json();
@@ -408,8 +419,10 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
           }
           const parsed = cleanAndParseJson(textContent);
           if (parsed) return { data: parsed, isFallback: false };
+          errors.push(`Groq ${model} (invalid JSON)`);
         } else {
-          errors.push(`Groq ${model} (${res.status})`);
+          const errText = await res.text().catch(() => '');
+          errors.push(`Groq ${model} (${res.status} ${errText.slice(0, 60)})`);
         }
       } catch (eGroq) {
         errors.push(`Groq ${model}: ${eGroq.message}`);
@@ -417,25 +430,29 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
-  // 2. CLOUDFLARE WORKERS AI (Active Late-2026 Models)
+  // 2. CLOUDFLARE WORKERS AI (Free + Paid Compatible Active Models with 9s Hard Timeout)
   if (env.AI && !isMultimodal) {
     const cfModels = [
-      '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
-      '@cf/qwen/qwen3.8-27b',
-      '@cf/google/gemma-4-26b-a4b-it',
-      '@cf/openai/gpt-oss-20b'
+      '@cf/meta/llama-4-scout-17b-16e-instruct',
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/google/gemma-3-12b-it',
+      '@cf/meta/llama-3.1-8b-instruct'
     ];
 
     for (const cfModel of cfModels) {
       try {
-        const resCf = await env.AI.run(cfModel, {
-          messages: [
-            { role: 'system', content: expectJson ? `${systemPrompt}\nReturn a valid JSON object only.` : systemPrompt },
-            { role: 'user', content: expectJson ? `${userContent}\nReturn valid JSON.` : userContent }
-          ],
-          temperature: 0.45,
-          max_tokens: Math.min(maxTokens, 3200)
-        });
+        const resCf = await promiseWithTimeout(
+          env.AI.run(cfModel, {
+            messages: [
+              { role: 'system', content: expectJson ? `${systemPrompt}\nReturn a valid JSON object only.` : systemPrompt },
+              { role: 'user', content: expectJson ? `${userContent}\nReturn valid JSON.` : userContent }
+            ],
+            temperature: 0.4,
+            max_tokens: Math.min(maxTokens, 2400)
+          }),
+          9000,
+          'Workers AI timeout'
+        );
 
         if (resCf) {
           const rawCf = resCf.response ?? resCf.result ?? resCf.choices?.[0]?.message?.content;
@@ -450,18 +467,19 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             }
             const parsedCf = cleanAndParseJson(rawCf);
             if (parsedCf) return { data: parsedCf, isFallback: false };
+            errors.push(`Workers AI (${cfModel}: unparsed JSON)`);
           }
         }
       } catch (eCf) {
-        errors.push(`Workers AI (${cfModel}): ${eCf.message || 'error'}`);
+        errors.push(`Workers AI (${cfModel}: ${eCf.message || 'error'})`);
       }
     }
   }
 
-  // 3. GOOGLE GEMINI (Multimodal Vision + Text — Active 3.5 / 2.5 Flash-Lite)
+  // 3. GOOGLE GEMINI (Text + Vision OCR)
   if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 5) {
     const apiKey = env.GEMINI_API_KEY.trim();
-    const geminiModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
+    const geminiModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
 
     let gContents = [];
     if (isMultimodal) {
@@ -486,7 +504,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     for (const gModel of geminiModels) {
       try {
         const gUrl = `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${apiKey}`;
-        const genConfig = { temperature: 0.45 };
+        const genConfig = { temperature: 0.4 };
         if (expectJson) genConfig.responseMimeType = 'application/json';
 
         const gRes = await fetchWithTimeout(gUrl, {
@@ -497,7 +515,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             contents: gContents,
             generationConfig: genConfig
           })
-        }, 15000);
+        }, 10000);
 
         if (gRes.ok) {
           const gData = await gRes.json();
@@ -516,7 +534,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
   }
 
-  return { data: null, error: errors.join('; ') || 'All AI providers failed or timed out.', isFallback: true };
+  return { data: null, error: errors.join('; ') || 'No AI providers configured (check GROQ_API_KEY, GEMINI_API_KEY, or Workers AI binding).', isFallback: true };
 }
 
 export async function scanDocumentAndBuildLesson(env, payload) {
@@ -576,7 +594,7 @@ Convert the provided textbook document/test paper (or scanned images) into a com
     userPayload = `Scanned Textbook Content:\n${text.slice(0, 6500)}\n\nConvert this entire document into interactive, fully solved lesson pages.`;
   }
 
-  const result = await runAiPipeline(env, systemPrompt, userPayload, 3000, true);
+  const result = await runAiPipeline(env, systemPrompt, userPayload, 2600, true);
   if (!result.data) {
     return { error: `Document scanning failed: ${result.error}` };
   }
@@ -599,21 +617,21 @@ Convert the provided textbook document/test paper (or scanned images) into a com
   };
 }
 
-// ---------------------------------------------------------------------------
-// NATURAL TTS: DEEPGRAM AURA-2-EN (Workers AI) + LIGHTWEIGHT MP3 FALLBACK
-// ---------------------------------------------------------------------------
 export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
   if (!text || !text.trim()) return { error: 'Text is required.' };
   const cleanText = text.trim();
 
-  // 1. PRIMARY: Deepgram Aura-2 on Cloudflare Workers AI
   if (env.AI && lang.startsWith('en')) {
     try {
-      const auraResp = await env.AI.run('@cf/deepgram/aura-2-en', {
-        text: cleanText.slice(0, 1800),
-        speaker: 'orion',
-        encoding: 'mp3'
-      });
+      const auraResp = await promiseWithTimeout(
+        env.AI.run('@cf/deepgram/aura-2-en', {
+          text: cleanText.slice(0, 1800),
+          speaker: 'orion',
+          encoding: 'mp3'
+        }),
+        10000,
+        'Aura TTS timeout'
+      );
 
       if (auraResp) {
         let bytes = null;
@@ -640,7 +658,6 @@ export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
     }
   }
 
-  // 2. SECONDARY FALLBACK: Chunked MP3 TTS
   try {
     const words = cleanText.split(/\s+/);
     const chunks = [];
@@ -717,7 +734,7 @@ Write an authentic, engaging 3-part spoken podcast script (approx 320-380 words 
     ? `Source Context:\n${sourceText.slice(0, 2400)}\n\nWrite the 3-part podcast episode using [PART 1], [PART 2], [PART 3].`
     : `Write the 3-part podcast episode about "${resolvedTopic}" using [PART 1], [PART 2], [PART 3].`;
 
-  const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 2400, false);
+  const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 1800, false);
 
   let rawScript = '';
   if (scriptResult.data && typeof scriptResult.data === 'string') {
@@ -831,7 +848,6 @@ You are a CELTA/DELTA Master Examiner evaluating an English learner's response.
 Target CEFR Level: ${level} (${cefrRules})
 Task Prompt: "${prompt}"
 
-Evaluate the student's text for task achievement, grammar accuracy, vocabulary richness, and CEFR level alignment.
 Return ONLY valid JSON:
 {
   "rubricScore": 4,
@@ -864,9 +880,6 @@ Return ONLY valid JSON:
   }
 }
 
-// ---------------------------------------------------------------------------
-// COMPLETE 4-PAGE INTERACTIVE LESSON GENERATOR (Zero empty placeholder pages!)
-// ---------------------------------------------------------------------------
 export async function generateFullLessonWithAI(env, payload) {
   const {
     text = '',
@@ -884,68 +897,61 @@ export async function generateFullLessonWithAI(env, payload) {
 You are a Senior CELTA/DELTA ELT Materials Writer.
 Target CEFR Level: ${level} (${cefrRules})
 Topic: "${resolvedTopic}"
-Audience: ${audienceContext}
 
 [TASK]
-Generate a COMPLETE, ready-to-teach 4-stage interactive English lesson in strict JSON format.
-Every exercise MUST connect directly to the reading passage and target CEFR ${level}.
+Generate a complete 4-stage interactive English lesson in strict JSON format.
 
 [REQUIRED JSON SCHEMA]
 {
-  "title": "${resolvedTopic}",
-  "paragraph_1": "Introduction & background (75-85 words)",
-  "paragraph_2": "Core narrative, details, or conflict (85-95 words)",
-  "paragraph_3": "Impact, meaning & conclusion (75-85 words)",
+  "paragraph_1": "Introduction & background (70-85 words)",
+  "paragraph_2": "Core narrative & concrete details (75-90 words)",
+  "paragraph_3": "Meaning, impact & reflection (70-85 words)",
   "warmupQuestions": ["Question 1?", "Question 2?", "Question 3?"],
   "targetWords": [
-    { "front": "collocation/idiom 1", "back": "точный русский перевод", "example": "Natural 10-14 word example sentence." }
+    { "front": "collocation/idiom", "back": "точный русский перевод", "example": "Short natural context sentence." }
   ],
   "comprehensionQuestions": [
-    { "question": "Detail/inference question from the text?", "options": ["Correct option", "Plausible distractor 1", "Plausible distractor 2"], "correct": 0, "explanation": "Short explanation from text." }
+    { "question": "Question from text?", "options": ["Correct option", "Distractor 1", "Distractor 2"], "correct": 0, "explanation": "Why this is right." }
   ],
   "matchingPairs": [
-    { "left": "target word/phrase", "right": "concise English synonym or definition" }
+    { "left": "target term", "right": "short English synonym or definition" }
   ],
   "grammarFocus": {
-    "title": "Target Grammar Structure for ${level}",
+    "title": "Target Grammar for ${level}",
     "formula": "Subject + Pattern",
-    "explanation": "Clear rule explanation.",
+    "explanation": "Concise rule explanation.",
     "examples": ["Context example 1.", "Context example 2."]
   },
   "inlineSelectLines": [
-    "1. Sample sentence with [correct_word* | wrong_word] in context.",
-    "2. Second sentence testing grammar [correct_form* | wrong_form].",
-    "3. Third sentence with [accurate* | inaccurate] collocation.",
-    "4. Fourth sentence with [natural* | unnatural] phrasing."
+    "1. Sample sentence with [correct_word* | wrong_word].",
+    "2. Second sentence with [correct_form* | wrong_form].",
+    "3. Third sentence with [accurate* | inaccurate]."
   ],
   "gapFillLines": [
-    "1. Complete sentence with [missing] target word.",
-    "2. Second sentence practicing [target] structure.",
-    "3. Third sentence requiring [correct] form.",
-    "4. Fourth sentence reinforcing [vocabulary] item."
+    "1. Sentence with [missing] target word.",
+    "2. Second sentence with [target] form.",
+    "3. Third sentence with [correct] phrase."
   ],
   "speakingWheelQuestions": [
-    "Standalone open question 1 about ${resolvedTopic}?",
-    "Standalone open question 2?",
-    "Standalone open question 3?",
-    "Standalone open question 4?",
-    "Standalone open question 5?",
-    "Standalone open question 6?"
+    "Open question 1 about ${resolvedTopic}?",
+    "Open question 2?",
+    "Open question 3?",
+    "Open question 4?",
+    "Open question 5?"
   ],
-  "productionPrompt": "Creative speaking or writing task applying the topic and grammar."
+  "productionPrompt": "Speaking or writing task applying the topic and grammar."
 }
 
 [STRICT RULES]
-- Provide exactly 6 targetWords, 3 comprehensionQuestions, 6 matchingPairs, 4 inlineSelectLines, 4 gapFillLines, and 6 speakingWheelQuestions.
-- NEVER put asterisks (*) inside comprehensionQuestions options.
-- DO put an asterisk (*) on the correct option inside inlineSelectLines brackets.`;
+- Provide 6 targetWords, 3 comprehensionQuestions, 5 matchingPairs, 3 inlineSelectLines, 3 gapFillLines, and 5 speakingWheelQuestions.
+- Put (*) ONLY inside inlineSelectLines brackets on the right answer.`;
 
   const userPrompt = text.trim()
-    ? `Source Material:\n${text.slice(0, 2400)}\n\nCreate the complete 4-stage interactive lesson at CEFR Level ${level} on Topic: "${resolvedTopic}".`
-    : `Create the complete 4-stage interactive lesson at CEFR Level ${level} on Topic: "${resolvedTopic}" (Format: ${format}).`;
+    ? `Source Material:\n${text.slice(0, 2000)}\n\nCreate the complete 4-stage lesson at CEFR ${level} on "${resolvedTopic}".`
+    : `Create the complete 4-stage lesson at CEFR ${level} on "${resolvedTopic}" (${format}).`;
 
   const [result, liveRef] = await Promise.all([
-    runAiPipeline(env, systemPrompt, userPrompt, 3400, true),
+    runAiPipeline(env, systemPrompt, userPrompt, 2400, true),
     fetchLiveWebSearch(resolvedTopic)
   ]);
 
@@ -978,7 +984,6 @@ Every exercise MUST connect directly to the reading passage and target CEFR ${le
     description: 'Explore live web reference materials and background context.'
   };
 
-  // Page 2 blocks (Comprehension + Matching)
   const page2Blocks = [
     { id: `b_p2h_${uid()}`, type: 'heading', level: 2, text: 'Reading Comprehension & Vocabulary' }
   ];
@@ -999,7 +1004,6 @@ Every exercise MUST connect directly to the reading passage and target CEFR ${le
     });
   }
 
-  // Page 3 blocks (Grammar Card + Inline Select + Gap Fill)
   const grammar = data.grammarFocus || {
     title: 'Target Grammar Structure',
     formula: 'Subject + Verb Pattern',
@@ -1035,7 +1039,6 @@ Every exercise MUST connect directly to the reading passage and target CEFR ${le
     });
   }
 
-  // Page 4 blocks (Speaking Roulette + Open Production + Teacher Notes)
   const page4Blocks = [
     { id: `b_p4h_${uid()}`, type: 'heading', level: 2, text: 'Speaking & Production' }
   ];
@@ -1052,7 +1055,7 @@ Every exercise MUST connect directly to the reading passage and target CEFR ${le
   page4Blocks.push({
     id: `b_prod_${uid()}`,
     type: 'open_input',
-    prompt: data.productionPrompt || `Share your own perspective on ${resolvedTopic} using at least 3 new words from today's lesson.`
+    prompt: data.productionPrompt || `Share your perspective on ${resolvedTopic} using at least 3 new words from today's lesson.`
   });
   page4Blocks.push({
     id: `b_tn_${uid()}`,
@@ -1309,7 +1312,7 @@ ${tasksInstructions}
 }`;
 
   try {
-    const result = await runAiPipeline(env, prompt, `Source Material:\n${safeContext}`, 2400, true);
+    const result = await runAiPipeline(env, prompt, `Source Material:\n${safeContext}`, 2200, true);
     if (!result.data) {
       return { error: `AI generation failed: ${result.error || 'All API providers failed or timed out.'}` };
     }
