@@ -4,6 +4,8 @@ import { BuilderPalette } from './builder/BuilderPalette.jsx';
 import { EditableBlockCard } from './builder/EditableBlockCard.jsx';
 import { BuilderAiModal } from './builder/BuilderAiModal.jsx';
 import { normalizeBlockType } from './BlockRenderer.jsx';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 const DEFAULT_LESSON = {
   title: 'New Interactive English Lesson',
@@ -23,6 +25,7 @@ const DEFAULT_LESSON = {
 };
 
 export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson, onCancel }) => {
+  const { toast } = useFeedback();
   const [lesson, setLesson] = useState(initialLesson || DEFAULT_LESSON);
   const [activePageIndex, setActivePageIndex] = useState(0);
 
@@ -34,12 +37,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   const [modalLevel, setModalLevel] = useState('B1');
   const [aiGenerating, setAiGenerating] = useState(false);
 
-  // Drag-and-drop state (isolated strictly to the handle)
   const [draggableCardIdx, setDraggableCardIdx] = useState(null);
   const [draggedBlockIdx, setDraggedBlockIdx] = useState(null);
   const [dragOverTarget, setDragOverTarget] = useState(null);
-
-  // Inline Quick-Insert Menu state
   const [activeInsertMenuIdx, setActiveInsertMenuIdx] = useState(null);
 
   const updateLessonState = (updater) => {
@@ -116,180 +116,163 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   };
 
   const handleAddPage = () => {
-    const newPage = { id: 'page-' + Date.now(), title: `Часть ${(lesson.pages?.length || 0) + 1}`, blocks: [] };
+    const newPage = { id: `page-${crypto.randomUUID().slice(0, 8)}`, title: `Часть ${(lesson.pages?.length || 0) + 1}`, blocks: [] };
     updateLessonState(prev => ({ ...prev, pages: [...(prev.pages || []), newPage] }));
     setActivePageIndex(lesson.pages?.length || 0);
   };
 
   const handleDeletePage = (idx) => {
     if ((lesson.pages?.length || 0) <= 1) return;
-    const updatedPages = lesson.pages.filter((_, i) => i !== idx);
-    updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+    updateLessonState(prev => ({
+      ...prev,
+      pages: (prev.pages || []).filter((_, i) => i !== idx)
+    }));
     setActivePageIndex(Math.max(0, idx - 1));
   };
 
   const handleUpdatePageTitle = (newTitle) => {
-    const updatedPages = [...(lesson.pages || [])];
-    updatedPages[activePageIndex] = { ...updatedPages[activePageIndex], title: newTitle };
-    updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+    updateLessonState(prev => ({
+      ...prev,
+      pages: (prev.pages || []).map((p, i) => i === activePageIndex ? { ...p, title: newTitle } : p)
+    }));
   };
 
-  // Reorder Pages via Drag-and-Drop
   const handleReorderPages = (fromIdx, toIdx) => {
     if (fromIdx === toIdx) return;
-    const pages = [...(lesson.pages || [])];
-    const movedPage = pages.splice(fromIdx, 1)[0];
-    pages.splice(toIdx, 0, movedPage);
+    updateLessonState(prev => {
+      const pages = [...(prev.pages || [])];
+      const [movedPage] = pages.splice(fromIdx, 1);
+      pages.splice(toIdx, 0, movedPage);
+      return { ...prev, pages };
+    });
 
-    // Keep active focus aligned with the moved page
-    let newActiveIdx = activePageIndex;
-    if (activePageIndex === fromIdx) {
-      newActiveIdx = toIdx;
-    } else if (activePageIndex > fromIdx && activePageIndex <= toIdx) {
-      newActiveIdx = activePageIndex - 1;
-    } else if (activePageIndex < fromIdx && activePageIndex >= toIdx) {
-      newActiveIdx = activePageIndex + 1;
-    }
-
-    updateLessonState(prev => ({ ...prev, pages }));
-    setActivePageIndex(newActiveIdx);
+    if (activePageIndex === fromIdx) setActivePageIndex(toIdx);
+    else if (activePageIndex > fromIdx && activePageIndex <= toIdx) setActivePageIndex(activePageIndex - 1);
+    else if (activePageIndex < fromIdx && activePageIndex >= toIdx) setActivePageIndex(activePageIndex + 1);
   };
 
   const createDefaultBlock = (rawType) => {
     const type = normalizeBlockType(rawType);
-    const newBlock = { id: 'b-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6), type };
+    const newBlock = { id: `b-${crypto.randomUUID().slice(0, 8)}`, type };
 
     if (rawType === 'true_false') {
       newBlock.type = 'multiple_choice';
       newBlock.question = 'Утверждение по материалу (True / False):';
       newBlock.options = ['True', 'False'];
       newBlock.correct = 0;
-    }
-    else if (type === 'heading') { 
-      newBlock.level = 2; 
-      newBlock.text = 'Новый раздел'; 
-    }
-    else if (type === 'text') { 
-      newBlock.text = 'Введите текст статьи или рассказа здесь...'; 
-    }
-    else if (type === 'link') {
+    } else if (type === 'heading') {
+      newBlock.level = 2;
+      newBlock.text = 'Новый раздел';
+    } else if (type === 'text') {
+      newBlock.text = 'Введите текст статьи или рассказа здесь...';
+    } else if (type === 'link') {
       newBlock.title = 'Полезный ресурс';
       newBlock.url = 'https://en.wikipedia.org';
       newBlock.description = 'Нажмите для просмотра справочных материалов.';
       newBlock.displayMode = 'modal';
-    }
-    else if (type === 'video') { 
-      newBlock.title = 'Посмотрите видео:'; 
-      newBlock.url = ''; 
+    } else if (type === 'video') {
+      newBlock.title = 'Посмотрите видео:';
+      newBlock.url = '';
       newBlock.transcript = '';
-    }
-    else if (type === 'audio') { 
-      newBlock.title = 'Прослушайте аудиозапись:'; 
-      newBlock.url = ''; 
-      newBlock.transcript = ''; 
-    }
-    else if (type === 'image') { 
-      newBlock.caption = ''; 
-      newBlock.images = []; 
-    }
-    else if (type === 'grammar_card') { 
-      newBlock.title = 'Правило грамматики'; 
-      newBlock.formula = 'Subject + Verb'; 
-      newBlock.explanation = 'Объяснение правила...'; 
-      newBlock.examples = ['Пример предложения в контексте.']; 
-    }
-    else if (type === 'teacher_notes') { 
-      newBlock.aim = 'To introduce target vocabulary in communicative context...'; 
-      newBlock.speech = 'Look at these sentences and discuss what you notice.'; 
-    }
-    else if (type === 'inline_select') { 
-      newBlock.instruction = 'Выберите правильный вариант:'; 
-      newBlock.text = '1. We should [focus on* | ignore] the main goal.\n2. By next year they [will have completed* | completed] the project.'; 
-    }
-    else if (type === 'spinning_wheel') { 
-      newBlock.title = 'Discussion Roulette'; 
-      newBlock.instruction = 'Крутите колесо и ответьте на выпавший вопрос!'; 
+    } else if (type === 'audio') {
+      newBlock.title = 'Прослушайте аудиозапись:';
+      newBlock.url = '';
+      newBlock.transcript = '';
+    } else if (type === 'image') {
+      newBlock.caption = '';
+      newBlock.images = [];
+    } else if (type === 'grammar_card') {
+      newBlock.title = 'Правило грамматики';
+      newBlock.formula = 'Subject + Verb';
+      newBlock.explanation = 'Объяснение правила...';
+      newBlock.examples = ['Пример предложения в контексте.'];
+    } else if (type === 'teacher_notes') {
+      newBlock.aim = 'To introduce target vocabulary in communicative context...';
+      newBlock.speech = 'Look at these sentences and discuss what you notice.';
+    } else if (type === 'inline_select') {
+      newBlock.instruction = 'Выберите правильный вариант:';
+      newBlock.text = '1. We should [focus on* | ignore] the main goal.\n2. By next year they [will have completed* | completed] the project.';
+    } else if (type === 'spinning_wheel') {
+      newBlock.title = 'Discussion Roulette';
+      newBlock.instruction = 'Крутите колесо и ответьте на выпавший вопрос!';
       newBlock.items = [
-        'What was the most surprising revelation?', 
-        'How does this relate to contemporary events?', 
+        'What was the most surprising revelation?',
+        'How does this relate to contemporary events?',
         'What alternative solution would you propose?'
-      ]; 
-      newBlock.eliminateMode = true; 
-    }
-    else if (type === 'flashcards') { 
-      newBlock.title = 'Ключевые слова'; 
+      ];
+      newBlock.eliminateMode = true;
+    } else if (type === 'flashcards') {
+      newBlock.title = 'Ключевые слова';
       newBlock.cards = [
-        { front: 'Key Concept', back: 'Основная идея', example: 'Understanding this key concept will help you grasp the whole lesson.' }, 
+        { front: 'Key Concept', back: 'Основная идея', example: 'Understanding this key concept will help you grasp the whole lesson.' },
         { front: 'To engage with', back: 'Взаимодействовать', example: 'Students should engage with the material through interactive discussions.' }
-      ]; 
-    }
-    else if (type === 'multiple_choice') { 
-      newBlock.question = 'Вопрос по материалу?'; 
-      newBlock.options = ['Правильный вариант', 'Дистрактор 1', 'Дистрактор 2']; 
-      newBlock.correct = 0; 
-    }
-    else if (type === 'gap_fill') { 
-      newBlock.instruction = 'Вставьте пропущенное слово:'; 
-      newBlock.text = '1. Yesterday she [went] home.\n2. They [have seen] this movie before.'; 
-      newBlock.answers = ['went', 'have seen']; 
-    }
-    else if (type === 'gap_fill_bank') { 
-      newBlock.instruction = 'Заполните пропуски словами из банка:'; 
-      newBlock.text = 'Consistent [practice] is the foundation of mastering any foreign [language].'; 
-      newBlock.distractors = ['barrier', 'hesitation']; 
-    }
-    else if (type === 'matching') { 
-      newBlock.instruction = 'Соедините слова и их значения:'; 
+      ];
+    } else if (type === 'multiple_choice') {
+      newBlock.question = 'Вопрос по материалу?';
+      newBlock.options = ['Правильный вариант', 'Дистрактор 1', 'Дистрактор 2'];
+      newBlock.correct = 0;
+    } else if (type === 'gap_fill') {
+      newBlock.instruction = 'Вставьте пропущенное слово:';
+      newBlock.text = '1. Yesterday she [went] home.\n2. They [have seen] this movie before.';
+      newBlock.answers = ['went', 'have seen'];
+    } else if (type === 'gap_fill_bank') {
+      newBlock.instruction = 'Заполните пропуски словами из банка:';
+      newBlock.text = 'Consistent [practice] is the foundation of mastering any foreign [language].';
+      newBlock.distractors = ['barrier', 'hesitation'];
+    } else if (type === 'matching') {
+      newBlock.instruction = 'Соедините слова и их значения:';
       newBlock.pairs = [
         { left: 'Key Concept', right: 'Основное понятие (main idea)' },
         { left: 'To cultivate', right: 'Развивать (develop over time)' },
         { left: 'Perspective', right: 'Точка зрения (viewpoint)' }
-      ]; 
-    }
-    else if (type === 'sentence_reorder') { 
-      newBlock.instruction = 'Соберите предложения из слов:'; 
+      ];
+    } else if (type === 'sentence_reorder') {
+      newBlock.instruction = 'Соберите предложения из слов:';
       newBlock.sentences = [
         'Consistent daily practice builds speaking fluency.',
         'They decided to explore new ideas together.',
         'Learning languages requires regular practice.'
-      ]; 
+      ];
       newBlock.sentence = newBlock.sentences[0];
-    }
-    else if (type === 'categorization') { 
-      newBlock.instruction = 'Распределите слова по категориям:'; 
-      newBlock.categories = ['Формальный стиль', 'Разговорный стиль']; 
+    } else if (type === 'categorization') {
+      newBlock.instruction = 'Распределите слова по категориям:';
+      newBlock.categories = ['Формальный стиль', 'Разговорный стиль'];
       newBlock.items = [
-        { id: 'it-1', text: 'Furthermore', categoryIndex: 0 }, 
+        { id: 'it-1', text: 'Furthermore', categoryIndex: 0 },
         { id: 'it-2', text: 'Catch you later', categoryIndex: 1 }
-      ]; 
-    }
-    else if (type === 'open_input') { 
-      newBlock.prompt = '💬 Вопрос для обсуждения:\n1. Что вы думаете по этой теме?\n2. Приведите пример из своего опыта.'; 
+      ];
+    } else if (type === 'open_input') {
+      newBlock.prompt = '💬 Вопрос для обсуждения:\n1. Что вы думаете по этой теме?\n2. Приведите пример из своего опыта.';
     }
 
     return newBlock;
   };
 
+  // Immutable Block Insertion
   const handleInsertBlockAt = (targetIdx, rawType = 'text') => {
     const newBlock = createDefaultBlock(rawType);
-    const updatedPages = [...(lesson.pages || [])];
-    if (!updatedPages[activePageIndex]) {
-      updatedPages[activePageIndex] = { id: 'p1', title: 'Часть 1', blocks: [] };
-    }
-    updatedPages[activePageIndex].blocks.splice(targetIdx, 0, newBlock);
-    updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+    updateLessonState(prev => {
+      const pages = [...(prev.pages || [])];
+      if (!pages[activePageIndex]) {
+        pages[activePageIndex] = { id: 'p1', title: 'Часть 1', blocks: [newBlock] };
+      } else {
+        const blocks = [...(pages[activePageIndex].blocks || [])];
+        blocks.splice(targetIdx, 0, newBlock);
+        pages[activePageIndex] = { ...pages[activePageIndex], blocks };
+      }
+      return { ...prev, pages };
+    });
   };
 
   const handleAddBlock = (rawType) => {
     handleInsertBlockAt(activePage.blocks?.length || 0, rawType);
   };
 
-  // Universal Drop Handler (Palette drag + Card reordering + Bottom drop target)
-  const handleUniversalDrop = (e, targetIdx) => {
+  // Fixed Universal Drop Handler (Handles Palette Drops + Card vs Divider Reordering cleanly)
+  const handleUniversalDrop = (e, targetIdx, dropKind = 'divider') => {
     e.preventDefault();
     setDragOverTarget(null);
 
-    // 1. Check if dropped from Left Palette
     const paletteData = e.dataTransfer.getData('new-block-type') || e.dataTransfer.getData('text/plain');
     if (paletteData && paletteData.startsWith('palette:')) {
       const cleanType = paletteData.replace('palette:', '').trim();
@@ -297,47 +280,65 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
       return;
     }
 
-    // 2. Reorder existing block
-    if (draggedBlockIdx !== null && draggedBlockIdx !== targetIdx) {
-      const blocks = [...(activePage.blocks || [])];
-      const draggedItem = blocks[draggedBlockIdx];
-      blocks.splice(draggedBlockIdx, 1);
-      
-      const insertAt = targetIdx > draggedBlockIdx ? targetIdx - 1 : targetIdx;
-      blocks.splice(insertAt, 0, draggedItem);
+    if (draggedBlockIdx !== null) {
+      updateLessonState(prev => {
+        const pages = [...(prev.pages || [])];
+        const blocks = [...(pages[activePageIndex]?.blocks || [])];
+        if (draggedBlockIdx < 0 || draggedBlockIdx >= blocks.length) return prev;
 
-      const updatedPages = [...(lesson.pages || [])];
-      updatedPages[activePageIndex].blocks = blocks;
-      updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+        const [draggedItem] = blocks.splice(draggedBlockIdx, 1);
+        let insertAt = targetIdx;
+        if (dropKind === 'divider' && targetIdx > draggedBlockIdx) {
+          insertAt = targetIdx - 1;
+        }
+        insertAt = Math.max(0, Math.min(blocks.length, insertAt));
+        blocks.splice(insertAt, 0, draggedItem);
+
+        pages[activePageIndex] = { ...pages[activePageIndex], blocks };
+        return { ...prev, pages };
+      });
       setDraggedBlockIdx(null);
       setDraggableCardIdx(null);
     }
   };
 
   const handleUpdateBlock = (blockIdx, updatedBlock) => {
-    const updatedPages = [...(lesson.pages || [])];
-    updatedPages[activePageIndex].blocks[blockIdx] = updatedBlock;
-    updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+    updateLessonState(prev => ({
+      ...prev,
+      pages: (prev.pages || []).map((p, pIdx) =>
+        pIdx === activePageIndex
+          ? { ...p, blocks: (p.blocks || []).map((b, bIdx) => bIdx === blockIdx ? updatedBlock : b) }
+          : p
+      )
+    }));
   };
 
   const handleMoveBlock = (blockIdx, direction) => {
-    const blocks = [...(activePage.blocks || [])];
-    const targetIdx = blockIdx + direction;
-    if (targetIdx < 0 || targetIdx >= blocks.length) return;
+    updateLessonState(prev => {
+      const blocks = [...(prev.pages?.[activePageIndex]?.blocks || [])];
+      const targetIdx = blockIdx + direction;
+      if (targetIdx < 0 || targetIdx >= blocks.length) return prev;
 
-    const temp = blocks[blockIdx];
-    blocks[blockIdx] = blocks[targetIdx];
-    blocks[targetIdx] = temp;
+      const temp = blocks[blockIdx];
+      blocks[blockIdx] = blocks[targetIdx];
+      blocks[targetIdx] = temp;
 
-    const updatedPages = [...(lesson.pages || [])];
-    updatedPages[activePageIndex].blocks = blocks;
-    updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+      return {
+        ...prev,
+        pages: (prev.pages || []).map((p, pIdx) => pIdx === activePageIndex ? { ...p, blocks } : p)
+      };
+    });
   };
 
   const handleDeleteBlock = (blockIdx) => {
-    const updatedPages = [...(lesson.pages || [])];
-    updatedPages[activePageIndex].blocks = updatedPages[activePageIndex].blocks.filter((_, i) => i !== blockIdx);
-    updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+    updateLessonState(prev => ({
+      ...prev,
+      pages: (prev.pages || []).map((p, pIdx) =>
+        pIdx === activePageIndex
+          ? { ...p, blocks: (p.blocks || []).filter((_, i) => i !== blockIdx) }
+          : p
+      )
+    }));
   };
 
   const handleOpenAiModal = (block, blockIdx) => {
@@ -352,7 +353,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
       setSelectedSourceId(nearestSource ? nearestSource.id : '');
     }
 
-    const isTrueFalseBlock = normType === 'multiple_choice' && Array.isArray(block.options) && 
+    const isTrueFalseBlock = normType === 'multiple_choice' && Array.isArray(block.options) &&
       block.options.length === 2 && block.options.includes('True') && block.options.includes('False');
 
     if (isTrueFalseBlock) setSelectedTasks(['true_false']);
@@ -374,13 +375,15 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     if (!aiModalTarget) return;
     const actionsToRun = Array.isArray(explicitActions) && explicitActions.length > 0 ? explicitActions : selectedTasks;
 
-    if (actionsToRun.length === 0) return alert('Select at least one task');
+    if (actionsToRun.length === 0) {
+      toast.info('Выберите хотя бы одно задание');
+      return;
+    }
     setAiGenerating(true);
 
     try {
-      const res = await fetch('/api/ai/transform-block', {
+      const data = await apiFetch('/api/ai/transform-block', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actions: actionsToRun,
           sourceBlock: aiModalTarget.block,
@@ -391,37 +394,38 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         })
       });
 
-      const data = await res.json();
-      if (res.ok && data.success && Array.isArray(data.newBlocks)) {
-        const blocksWithIds = data.newBlocks.map((b, i) => ({ ...b, id: `ai-b-${Date.now()}-${i}` }));
-        const updatedPages = [...(lesson.pages || [])];
-        const currentBlocks = updatedPages[activePageIndex].blocks;
-
+      if (data.success && Array.isArray(data.newBlocks)) {
+        const blocksWithIds = data.newBlocks.map(b => ({ ...b, id: `ai-${crypto.randomUUID().slice(0, 8)}` }));
         const isSingleFill = actionsToRun.includes('fill_this_block') || actionsToRun.includes('expand_text') || actionsToRun.includes('shorten_text') || actionsToRun.includes('refine_level');
 
-        if (isSingleFill && blocksWithIds.length > 0) {
-          const filledBlock = {
-            ...blocksWithIds[0],
-            id: aiModalTarget.block.id,
-            type: blocksWithIds[0].type || aiModalTarget.block.type
-          };
-          currentBlocks[aiModalTarget.blockIdx] = filledBlock;
+        updateLessonState(prev => ({
+          ...prev,
+          pages: (prev.pages || []).map((p, pIdx) => {
+            if (pIdx !== activePageIndex) return p;
+            const currentBlocks = [...(p.blocks || [])];
+            if (isSingleFill && blocksWithIds.length > 0) {
+              currentBlocks[aiModalTarget.blockIdx] = {
+                ...blocksWithIds[0],
+                id: aiModalTarget.block.id,
+                type: blocksWithIds[0].type || aiModalTarget.block.type
+              };
+              if (blocksWithIds.length > 1) {
+                currentBlocks.splice(aiModalTarget.blockIdx + 1, 0, ...blocksWithIds.slice(1));
+              }
+            } else {
+              currentBlocks.splice(aiModalTarget.blockIdx + 1, 0, ...blocksWithIds);
+            }
+            return { ...p, blocks: currentBlocks };
+          })
+        }));
 
-          if (blocksWithIds.length > 1) {
-            currentBlocks.splice(aiModalTarget.blockIdx + 1, 0, ...blocksWithIds.slice(1));
-          }
-        } else {
-          const insertIdx = aiModalTarget.blockIdx + 1;
-          currentBlocks.splice(insertIdx, 0, ...blocksWithIds);
-        }
-
-        updateLessonState(prev => ({ ...prev, pages: updatedPages }));
+        toast.success(`Добавлено блоков: ${blocksWithIds.length}`);
         setAiModalTarget(null);
       } else {
-        alert('AI Transformation failed: ' + (data.error || 'Unknown error'));
+        toast.error(data.error || 'Не удалось сгенерировать блоки');
       }
     } catch (err) {
-      alert('Error connecting to AI service');
+      toast.error(err.message || 'Ошибка соединения с AI сервисом');
     } finally {
       setAiGenerating(false);
     }
@@ -444,11 +448,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
   return (
     <div className="space-y-4 w-full min-w-0">
-      
-      {/* 1. SLIM SINGLE-ROW STICKY HEADER */}
+      {/* STICKY COMPACT BUILDER HEADER */}
       <div className="bg-white p-3 sm:p-4 rounded-3xl border border-slate-200/90 shadow-xs sticky top-16 z-30 transition">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
-          {/* TITLE & ICON */}
           <div className="flex items-center gap-2.5 flex-1 min-w-0">
             <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-base shadow-2xs shrink-0">
               🧩
@@ -462,7 +464,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
             />
           </div>
 
-          {/* LEVEL, TOPIC & ACTIONS IN ONE COMPACT ROW */}
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
             <select
               value={lesson.level || 'B1'}
@@ -479,10 +480,18 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
             <input
               type="text"
+              value={lesson.folder_name || ''}
+              onChange={e => updateLessonState(prev => ({ ...prev, folder_name: e.target.value }))}
+              placeholder="Папка..."
+              className="w-28 sm:w-32 px-2.5 py-2 bg-slate-50 border border-slate-200 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 outline-none transition"
+            />
+
+            <input
+              type="text"
               value={lesson.topic || ''}
               onChange={e => updateLessonState(prev => ({ ...prev, topic: e.target.value }))}
-              placeholder="Тема / Группа..."
-              className="w-28 sm:w-36 px-2.5 py-2 bg-slate-50 border border-slate-200 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 outline-none transition"
+              placeholder="Тема..."
+              className="w-28 sm:w-32 px-2.5 py-2 bg-slate-50 border border-slate-200 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 outline-none transition"
             />
 
             <button
@@ -495,7 +504,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
             <button
               type="button"
-              onClick={() => onSaveLesson({ ...lesson, id: lesson.id || 'lesson-' + Date.now() })}
+              onClick={() => onSaveLesson({ ...lesson, id: lesson.id || `lesson-${crypto.randomUUID().slice(0, 10)}` })}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition cursor-pointer flex items-center gap-1.5"
             >
               <span>💾</span>
@@ -505,7 +514,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         </div>
       </div>
 
-      {/* 2. UNIFIED SINGLE-ROW TAB BAR WITH REORDERING */}
       <BuilderPagesBar
         pages={lesson.pages || []}
         activePageIndex={activePageIndex}
@@ -516,7 +524,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         onReorderPages={handleReorderPages}
       />
 
-      {/* 3. WORKSPACE CANVAS: PALETTE + BLOCKS */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6">
         <BuilderPalette onAddBlock={handleAddBlock} />
 
@@ -525,7 +532,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
             <div
               onDragOver={(e) => { e.preventDefault(); setDragOverTarget('empty-canvas'); }}
               onDragLeave={() => setDragOverTarget(null)}
-              onDrop={(e) => handleUniversalDrop(e, 0)}
+              onDrop={(e) => handleUniversalDrop(e, 0, 'divider')}
               className={`bg-white p-10 rounded-3xl border-2 border-dashed transition-all text-center space-y-3 ${
                 dragOverTarget === 'empty-canvas' ? 'border-indigo-500 bg-indigo-50/50 scale-101' : 'border-slate-200'
               }`}
@@ -533,27 +540,25 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
               <span className="text-3xl block">🧩</span>
               <p className="font-bold text-slate-600">На этой странице пока нет блоков.</p>
               <p className="text-slate-400 text-xs">
-                Кликните любой блок из левой палитры Lego или перетащите его прямо сюда!
+                Кликните любой блок из левой палитры или перетащите его прямо сюда.
               </p>
             </div>
           ) : (
             <>
               {(activePage.blocks || []).map((block, idx) => (
                 <React.Fragment key={block.id || idx}>
-                  
-                  {/* INLINE HOVER INSERTION DIVIDER & QUICK MENU */}
                   <div
                     onDragOver={(e) => { e.preventDefault(); setDragOverTarget(`divider-${idx}`); }}
                     onDragLeave={() => { if (dragOverTarget === `divider-${idx}`) setDragOverTarget(null); }}
-                    onDrop={(e) => handleUniversalDrop(e, idx)}
+                    onDrop={(e) => handleUniversalDrop(e, idx, 'divider')}
                     className={`relative group/divider py-1 flex flex-col items-center justify-center transition-all ${
                       dragOverTarget === `divider-${idx}` ? 'py-3' : ''
                     }`}
                   >
                     <div className="absolute inset-0 flex items-center">
                       <div className={`w-full border-t transition-all ${
-                        dragOverTarget === `divider-${idx}` 
-                          ? 'border-indigo-500 border-2' 
+                        dragOverTarget === `divider-${idx}`
+                          ? 'border-indigo-500 border-2'
                           : 'border-transparent group-hover/divider:border-indigo-300 border-dashed'
                       }`} />
                     </div>
@@ -571,7 +576,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                     )}
                   </div>
 
-                  {/* LEGO BLOCK CARD (DRAGGABLE STRICTLY VIA ⣿ HANDLE) */}
                   <div
                     draggable={draggableCardIdx === idx}
                     onDragStart={() => setDraggedBlockIdx(idx)}
@@ -587,19 +591,18 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                     onDragLeave={() => {
                       if (dragOverTarget === `card-${idx}`) setDragOverTarget(null);
                     }}
-                    onDrop={(e) => handleUniversalDrop(e, idx)}
+                    onDrop={(e) => handleUniversalDrop(e, idx, 'card')}
                     className={`bg-white p-4 sm:p-6 rounded-3xl border transition-all duration-200 shadow-xs hover:shadow-md relative group ${
                       draggedBlockIdx === idx ? 'opacity-40 border-dashed border-indigo-500 scale-98' : 'border-slate-200/90 hover:border-indigo-300'
                     } ${dragOverTarget === `card-${idx}` ? 'ring-2 ring-indigo-500 ring-offset-2' : ''}`}
                   >
                     <div className="flex justify-between items-center pb-3 mb-3 border-b border-slate-100 flex-wrap gap-2">
                       <div className="flex items-center gap-2">
-                        {/* DRAG HANDLE: DRAGGING IS ACTIVATED EXCLUSIVELY BY GRABBING HERE */}
                         <span
                           onMouseDown={() => setDraggableCardIdx(idx)}
                           onMouseUp={() => setDraggableCardIdx(null)}
                           className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-indigo-600 font-bold px-1.5 py-0.5 rounded text-base select-none hover:bg-indigo-50 transition"
-                          title="Потяните для изменения порядка карточек"
+                          title="Потяните для изменения порядка"
                         >
                           ⣿
                         </span>
@@ -623,7 +626,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                       </div>
                     </div>
 
-                    {/* BLOCK EDITOR ROUTER */}
                     <EditableBlockCard
                       block={block}
                       onChange={updated => handleUpdateBlock(idx, updated)}
@@ -639,11 +641,10 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                 </React.Fragment>
               ))}
 
-              {/* DEDICATED BOTTOM DROP ZONE (DROPPING TO LAST POSITION ON PAGE) */}
               <div
                 onDragOver={(e) => { e.preventDefault(); setDragOverTarget('bottom-zone'); }}
                 onDragLeave={() => { if (dragOverTarget === 'bottom-zone') setDragOverTarget(null); }}
-                onDrop={(e) => handleUniversalDrop(e, activePage.blocks.length)}
+                onDrop={(e) => handleUniversalDrop(e, activePage.blocks.length, 'divider')}
                 className={`relative group/bottom py-2 flex flex-col items-center justify-center transition-all ${
                   dragOverTarget === 'bottom-zone' ? 'py-5' : ''
                 }`}
