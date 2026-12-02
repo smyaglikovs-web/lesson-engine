@@ -1,46 +1,211 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { getYouTubeEmbedUrl } from '../utils/youtube.js';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const BlockHeading = ({ block }) => {
   const level = block.level || 2;
-  const styles = { 
-    1: "text-3xl font-extrabold text-slate-900 tracking-tight mb-4", 
-    2: "text-2xl font-bold text-slate-800 mb-3", 
-    3: "text-xl font-semibold text-slate-700 mb-2" 
+  const styles = {
+    1: 'text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mb-4',
+    2: 'text-xl sm:text-2xl font-extrabold text-slate-800 mb-3',
+    3: 'text-lg sm:text-xl font-bold text-slate-700 mb-2'
   };
   if (level === 1) return <h1 className={styles[1]}>{block.text}</h1>;
   if (level === 3) return <h3 className={styles[3]}>{block.text}</h3>;
   return <h2 className={styles[2]}>{block.text}</h2>;
 };
 
-// UPDATED: Lightweight Markdown Parser for Bold & Italics
+// Interactive Reading Text with Safe Markdown + Select-to-Translate Popover
 export const BlockText = ({ block }) => {
+  const { toast } = useFeedback();
+  const containerRef = useRef(null);
+  const [lookup, setLookup] = useState(null); // { word, top, left, loading, translation, partOfSpeech, definition, example, saved }
+
   const formatText = (text) => {
     if (!text) return { __html: '' };
-    // Escape HTML to prevent injection, then parse markdown stars
     let html = text
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-      
-    // Convert **bold** to <strong>
     html = html.replace(/\*\*(.*?)\*\*/g, '<strong class="font-extrabold text-slate-900">$1</strong>');
-    // Convert *italic* to <em>
     html = html.replace(/\*(.*?)\*/g, '<em class="italic">$1</em>');
-
     return { __html: html };
   };
 
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setLookup(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const speakWord = (text) => {
+    if ('speechSynthesis' in window && text) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US';
+      u.rate = 0.92;
+      window.speechSynthesis.speak(u);
+    }
+  };
+
+  const handleTextSelection = async () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+
+    const selectedText = sel.toString().trim().replace(/^[.,!?;:"'()]+|[.,!?;:"'()]+$/g, '');
+    if (!selectedText || selectedText.length > 48 || selectedText.split(/\s+/).length > 4) return;
+    if (!containerRef.current) return;
+
+    const range = sel.getRangeAt(0);
+    if (!containerRef.current.contains(range.commonAncestorContainer)) return;
+
+    const rect = range.getBoundingClientRect();
+    const boxRect = containerRef.current.getBoundingClientRect();
+
+    const top = Math.max(0, rect.bottom - boxRect.top + 8);
+    const left = Math.min(Math.max(8, rect.left - boxRect.left), Math.max(8, boxRect.width - 260));
+
+    setLookup({
+      word: selectedText,
+      top,
+      left,
+      loading: true,
+      translation: '',
+      partOfSpeech: '',
+      definition: '',
+      example: '',
+      saved: false
+    });
+
+    try {
+      const data = await apiFetch('/api/ai/lookup-word', {
+        method: 'POST',
+        body: JSON.stringify({
+          word: selectedText,
+          contextSentence: (block.text || '').slice(0, 300)
+        })
+      });
+
+      setLookup(prev => prev && prev.word === selectedText ? {
+        ...prev,
+        loading: false,
+        translation: data.translation || '',
+        partOfSpeech: data.partOfSpeech || '',
+        definition: data.definition || '',
+        example: data.example || ''
+      } : prev);
+    } catch {
+      setLookup(prev => prev && prev.word === selectedText ? { ...prev, loading: false } : prev);
+    }
+  };
+
+  const handleSaveToDictionary = async () => {
+    if (!lookup || lookup.saved) return;
+    try {
+      const studentId = localStorage.getItem('ls_student_id') || 'guest';
+      await apiFetch('/api/dictionary/add', {
+        method: 'POST',
+        body: JSON.stringify({
+          studentId,
+          word: lookup.word,
+          translation: lookup.translation || lookup.definition,
+          example: lookup.example
+        })
+      });
+      setLookup(prev => prev ? { ...prev, saved: true } : null);
+      toast.success(`«${lookup.word}» добавлено в словарь!`);
+    } catch {
+      toast.error('Не удалось сохранить слово');
+    }
+  };
+
   return (
-    <p 
-      className="text-slate-700 text-base sm:text-lg leading-relaxed mb-4 font-sans font-medium whitespace-pre-line"
-      dangerouslySetInnerHTML={formatText(block.text)}
-    />
+    <div ref={containerRef} className="relative group">
+      <p
+        onMouseUp={handleTextSelection}
+        onDoubleClick={handleTextSelection}
+        className="text-slate-700 text-base sm:text-[17px] leading-[1.75] mb-4 font-sans font-medium whitespace-pre-line selection:bg-indigo-100 selection:text-indigo-900"
+        dangerouslySetInnerHTML={formatText(block.text)}
+      />
+
+      {lookup && (
+        <div
+          style={{ top: `${lookup.top}px`, left: `${lookup.left}px` }}
+          className="absolute z-40 w-64 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2 animate-fade-in"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <strong className="text-sm font-extrabold text-slate-900">{lookup.word}</strong>
+                {lookup.partOfSpeech && (
+                  <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">
+                    {lookup.partOfSpeech}
+                  </span>
+                )}
+              </div>
+              {lookup.loading ? (
+                <p className="text-xs text-slate-400 mt-1">Перевод...</p>
+              ) : (
+                <p className="text-xs font-extrabold text-indigo-700 mt-0.5">
+                  {lookup.translation || 'Перевод не найден'}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setLookup(null)}
+              className="text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
+          {!lookup.loading && lookup.definition && (
+            <p className="text-[11px] text-slate-600 leading-snug">{lookup.definition}</p>
+          )}
+
+          <div className="flex items-center gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => speakWord(lookup.word)}
+              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition"
+            >
+              🔊
+            </button>
+            <button
+              type="button"
+              disabled={lookup.loading || lookup.saved}
+              onClick={handleSaveToDictionary}
+              className={`flex-1 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                lookup.saved
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50'
+              }`}
+            >
+              {lookup.saved ? '✓ В словаре' : '⭐ В словарь'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 
 export const BlockImage = ({ block, onEditMedia }) => {
   const [lightboxUrl, setLightboxUrl] = useState(null);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setLightboxUrl(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxUrl]);
 
   const rawImages = Array.isArray(block.images) && block.images.length > 0
     ? block.images
@@ -57,8 +222,8 @@ export const BlockImage = ({ block, onEditMedia }) => {
   if (cleanImages.length === 0) return null;
 
   const gridCols = cleanImages.length === 1 ? 'grid-cols-1 max-w-2xl mx-auto' :
-                   cleanImages.length === 2 ? 'grid-cols-1 sm:grid-cols-2' :
-                   cleanImages.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4';
+    cleanImages.length === 2 ? 'grid-cols-1 sm:grid-cols-2' :
+    cleanImages.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4';
 
   const fallbackSvg = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiPjxyZWN0IHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiIGZpbGw9IiNlMmU4ZjAiIC8+PHRleHQgeD0iNTAlIiB5PSI1MCUiIGZvbnQtZmFtaWx5PSJzYW5zLXNlcmlmIiBmb250LXNpemU9IjE0IiBmaWxsPSIjOTRhM2I4IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBkeT0iLjNlbSI+SW1hZ2Ugbm90IGF2YWlsYWJsZTwvdGV4dD48L3N2Zz4=';
 
@@ -70,8 +235,16 @@ export const BlockImage = ({ block, onEditMedia }) => {
         {cleanImages.map((img, idx) => (
           <div
             key={idx}
+            role="button"
+            tabIndex={0}
             onClick={() => setLightboxUrl(img.url)}
-            className="group relative overflow-hidden rounded-2xl border border-slate-200 shadow-xs bg-slate-100 cursor-pointer hover:shadow-md transition"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setLightboxUrl(img.url);
+              }
+            }}
+            className="group relative overflow-hidden rounded-2xl border border-slate-200 shadow-xs bg-slate-100 cursor-pointer hover:shadow-md transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <img
               src={img.url}
@@ -141,12 +314,13 @@ export const BlockVideo = ({ block, onEditMedia }) => {
       {block.title && <h4 className="font-semibold text-lg text-slate-800 mb-3">{block.title}</h4>}
       <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 shadow-md">
         {isYouTube ? (
-          <iframe 
-            src={embedUrl} 
-            className="w-full h-full border-0" 
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
+          <iframe
+            src={embedUrl}
+            title={block.title || 'Lesson Video'}
+            className="w-full h-full border-0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
-          ></iframe>
+          />
         ) : (
           <video controls className="w-full h-full"><source src={block.url} type="video/mp4" /></video>
         )}
@@ -170,7 +344,6 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
 
   return (
     <div className="bg-white p-6 sm:p-7 rounded-3xl border border-slate-200/90 shadow-xs mb-6 space-y-5 w-full min-w-0">
-      {/* HEADER */}
       <div className="flex justify-between items-start gap-3">
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-center justify-center text-indigo-600 text-xl font-bold shadow-2xs shrink-0">
@@ -197,15 +370,12 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
         )}
       </div>
 
-      {/* MULTI-PARAGRAPH AUDIO TRACKS */}
       {tracks ? (
         <div className="space-y-4">
           {tracks.map((t) => (
             <div key={t.id} className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2.5">
               <div className="flex justify-between items-center">
-                <span className="text-xs font-extrabold text-indigo-900">
-                  {t.title}
-                </span>
+                <span className="text-xs font-extrabold text-indigo-900">{t.title}</span>
               </div>
 
               {t.audioUrl && (
@@ -215,14 +385,11 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
                 </audio>
               )}
 
-              <p className="text-xs sm:text-sm text-slate-700 font-serif leading-relaxed pt-1">
-                {t.text}
-              </p>
+              <p className="text-xs sm:text-sm text-slate-700 font-serif leading-relaxed pt-1">{t.text}</p>
             </div>
           ))}
         </div>
       ) : block.url ? (
-        /* SINGLE TRACK FALLBACK */
         <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
           <audio controls className="w-full h-10" key={block.url}>
             <source src={block.url} type="audio/mp3" />
@@ -235,7 +402,6 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
         </div>
       )}
 
-      {/* SINGLE TRANSCRIPT DRAWER IF NOT MULTI-TRACK */}
       {!tracks && block.transcript && (
         <div className="pt-1">
           <button
