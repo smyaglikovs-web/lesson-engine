@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Star, BarChart2, Home, Radio, ArrowRight, Award, BookOpen } from 'lucide-react';
 import { DictionaryView } from './DictionaryView.jsx';
 import { apiFetch } from '../utils/api.js';
 
@@ -43,50 +44,56 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
     if (onJoinRoom) onJoinRoom(cleanId);
   };
 
+  const avgScore = history.length > 0
+    ? Math.round(history.reduce((acc, h) => acc + ((h.score / (h.total_questions || 1)) * 100), 0) / history.length)
+    : 0;
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto w-full min-w-0">
+      {/* BENTO HERO + JOIN CLASS */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="md:col-span-2 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 rounded-3xl p-6 sm:p-7 text-white shadow-lg flex flex-col justify-between space-y-4">
-          <div>
-            <span className="text-[10px] uppercase font-extrabold tracking-wider bg-white/20 px-3 py-1 rounded-full">
+        <div className="md:col-span-2 bg-slate-900 rounded-3xl p-6 sm:p-7 text-white shadow-soft flex flex-col justify-between space-y-5 relative overflow-hidden">
+          <div className="absolute -right-12 -top-12 w-48 h-48 rounded-full bg-indigo-600/30 blur-2xl pointer-events-none" />
+          <div className="relative space-y-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[10px] uppercase font-extrabold tracking-wider bg-white/10 text-indigo-200 px-3 py-1 rounded-full">
               Личный кабинет
             </span>
-            <h1 className="text-2xl sm:text-3xl font-extrabold mt-2">
-              С возвращением, {studentName}! 👋
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight pt-1">
+              С возвращением, {studentName}!
             </h1>
-            <p className="text-indigo-100 text-xs sm:text-sm mt-1">
+            <p className="text-slate-300 text-xs sm:text-sm max-w-md">
               Здесь хранятся ваши выполненные задания, оценки и персональный словарь слов.
             </p>
           </div>
 
-          <div className="flex gap-2 flex-wrap">
+          <div className="flex gap-2 flex-wrap relative">
             <button
               type="button"
               onClick={() => setTab('dictionary')}
-              className="px-4 py-2 bg-white/20 hover:bg-white/30 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
+              className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
             >
-              <span>⭐</span>
+              <Star className="w-3.5 h-3.5 text-amber-400" />
               <span>Мой словарь</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('history')}
-              className="px-4 py-2 bg-white/20 hover:bg-white/30 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
+              className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
             >
-              <span>📊</span>
+              <BarChart2 className="w-3.5 h-3.5 text-emerald-400" />
               <span>Мои задания ({history.length})</span>
             </button>
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-3xl border-2 border-indigo-200/90 shadow-xs flex flex-col justify-between space-y-3">
+        <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-2xs flex flex-col justify-between space-y-3">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" />
+              <Radio className="w-4 h-4 text-emerald-600" />
               <h3 className="font-extrabold text-slate-900 text-sm">Войти в онлайн-класс</h3>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
-              Учитель начал урок? Вставьте код комнаты или ссылку сюда:
+              Вставьте код комнаты или ссылку от преподавателя:
             </p>
           </div>
 
@@ -96,80 +103,79 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
               value={roomCodeInput}
               onChange={e => setRoomCodeInput(e.target.value)}
               placeholder="Код или ссылка комнаты..."
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none transition"
+              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none transition"
             />
             <button
               type="submit"
               disabled={!roomCodeInput.trim()}
-              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5"
+              className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-2xs transition disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5"
             >
-              <span>🚀</span>
-              <span>Присоединиться к уроку</span>
+              <span>Присоединиться</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </form>
         </div>
       </div>
 
-      <div className="flex gap-2 p-1.5 bg-white border border-slate-200 rounded-2xl shadow-xs max-w-sm">
-        <button
-          type="button"
-          onClick={() => setTab('dashboard')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            tab === 'dashboard' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <span>🏠</span>
-          <span>Главная</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('history')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            tab === 'history' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <span>📊</span>
-          <span>Задания ({history.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('dictionary')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-            tab === 'dictionary' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <span>⭐</span>
-          <span>Словарь</span>
-        </button>
+      {/* SEGMENTED TABS */}
+      <div className="inline-flex gap-1 p-1 bg-white border border-slate-200 rounded-2xl shadow-2xs">
+        {[
+          { id: 'dashboard', label: 'Главная', icon: Home },
+          { id: 'history', label: `Задания (${history.length})`, icon: BarChart2 },
+          { id: 'dictionary', label: 'Словарь', icon: Star }
+        ].map(t => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                active ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {tab === 'dashboard' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Сдано домашних заданий</span>
-              <p className="text-3xl font-extrabold text-indigo-600">{history.length}</p>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Сдано домашних заданий</span>
+                <p className="text-3xl font-extrabold text-slate-900 mt-0.5">{history.length}</p>
+              </div>
+              <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <BookOpen className="w-5 h-5" />
+              </div>
             </div>
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Средний балл за работы</span>
-              <p className="text-3xl font-extrabold text-emerald-600">
-                {history.length > 0
-                  ? Math.round(history.reduce((acc, h) => acc + ((h.score / (h.total_questions || 1)) * 100), 0) / history.length)
-                  : 0}%
-              </p>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Средний балл</span>
+                <p className="text-3xl font-extrabold text-emerald-600 mt-0.5">{avgScore}%</p>
+              </div>
+              <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <Award className="w-5 h-5" />
+              </div>
             </div>
           </div>
 
           <div className="space-y-3">
             <div className="flex justify-between items-center">
-              <h3 className="text-lg font-extrabold text-slate-900">Недавние задания</h3>
+              <h3 className="text-base font-extrabold text-slate-900">Недавние задания</h3>
               {history.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setTab('history')}
-                  className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer"
+                  className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer flex items-center gap-1"
                 >
-                  Все работы ➔
+                  <span>Все работы</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -177,9 +183,9 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
             {loading ? (
               <div className="text-center py-8 text-slate-400 font-bold text-xs">Загрузка...</div>
             ) : history.length === 0 ? (
-              <div className="bg-white p-8 rounded-3xl border border-slate-200 text-center text-xs text-slate-400 font-medium space-y-1">
-                <span className="text-2xl block mb-1">📝</span>
-                <p className="font-bold text-slate-700">У вас пока нет сданных заданий</p>
+              <div className="bg-white p-10 rounded-3xl border border-slate-200 text-center text-xs text-slate-400 font-medium space-y-1.5">
+                <BookOpen className="w-7 h-7 text-slate-300 mx-auto" />
+                <p className="font-bold text-slate-700 text-sm">У вас пока нет сданных заданий</p>
                 <p>Выполните домашнее задание или пройдите урок с учителем, и результаты появятся здесь.</p>
               </div>
             ) : (
@@ -188,7 +194,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                   const total = hw.total_questions || 1;
                   const pct = Math.round((hw.score / total) * 100);
                   return (
-                    <div key={hw.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex justify-between items-center gap-3">
+                    <div key={hw.id} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex justify-between items-center gap-3">
                       <div>
                         <span className="text-[10px] font-extrabold uppercase bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md">
                           {hw.lesson_level || 'B1'}
@@ -197,7 +203,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                         <p className="text-slate-400 text-[11px] mt-0.5">{new Date(hw.created_at).toLocaleDateString()}</p>
                       </div>
                       <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold shrink-0 ${
-                        pct >= 80 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        pct >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}>
                         {hw.score} / {total} ({pct}%)
                       </span>
@@ -223,7 +229,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                 const total = hw.total_questions || 1;
                 const pct = Math.round((hw.score / total) * 100);
                 return (
-                  <div key={hw.id} className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-3">
+                  <div key={hw.id} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
                     <div className="flex justify-between items-start">
                       <div>
                         <span className="text-[10px] font-extrabold uppercase bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md">
@@ -237,7 +243,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                         </p>
                       </div>
                       <span className={`px-3 py-1 rounded-full text-xs font-extrabold shrink-0 ${
-                        pct >= 80 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        pct >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}>
                         {hw.score} / {total} pts ({pct}%)
                       </span>
@@ -246,9 +252,10 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                     <button
                       type="button"
                       onClick={() => onOpenLesson(hw.lesson_id)}
-                      className="w-full py-2.5 bg-slate-50 hover:bg-indigo-50 text-indigo-700 font-bold rounded-xl text-xs transition cursor-pointer"
+                      className="w-full py-2.5 bg-slate-50 hover:bg-indigo-50 text-indigo-700 font-bold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                     >
-                      Открыть урок и повторить материалы ➔
+                      <span>Повторить урок</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 );
