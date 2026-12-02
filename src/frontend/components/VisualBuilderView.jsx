@@ -44,24 +44,21 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
   const onChangeLessonRef = useRef(onChangeLesson);
   onChangeLessonRef.current = onChangeLesson;
-  const isFirstSyncRef = useRef(true);
+  const lastSeedRef = useRef(initialLesson);
 
   const updateLessonState = (updater) => {
     setLesson(updater);
   };
 
   useEffect(() => {
-    if (isFirstSyncRef.current) {
-      isFirstSyncRef.current = false;
-      return;
-    }
     if (onChangeLessonRef.current) {
       onChangeLessonRef.current(lesson);
     }
   }, [lesson]);
 
   useEffect(() => {
-    if (initialLesson) {
+    if (initialLesson && initialLesson !== lastSeedRef.current) {
+      lastSeedRef.current = initialLesson;
       const normalized = { ...initialLesson };
       if (!normalized.pages || !Array.isArray(normalized.pages) || normalized.pages.length === 0) {
         if (normalized.blocks && Array.isArray(normalized.blocks)) {
@@ -72,6 +69,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
       }
       setLesson(normalized);
       setModalLevel(normalized.level || 'B1');
+      setActivePageIndex(0);
     }
   }, [initialLesson]);
 
