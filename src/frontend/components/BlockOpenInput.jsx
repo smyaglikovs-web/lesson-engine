@@ -1,4 +1,5 @@
 import React from 'react';
+import { MessageSquare, Check } from 'lucide-react';
 
 export const BlockOpenInput = ({ block, value, onChange }) => {
   const text = value?.text || '';
@@ -6,35 +7,39 @@ export const BlockOpenInput = ({ block, value, onChange }) => {
   const charCount = text.length;
 
   const rawPrompt = block.prompt || 'Письменное задание:';
-  
-  // Format numbered questions (1., 2., 3.) cleanly with spacing
   const formattedPrompt = rawPrompt
     .replace(/(\d+\.\s+)/g, '\n$1')
     .replace(/^\n+/, '')
     .trim();
 
   return (
-    <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-2xs mb-6 space-y-4">
-      <div className="flex justify-between items-start">
-        <h4 className="font-extrabold text-base sm:text-lg text-slate-900 leading-relaxed whitespace-pre-line flex-1">
+    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
+      <div className="space-y-1.5">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+          <MessageSquare className="w-3 h-3" />
+          <span>Writing & Speaking</span>
+        </span>
+        <h4 className="font-bold text-base sm:text-[17px] text-slate-900 leading-relaxed whitespace-pre-line">
           {formattedPrompt}
         </h4>
-        <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-[11px] font-extrabold rounded-full uppercase tracking-wider flex-shrink-0 ml-3 shadow-2xs">
-          📝 Writing / Speaking
-        </span>
       </div>
 
       <textarea
         rows="4"
         value={text}
         onChange={(e) => onChange({ text: e.target.value })}
-        placeholder={block.placeholder || "Введите ваш ответ или свои мысли..."}
-        className="w-full p-4 border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-slate-800 text-sm leading-relaxed font-sans transition bg-slate-50/60 focus:bg-white"
-      ></textarea>
+        placeholder={block.placeholder || 'Введите ваш ответ или заметки...'}
+        className="w-full p-4 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 text-sm leading-relaxed font-sans transition bg-slate-50/60 focus:bg-white"
+      />
 
-      <div className="flex justify-between items-center text-xs text-slate-400 font-medium pt-1">
+      <div className="flex justify-between items-center text-xs text-slate-400 font-medium">
         <span>Слов: <strong className="text-slate-700">{wordCount}</strong> ({charCount} симв.)</span>
-        <span className="text-emerald-600 font-bold">{text ? 'Ответ сохранен ✓' : ''}</span>
+        {text && (
+          <span className="text-emerald-600 font-bold inline-flex items-center gap-1">
+            <Check className="w-3.5 h-3.5" />
+            <span>Сохранено</span>
+          </span>
+        )}
       </div>
     </div>
   );
