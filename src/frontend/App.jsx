@@ -335,6 +335,7 @@ export default function App() {
         setEditingLesson(null);
         fetchLessons();
         setView('library');
+        return true;
       }
     } catch (e) {
       toast.error(e.message || 'Ошибка сохранения урока');
@@ -520,6 +521,7 @@ export default function App() {
 
         {view === 'create' && isTeacher && isAuthenticated && (
           <CreateLessonView
+            draftOwner={currentUser?.id || (isMasterUser ? 'master' : currentUser?.email)}
             initialLesson={editingLesson}
             onSaveLesson={handleSaveLesson}
             onCancel={() => { setEditingLesson(null); setView('library'); }}

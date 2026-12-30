@@ -45,22 +45,16 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   }
 }
 
-function promiseWithTimeout(promise, timeoutMs = 15000, label = 'Timeout') {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(label)), timeoutMs))
-  ]);
-}
-
-function bufferToBase64(buffer) {
-  let binary = '';
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  const len = bytes.byteLength;
-  const chunkSize = 0x8000;
-  for (let i = 0; i < len; i += chunkSize) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+async function promiseWithTimeout(promise, timeoutMs = 15000, label = 'Timeout') {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(label)), timeoutMs); })
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
-  return btoa(binary);
 }
 
 export async function fetchLiveWebSearch(query = '') {
@@ -376,6 +370,8 @@ export function sanitizeBlockStructure(b) {
 export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 2600, expectJson = true) {
   const errors = [];
   const isMultimodal = Array.isArray(userContent);
+  const deadline = Date.now() + (isMultimodal ? 50000 : 28000);
+  const remaining = () => Math.max(1, deadline - Date.now());
 
   // 1. GROQ (openai/gpt-oss-120b / gpt-oss-20b)
   if (env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 5 && !isMultimodal) {
@@ -383,6 +379,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 
     for (const model of groqModels) {
+      if (remaining() < 1500) break;
       try {
         const bodyPayload = {
           model,
@@ -403,7 +400,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             'Authorization': `Bearer ${groqKey}`
           },
           body: JSON.stringify(bodyPayload)
-        }, 9000);
+        }, Math.min(9000, remaining()));
 
         if (res.ok) {
           const data = await res.json();
@@ -428,12 +425,11 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
   if (env.AI && !isMultimodal) {
     const cfModels = [
       '@cf/meta/llama-4-scout-17b-16e-instruct',
-      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-      '@cf/google/gemma-3-12b-it',
-      '@cf/meta/llama-3.1-8b-instruct'
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
     ];
 
     for (const cfModel of cfModels) {
+      if (remaining() < 1500) break;
       try {
         const resCf = await promiseWithTimeout(
           env.AI.run(cfModel, {
@@ -444,7 +440,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             temperature: 0.4,
             max_tokens: Math.min(maxTokens, 2400)
           }),
-          9000,
+          Math.min(9000, remaining()),
           'Workers AI timeout'
         );
 
@@ -496,6 +492,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
     }
 
     for (const gModel of geminiModels) {
+      if (remaining() < 1500) break;
       try {
         const gUrl = `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${apiKey}`;
         const genConfig = { temperature: 0.4 };
@@ -509,7 +506,7 @@ export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 
             contents: gContents,
             generationConfig: genConfig
           })
-        }, isMultimodal ? 25000 : 12000);
+        }, Math.min(isMultimodal ? 25000 : 12000, remaining()));
 
         if (gRes.ok) {
           const gData = await gRes.json();
@@ -615,79 +612,7 @@ Convert the provided textbook document/test paper (or scanned images) into a com
 // HIGH QUALITY SYNTHESIS: MELOTTS (MY SHELL) FIRST, THEN DEEPGRAM AURA-1
 // (Zero Google Translate robotic chunking!)
 // ---------------------------------------------------------------------------
-export async function generateAudioWithAI(env, { text = '', lang = 'en' }) {
-  if (!text || !text.trim()) return { error: 'Text is required.' };
-  const cleanText = text.trim();
-
-  if (env.AI) {
-    // 1. MeloTTS (Your favorite open-source natural voice)
-    try {
-      const meloRes = await promiseWithTimeout(
-        env.AI.run('@cf/myshell-ai/melotts', { prompt: cleanText.slice(0, 2000), lang: lang || 'en' }),
-        15000,
-        'MeloTTS timeout'
-      );
-      if (meloRes) {
-        let rawAudio = meloRes.audio ?? meloRes;
-        if (typeof rawAudio === 'string' && rawAudio.length > 50) {
-          const b64 = rawAudio.startsWith('data:') ? rawAudio : `data:audio/mp3;base64,${rawAudio}`;
-          return { success: true, audioUrl: b64, engine: 'melotts' };
-        }
-        if (Array.isArray(rawAudio)) {
-          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(new Uint8Array(rawAudio))}`, engine: 'melotts' };
-        }
-        if (rawAudio instanceof Uint8Array || rawAudio instanceof ArrayBuffer) {
-          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(rawAudio)}`, engine: 'melotts' };
-        }
-        if (rawAudio instanceof Response) {
-          const ab = await rawAudio.arrayBuffer();
-          if (ab.byteLength > 0) {
-            return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(ab)}`, engine: 'melotts' };
-          }
-        }
-      }
-    } catch (eMelo) {
-      console.warn('MeloTTS attempt notice:', eMelo.message);
-    }
-
-    // 2. Deepgram Aura-1 (Natural neural partner model)
-    try {
-      const auraRes = await promiseWithTimeout(
-        env.AI.run('@cf/deepgram/aura-1', { text: cleanText.slice(0, 1800), speaker: 'asteria' }),
-        15000,
-        'Aura-1 timeout'
-      );
-      if (auraRes) {
-        let rawAudio = auraRes.audio ?? auraRes;
-        if (typeof rawAudio === 'string' && rawAudio.length > 50) {
-          const b64 = rawAudio.startsWith('data:') ? rawAudio : `data:audio/mp3;base64,${rawAudio}`;
-          return { success: true, audioUrl: b64, engine: 'aura-1' };
-        }
-        if (rawAudio instanceof Response) {
-          const ab = await rawAudio.arrayBuffer();
-          if (ab.byteLength > 0) {
-            return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(ab)}`, engine: 'aura-1' };
-          }
-        }
-        if (rawAudio instanceof ReadableStream) {
-          const ab = await new Response(rawAudio).arrayBuffer();
-          if (ab.byteLength > 0) {
-            return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(ab)}`, engine: 'aura-1' };
-          }
-        }
-        if (Array.isArray(rawAudio) || rawAudio instanceof Uint8Array) {
-          return { success: true, audioUrl: `data:audio/mp3;base64,${bufferToBase64(rawAudio)}`, engine: 'aura-1' };
-        }
-      }
-    } catch (eAura) {
-      console.warn('Aura-1 attempt notice:', eAura.message);
-    }
-  }
-
-  return { success: false, error: 'Workers AI audio service is currently busy or unavailable.' };
-}
-
-export async function generatePodcastAudioWithAI(env, payload) {
+export async function generatePodcastScript(env, payload) {
   const { topic = '', sourceText = '', lessonTitle = '', level = 'B1' } = payload;
 
   const resolvedTopic = topic.trim()
@@ -721,7 +646,6 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
     ? `Source Context:\n${sourceText.slice(0, 2200)}\n\nWrite the 3-part podcast episode using [PART 1], [PART 2], [PART 3].`
     : `Write the 3-part podcast episode about "${resolvedTopic}" using [PART 1], [PART 2], [PART 3].`;
 
-  // 2400 maxTokens so Part 3 NEVER gets cut off mid-sentence!
   const scriptResult = await runAiPipeline(env, systemPrompt, userPrompt, 2400, false);
 
   if (!scriptResult.data) {
@@ -732,7 +656,7 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
     ? scriptResult.data.trim()
     : JSON.stringify(scriptResult.data);
 
-  const parts = rawScript.split(/\[PART \d\]/gi).map(p => p.trim()).filter(p => p.length > 20);
+  const parts = rawScript.split(/\[PART \d\]/gi).slice(1).map(p => p.trim());
 
   let p1 = '', p2 = '', p3 = '';
   if (parts.length >= 3) {
@@ -740,7 +664,7 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
   } else {
     const sentences = rawScript.replace(/\[.*?\]/g, '').match(/[^.!?]+[.!?]+/g) || [rawScript];
     if (sentences.length >= 3) {
-      const chunk = Math.ceil(sentences.length / 3);
+      const chunk = Math.round(sentences.length / 3);
       p1 = sentences.slice(0, chunk).join(' ').trim();
       p2 = sentences.slice(chunk, chunk * 2).join(' ').trim();
       p3 = sentences.slice(chunk * 2).join(' ').trim();
@@ -752,29 +676,10 @@ Write an engaging 3-part spoken podcast script (approx 240-300 words total so it
   const fullScript = [p1, p2, p3].filter(Boolean).join('\n\n');
   const episodeTitle = `${resolvedTopic} (Audio Episode)`;
 
-  const [audio1, audio2, audio3] = await Promise.all([
-    p1 ? generateAudioWithAI(env, { text: p1, lang: 'en' }) : { audioUrl: '' },
-    p2 ? generateAudioWithAI(env, { text: p2, lang: 'en' }) : { audioUrl: '' },
-    p3 ? generateAudioWithAI(env, { text: p3, lang: 'en' }) : { audioUrl: '' }
-  ]);
-
-  const tracks = [
-    { id: 1, title: 'Часть 1: Введение и контекст', text: p1, audioUrl: audio1.audioUrl || '' },
-    { id: 2, title: 'Часть 2: Основная история и разбор', text: p2, audioUrl: audio2.audioUrl || '' },
-    { id: 3, title: 'Часть 3: Выводы и вопрос для обсуждения', text: p3, audioUrl: audio3.audioUrl || '' }
-  ].filter(t => Boolean(t.text));
-
-  if (tracks.length === 0) {
-    return { error: 'Failed to generate podcast script tracks.' };
+  if (![p1, p2, p3].every(part => part.trim())) {
+    return { error: 'Не удалось создать три части. Повторите генерацию сценария.' };
   }
-
-  return {
-    success: true,
-    title: episodeTitle,
-    script: fullScript,
-    audioUrl: tracks.find(t => t.audioUrl)?.audioUrl || '',
-    tracks
-  };
+  return { success: true, title: episodeTitle, script: fullScript, parts: [p1, p2, p3] };
 }
 
 export async function fetchYouTubeTranscriptNative(videoUrl) {

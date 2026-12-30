@@ -78,9 +78,30 @@ const DEFAULT_LESSON = {
   ]
 };
 
-export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
+export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCancel }) => {
   const { toast } = useFeedback();
 
+  const draftKey = draftOwner && 'lesson-draft:' + draftOwner + ':' + (initialLesson?.id || 'new');
+  const [draft, setDraft] = useState(() => {
+    try { return draftKey && localStorage.getItem(draftKey); } catch { return null; }
+  });
+  const [draftStatus, setDraftStatus] = useState('');
+  function storeDraft(text) {
+    if (!draftKey || draft) return;
+    try {
+      localStorage.setItem(draftKey, text);
+      setDraftStatus('Черновик сохранён на устройстве');
+    } catch {
+      setDraftStatus('Не удалось сохранить черновик. Сохраните урок вручную.');
+    }
+  }
+  function discardDraft() {
+    try { if (draftKey) localStorage.removeItem(draftKey); } catch {}
+    setDraft(null);
+  }
+  async function saveLesson(value) {
+    if (await onSaveLesson(value)) discardDraft();
+  }
   const startingLesson = initialLesson || DEFAULT_LESSON;
   const [mode, setMode] = useState(initialLesson ? 'visual' : 'topic_ai');
   const [builderSeedLesson, setBuilderSeedLesson] = useState(startingLesson);
@@ -105,6 +126,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
   const [errorMsg, setErrorMsg] = useState('');
 
   const handleModeSwitch = (nextMode) => {
+    if (mode === 'visual') setBuilderSeedLesson(latestLessonRef.current);
     if (mode === 'visual' && nextMode === 'json') {
       setJsonText(JSON.stringify(latestLessonRef.current, null, 2));
     } else if (mode === 'json' && nextMode === 'visual') {
@@ -147,6 +169,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
         latestLessonRef.current = parsed;
         setBuilderSeedLesson(parsed);
         setJsonText(data.jsonText);
+        storeDraft(data.jsonText);
         setMode('visual');
         setBanner(`Урок на тему «${topicInput.trim()}» успешно сгенерирован AI!`);
       } else {
@@ -254,6 +277,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
         latestLessonRef.current = parsed;
         setBuilderSeedLesson(parsed);
         setJsonText(data.jsonText);
+        storeDraft(data.jsonText);
         setMode('visual');
         setBanner('Учебник успешно преобразован в интерактивный урок!');
       } else {
@@ -275,6 +299,22 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto w-full min-w-0">
+      {draft && <div className="flex flex-wrap gap-4 rounded-xl bg-amber-50 p-4 text-sm">
+        На этом устройстве есть черновик.
+        <button type="button" className="font-bold text-indigo-700" onClick={() => {
+          setJsonText(draft);
+          setDraft(null);
+          try {
+            const value = JSON.parse(draft);
+            latestLessonRef.current = value;
+            setBuilderSeedLesson(value);
+            setMode('visual');
+          } catch { setMode('json'); }
+        }}>Восстановить</button>
+        <button type="button" onClick={discardDraft}>Удалить черновик</button>
+      </div>}
+      {draftStatus && <p role="status" className="text-center text-xs text-slate-600">{draftStatus}</p>}
+      <fieldset disabled={!!draft} className="min-w-0 space-y-6">
       {/* MODE TABS */}
       <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap gap-1.5 max-w-2xl mx-auto">
         {tabs.map(tab => {
@@ -528,8 +568,9 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
       {mode === 'visual' && (
         <VisualBuilderView
           initialLesson={builderSeedLesson}
-          onSaveLesson={onSaveLesson}
+          onSaveLesson={saveLesson}
           onChangeLesson={l => {
+            if (l !== latestLessonRef.current) storeDraft(JSON.stringify(l));
             latestLessonRef.current = l;
           }}
           onCancel={onCancel}
@@ -544,7 +585,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
               type="button"
               onClick={() => {
                 try {
-                  onSaveLesson(JSON.parse(jsonText));
+                  saveLesson(JSON.parse(jsonText));
                 } catch {
                   setErrorMsg('Невалидный JSON. Проверьте синтаксис перед сохранением.');
                 }
@@ -559,6 +600,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
             value={jsonText}
             onChange={e => {
               setJsonText(e.target.value);
+              storeDraft(e.target.value);
               try {
                 const parsed = JSON.parse(e.target.value);
                 latestLessonRef.current = parsed;
@@ -569,6 +611,7 @@ export const CreateLessonView = ({ initialLesson, onSaveLesson, onCancel }) => {
           />
         </div>
       )}
+      </fieldset>
     </div>
   );
 };

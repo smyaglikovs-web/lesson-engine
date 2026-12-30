@@ -81,7 +81,8 @@ export async function submitHomework(env, payload) {
 
   try {
     const row = await env.DB.prepare('SELECT data, topic FROM lessons WHERE id = ?').bind(lessonId).first();
-    if (row && row.data) {
+    if (!row?.data) return { error: 'Урок не найден. Ответы остались на устройстве.' };
+    {
       const rawDef = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
       // Use identical deterministic block normalization as getSingleLesson & RoomView
       const pages = normalizeLessonPages(rawDef, row.topic || 'Part 1', false);
@@ -197,11 +198,12 @@ export async function submitHomework(env, payload) {
     }
   } catch (e) {
     console.error('Grading error:', e);
+    return { error: 'Не удалось проверить работу. Попробуйте ещё раз.' };
   }
 
   const finalScore = totalMaxPoints > 0 ? totalEarnedPoints : 0;
-  const finalTotal = totalMaxPoints > 0 ? totalMaxPoints : 1;
-  const percentage = Math.round((finalScore / finalTotal) * 100);
+  const finalTotal = totalMaxPoints;
+  const percentage = finalTotal ? Math.round((finalScore / finalTotal) * 100) : null;
 
   const id = `sub_${crypto.randomUUID().slice(0, 12)}`;
   const cleanName = (studentName || 'Student').trim();

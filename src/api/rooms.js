@@ -1,22 +1,5 @@
 import { ensureTables } from '../db/schema.js';
 
-let roomTableReady = false;
-
-async function ensureRoomParticipantsTable(env) {
-  if (!env?.DB || roomTableReady) return;
-  await env.DB.prepare(`
-    CREATE TABLE IF NOT EXISTS room_participants (
-      room_id TEXT NOT NULL,
-      student_id TEXT NOT NULL,
-      student_name TEXT DEFAULT 'Student',
-      last_seen INTEGER DEFAULT 0,
-      answers_json TEXT DEFAULT '{}',
-      PRIMARY KEY (room_id, student_id)
-    );
-  `).run();
-  roomTableReady = true;
-}
-
 function createInitialSessionState(lessonId) {
   return {
     lessonId,
@@ -41,7 +24,6 @@ function createInitialSessionState(lessonId) {
 
 export async function createRoomSession(env, lessonId) {
   await ensureTables(env);
-  await ensureRoomParticipantsTable(env);
 
   const sessionId = `ses_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
   const nowUnix = Math.floor(Date.now() / 1000);
@@ -57,7 +39,6 @@ export async function createRoomSession(env, lessonId) {
 
 export async function getRoomState(env, roomId) {
   await ensureTables(env);
-  await ensureRoomParticipantsTable(env);
 
   const [row, participantsRes] = await Promise.all([
     env.DB.prepare('SELECT room_id, lesson_id, page_idx, state_data, updated_at FROM room_states WHERE room_id = ?')
@@ -172,7 +153,6 @@ export async function updateTeacherBroadcast(env, roomId, payload = {}) {
 
 export async function recordStudentPresence(env, roomId, studentId, studentName) {
   await ensureTables(env);
-  await ensureRoomParticipantsTable(env);
   if (!studentId) return { error: 'Student ID is required' };
 
   const nowUnix = Math.floor(Date.now() / 1000);
@@ -191,59 +171,49 @@ export async function recordStudentPresence(env, roomId, studentId, studentName)
 
 export async function saveStudentAnswer(env, roomId, studentId, blockId, answerVal) {
   await ensureTables(env);
-  await ensureRoomParticipantsTable(env);
   if (!studentId || !blockId) return { error: 'Missing parameters' };
 
   const nowUnix = Math.floor(Date.now() / 1000);
-  const existing = await env.DB.prepare(
-    'SELECT student_name, answers_json FROM room_participants WHERE room_id = ? AND student_id = ?'
-  ).bind(roomId, studentId).first();
-
-  let answers = {};
-  if (existing?.answers_json) {
-    try {
-      answers = JSON.parse(existing.answers_json);
-    } catch {}
-  }
-
-  if (answerVal === null || answerVal === undefined) {
-    delete answers[blockId];
-  } else {
-    answers[blockId] = answerVal;
-  }
-
-  await env.DB.prepare(`
+  if (typeof blockId !== 'string' || /["\\\x00-\x1f]/.test(blockId)) return { error: 'Invalid block ID' };
+  const path = '$."' + blockId + '"';
+  const json = JSON.stringify(answerVal ?? null);
+  const shared = answerVal == null
+    ? env.DB.prepare('DELETE FROM room_shared_answers WHERE room_id = ? AND block_id = ?').bind(roomId, blockId)
+    : env.DB.prepare(`
+        INSERT INTO room_shared_answers (room_id, block_id, answer_json, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(room_id, block_id) DO UPDATE SET
+          answer_json = excluded.answer_json, updated_at = excluded.updated_at
+      `).bind(roomId, blockId, json, nowUnix);
+  const personal = env.DB.prepare(`
     INSERT INTO room_participants (room_id, student_id, student_name, last_seen, answers_json)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(room_id, student_id) DO UPDATE SET
       last_seen = excluded.last_seen,
-      answers_json = excluded.answers_json
-  `).bind(
-    roomId,
-    studentId,
-    existing?.student_name || (studentId === 'teacher' ? 'Teacher' : 'Student'),
-    nowUnix,
-    JSON.stringify(answers)
-  ).run();
-
+      answers_json = CASE WHEN ? = 1 THEN json_remove(answers_json, ?)
+                          ELSE json_set(answers_json, ?, json(?)) END
+  `).bind(roomId, studentId, studentId === 'teacher' ? 'Teacher' : 'Student',
+    nowUnix, JSON.stringify(answerVal == null ? {} : { [blockId]: answerVal }),
+    Number(answerVal == null), path, path, json);
+  await env.DB.batch([personal, shared]);
   return { success: true };
 }
 
 export async function resetRoomState(env, roomId) {
   await ensureTables(env);
-  await ensureRoomParticipantsTable(env);
 
   const nowUnix = Math.floor(Date.now() / 1000);
   const row = await env.DB.prepare('SELECT lesson_id FROM room_states WHERE room_id = ?').bind(roomId).first();
 
   const resetState = {
     ...createInitialSessionState(row?.lesson_id || roomId),
-    resetEpoch: nowUnix
+    resetEpoch: Date.now()
   };
 
   await env.DB.batch([
-    env.DB.prepare('UPDATE room_states SET page_idx = 0, state_data = ?, updated_at = ? WHERE room_id = ?')
-      .bind(JSON.stringify(resetState), nowUnix, roomId),
+    env.DB.prepare('DELETE FROM room_shared_answers WHERE room_id = ?').bind(roomId),
+    env.DB.prepare('INSERT OR REPLACE INTO room_states (room_id, lesson_id, page_idx, state_data, updated_at) VALUES (?, ?, 0, ?, ?)')
+      .bind(roomId, resetState.lessonId, JSON.stringify(resetState), nowUnix),
     env.DB.prepare("UPDATE room_participants SET answers_json = '{}' WHERE room_id = ?")
       .bind(roomId)
   ]);

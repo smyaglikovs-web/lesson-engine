@@ -338,6 +338,32 @@ export const BlockVideo = ({ block, onEditMedia }) => {
   );
 };
 
+const ListeningPlayer = ({ src }) => {
+  const ref = useRef(null);
+  const [speed, setSpeed] = useState(1);
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="space-y-2">
+      <audio ref={ref} controls preload="metadata" src={src} className="w-full h-10"
+        onRateChange={e => setSpeed(e.currentTarget.playbackRate)}
+        onError={() => setFailed(true)} onCanPlay={() => setFailed(false)} />
+      {failed && <p role="alert" className="text-sm text-red-700">Не удалось загрузить запись.</p>}
+      <div className="flex flex-wrap gap-2">
+        {[0.75, 1, 1.25].map(rate => (
+          <button key={rate} type="button" aria-pressed={rate === speed}
+            className={rate === speed ? 'rounded-lg px-3 py-1 bg-indigo-600 text-white' : 'rounded-lg px-3 py-1 bg-white'}
+            onClick={() => { ref.current.playbackRate = rate; }}>{rate}×</button>
+        ))}
+        <button type="button" className="text-sm font-bold text-indigo-700" onClick={() => {
+          if (failed) ref.current.load();
+          ref.current.currentTime = 0;
+          ref.current.play().catch(() => setFailed(true));
+        }}>↻ Повторить</button>
+      </div>
+    </div>
+  );
+};
+
 export const BlockAudio = ({ block = {}, onEditMedia }) => {
   const [showTranscript, setShowTranscript] = useState(false);
   const tracks = Array.isArray(block.tracks) && block.tracks.length > 0 ? block.tracks : null;
@@ -392,28 +418,25 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
                     onClick={() => speakTrack(t.text)}
                     className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold cursor-pointer transition"
                   >
-                    🔊 Озвучить
+                    🔊 Голос устройства
                   </button>
                 )}
               </div>
 
               {t.audioUrl && (
-                <audio controls className="w-full h-9" key={t.audioUrl}>
-                  <source src={t.audioUrl} type="audio/mp3" />
-                  <source src={t.audioUrl} type="audio/wav" />
-                </audio>
+                <ListeningPlayer key={t.audioUrl} src={t.audioUrl} />
               )}
 
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed pt-1">{t.text}</p>
+              {t.text && <details className="text-sm leading-relaxed text-slate-700">
+                <summary className="cursor-pointer font-semibold text-indigo-700">Транскрипт</summary>
+                <p className="mt-2 whitespace-pre-wrap">{t.text}</p>
+              </details>}
             </div>
           ))}
         </div>
       ) : block.url ? (
         <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-          <audio controls className="w-full h-10" key={block.url}>
-            <source src={block.url} type="audio/mp3" />
-            <source src={block.url} type="audio/wav" />
-          </audio>
+          <ListeningPlayer key={block.url} src={block.url} />
         </div>
       ) : (
         <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-500 italic">

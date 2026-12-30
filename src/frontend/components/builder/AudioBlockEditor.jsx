@@ -1,0 +1,108 @@
+import React, { useState } from 'react';
+import { apiFetch } from '../../utils/api.js';
+import { useFeedback } from '../ui/FeedbackProvider.jsx';
+
+const field = 'w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-900';
+const action = 'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50';
+
+export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceText, level, extractLessonContext }) {
+  const { toast } = useFeedback();
+  const [busy, setBusy] = useState('');
+  const [topic, setTopic] = useState('');
+  const [custom, setCustom] = useState(false);
+  const speaker = block.speaker || 'luna';
+  const tracks = block.tracks || [];
+  const parts = block.scriptDraft || (tracks.length ? tracks.map(t => t.text || '') : [block.transcript || '']);
+
+  async function createScript() {
+    setBusy('Пишем сценарий…');
+    try {
+      const context = pages.flatMap(p => p.blocks || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const data = await apiFetch('/api/ai/generate-podcast', {
+        method: 'POST',
+        body: JSON.stringify({ topic, level, lessonTitle, sourceText: custom ? '' : context || extractLessonContext?.() || sourceText })
+      });
+      if (!data?.parts?.length) throw new Error('Сценарий не получен');
+      onChange({ ...block, title: data.title, scriptDraft: data.parts });
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function speak() {
+    const next = [];
+    try {
+      for (const [i, text] of parts.entries()) {
+        const previous = block.audioDraft?.[i] || tracks[i];
+        if (previous?.audioUrl && previous.text === text && previous.speaker === speaker && previous.engine !== 'aura-1') {
+          next.push(previous);
+          continue;
+        }
+        setBusy('Озвучиваем часть ' + (i + 1) + ' из ' + parts.length + '…');
+        const result = await apiFetch('/api/ai/speak', {
+          method: 'POST', body: JSON.stringify({ text, speaker })
+        });
+        if (!result?.audioUrl) throw new Error('Сервис не вернул запись');
+        next.push({ id: i + 1, title: 'Часть ' + (i + 1), text, audioUrl: result.audioUrl, speaker, engine: result.engine });
+      }
+      onChange({ ...block, url: next[0].audioUrl, tracks: next, transcript: parts.join('\n\n'),
+        scriptDraft: undefined, audioDraft: undefined });
+      toast.success('Все части готовы к прослушиванию');
+    } catch (e) {
+      onChange({ ...block, audioDraft: next, scriptDraft: parts });
+      toast.error(e.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <fieldset disabled={!!busy} className="min-w-0 space-y-4 rounded-2xl bg-indigo-50 p-4">
+      <h3 className="font-bold text-indigo-950">Аудирование на английском</h3>
+      <input className={field} aria-label="Название записи" placeholder="Название записи" value={block.title || ''}
+        onChange={e => onChange({ ...block, title: e.target.value })} />
+      <div className="flex flex-wrap items-center gap-2">
+        <select className="rounded-lg p-2 text-sm" aria-label="Источник" value={custom ? 'custom' : 'lesson'}
+          onChange={e => setCustom(e.target.value === 'custom')}>
+          <option value="lesson">По материалам урока</option><option value="custom">Своя тема</option>
+        </select>
+        <input aria-label="Тема" className="min-w-0 flex-1 rounded-xl p-2 text-sm"
+          placeholder={custom ? 'Введите тему' : lessonTitle || 'Уточните тему'} value={topic} onChange={e => setTopic(e.target.value)} />
+        <button type="button" className={action} disabled={custom && !topic.trim()} onClick={createScript}>Создать сценарий</button>
+      </div>
+      {parts.map((text, i) => (
+        <label key={i} className="block text-sm font-semibold">Часть {i + 1} · {text.length}/1800
+          <textarea className={field + ' mt-1 font-normal'} rows={4} value={text} placeholder="Вставьте свой текст или создайте сценарий"
+            onChange={e => onChange({ ...block, scriptDraft: parts.map((t, j) => i === j ? e.target.value : t) })} />
+        </label>
+      ))}
+      <div className="flex flex-wrap items-center gap-3">
+        <select className="rounded-lg p-2" aria-label="Голос" value={speaker} onChange={e => onChange({ ...block, speaker: e.target.value })}>
+          <option value="luna">Luna</option><option value="orion">Orion</option><option value="asteria">Asteria</option>
+        </select>
+        <button type="button" className={action} disabled={parts.some(t => !t.trim() || t.length > 1800)} onClick={speak}>
+          {block.audioDraft ? 'Продолжить озвучку' : 'Озвучить'}
+        </button>
+        <span role="status" className="text-sm">{busy}</span>
+      </div>
+      {block.scriptDraft && <button type="button" className="text-sm font-bold text-indigo-700"
+        onClick={() => onChange({ ...block, scriptDraft: undefined, audioDraft: undefined })}>Отменить правки сценария</button>}
+      {block.scriptDraft && <p className="text-sm text-amber-900">Сценарий в черновике. До завершения озвучки ученик видит прежнюю запись.</p>}
+      {tracks.map(t => t.audioUrl && <div key={t.id} className="text-sm">
+        {t.title} {t.engine === 'aura-1' && '· резервный голос Asteria'}
+        <audio controls preload="metadata" className="mt-1 w-full" src={t.audioUrl} />
+      </div>)}
+      {!tracks.length && <>
+        <input className={field} aria-label="Ссылка на аудио" placeholder="Или вставьте ссылку на аудио" value={block.url || ''}
+          onChange={e => onChange({ ...block, url: e.target.value, transcript: parts.join('\n\n') })} />
+        {block.url && block.scriptDraft && <button type="button" className={action}
+          onClick={() => onChange({ ...block, transcript: parts.join('\n\n'), scriptDraft: undefined, audioDraft: undefined })}>
+          Сохранить текст для ссылки
+        </button>}
+        {block.url && <audio controls className="w-full" src={block.url} />}
+      </>}
+    </fieldset>
+  );
+}

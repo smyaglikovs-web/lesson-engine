@@ -232,6 +232,7 @@ export async function deleteLesson(env, lessonId) {
   await ensureTables(env);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM homework_submissions WHERE lesson_id = ?').bind(lessonId),
+    env.DB.prepare('DELETE FROM room_participants WHERE room_id IN (SELECT room_id FROM room_states WHERE lesson_id = ?) OR room_id = ?').bind(lessonId, lessonId),
     env.DB.prepare('DELETE FROM room_shared_answers WHERE room_id IN (SELECT room_id FROM room_states WHERE lesson_id = ?) OR room_id = ?').bind(lessonId, lessonId),
     env.DB.prepare('DELETE FROM room_states WHERE room_id = ? OR lesson_id = ?').bind(lessonId, lessonId),
     env.DB.prepare('DELETE FROM lessons WHERE id = ?').bind(lessonId)

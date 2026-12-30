@@ -267,7 +267,7 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
                 <p className="text-xs text-slate-500">{new Date(selectedSub.created_at).toLocaleString()}</p>
               </div>
               <span className="px-3.5 py-1.5 bg-indigo-600 text-white font-extrabold text-xs sm:text-sm rounded-full shadow-2xs shrink-0">
-                Балл: {selectedSub.score} / {selectedSub.total_questions} pts ({Math.round((selectedSub.score / (selectedSub.total_questions || 1)) * 100)}%)
+                {selectedSub.total_questions ? <>Балл: {selectedSub.score} / {selectedSub.total_questions} pts ({Math.round((selectedSub.score / (selectedSub.total_questions || 1)) * 100)}%)</> : "На проверке"}
               </span>
             </div>
 
@@ -291,7 +291,7 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
                     <span className={`px-2.5 sm:px-3 py-1 font-extrabold text-xs rounded-full ${
                       pct >= 80 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                     }`}>
-                      {sub.score} / {sub.total_questions} pts ({pct}%)
+                      {sub.total_questions ? <>{sub.score} / {sub.total_questions} pts ({pct}%)</> : "На проверке"}
                     </span>
                     <button
                       type="button"

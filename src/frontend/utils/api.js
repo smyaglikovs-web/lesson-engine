@@ -16,7 +16,7 @@ export function getAuthHeaders(extra = {}) {
 }
 
 export async function apiFetch(url, options = {}) {
-  const { headers: customHeaders = {}, timeoutMs = 35000, ...rest } = options;
+  const { headers: customHeaders = {}, timeoutMs = url.startsWith('/api/ai/') ? 65000 : 35000, ...rest } = options;
 
   const controller = new AbortController();
   const timerId = setTimeout(() => controller.abort(), timeoutMs);
@@ -46,7 +46,7 @@ export async function apiFetch(url, options = {}) {
     return data;
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new Error('Превышено время ожидания ответа от сервера (35 сек). Попробуйте ещё раз.');
+      throw new Error(`Превышено время ожидания ответа от сервера (${timeoutMs / 1000} сек). Попробуйте ещё раз.`);
     }
     throw err;
   } finally {

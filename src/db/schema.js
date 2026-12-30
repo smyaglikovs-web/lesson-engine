@@ -95,6 +95,17 @@ export async function ensureTables(env) {
       );
     `).run();
 
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS room_participants (
+        room_id TEXT NOT NULL,
+        student_id TEXT NOT NULL,
+        student_name TEXT DEFAULT 'Student',
+        last_seen INTEGER DEFAULT 0,
+        answers_json TEXT DEFAULT '{}',
+        PRIMARY KEY (room_id, student_id)
+      );
+    `).run();
+
     const migrations = [
       `ALTER TABLE lessons ADD COLUMN folder_name TEXT DEFAULT ''`,
       `ALTER TABLE lessons ADD COLUMN author_id TEXT DEFAULT 'teacher'`,

@@ -44,9 +44,10 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
     if (onJoinRoom) onJoinRoom(cleanId);
   };
 
-  const avgScore = history.length > 0
-    ? Math.round(history.reduce((acc, h) => acc + ((h.score / (h.total_questions || 1)) * 100), 0) / history.length)
-    : 0;
+  const graded = history.filter(h => h.total_questions > 0);
+  const avgScore = graded.length
+    ? Math.round(graded.reduce((acc, h) => acc + h.score / h.total_questions * 100, 0) / graded.length)
+    : null;
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto w-full min-w-0">
@@ -157,7 +158,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
             <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
               <div>
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Средний балл</span>
-                <p className="text-3xl font-extrabold text-emerald-600 mt-0.5">{avgScore}%</p>
+                <p className="text-3xl font-extrabold text-emerald-600 mt-0.5">{avgScore == null ? "—" : avgScore + "%"}</p>
               </div>
               <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
                 <Award className="w-5 h-5" />
@@ -205,7 +206,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                       <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold shrink-0 ${
                         pct >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}>
-                        {hw.score} / {total} ({pct}%)
+                        {hw.total_questions ? <>{hw.score} / {total} ({pct}%)</> : "На проверке"}
                       </span>
                     </div>
                   );
@@ -245,7 +246,7 @@ export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTraine
                       <span className={`px-3 py-1 rounded-full text-xs font-extrabold shrink-0 ${
                         pct >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}>
-                        {hw.score} / {total} pts ({pct}%)
+                        {hw.total_questions ? <>{hw.score} / {total} pts ({pct}%)</> : "На проверке"}
                       </span>
                     </div>
 

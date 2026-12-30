@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createAnswerQueue } from '../utils/answerQueue.js';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Timer, Play, Pause, RotateCcw, Users, Link2, StickyNote,
   Menu, X, ChevronLeft, ChevronRight, Check, Radio, Flag,
@@ -7,7 +8,7 @@ import {
 import { BlockRenderer } from './BlockRenderer.jsx';
 import { triggerConfetti, playVictorySound, playReactionSound } from '../utils/sounds.js';
 import { FloatingWhiteboard } from './FloatingWhiteboard.jsx';
-import { apiFetch, getAuthHeaders } from '../utils/api.js';
+import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
@@ -51,7 +52,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   // Synchronized Floating Whiteboard
   const [showWhiteboard, setShowWhiteboard] = useState(false);
   const lastSeenPublishedAtRef = useRef(0);
-  const lastResetEpochRef = useRef(0);
+  const lastResetEpochRef = useRef(null);
   const lastStateDigestRef = useRef('');
 
   const [whiteboardState, setWhiteboardState] = useState({
@@ -65,7 +66,16 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     publishedAt: 0
   });
 
-  const debounceTimersRef = useRef({});
+  const [sync, setSync] = useState('saved');
+  const [connected, setConnected] = useState(null);
+  const queue = useMemo(() => createAnswerQueue(async (blockId, answer) => {
+    const data = await apiFetch(`/api/rooms/${roomId}/answer`, {
+      method: 'POST', timeoutMs: 8000,
+      body: JSON.stringify({ studentId: isTeacher ? 'teacher' : studentId, blockId, answer })
+    });
+    if (!data?.success) throw new Error('Ответ не сохранён');
+  }, setSync), [roomId, isTeacher, studentId]);
+  useEffect(() => () => queue.clear(), [queue]);
 
   const isHomeworkMode = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -157,6 +167,9 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
       setHasStarted(true);
     }
 
+    lastResetEpochRef.current = null;
+    lastStateDigestRef.current = '';
+    setRoomAnswers({});
     const savedAnswers = localStorage.getItem(`ls_ans_${roomId}`);
     if (savedAnswers) {
       try {
@@ -186,11 +199,17 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
   useEffect(() => {
     if (!roomId || isHomeworkMode) return;
 
+    let active = true;
+    let loading = false;
     const fetchState = async () => {
+      if (loading) return;
+      loading = true;
+      const revision = queue.revision;
       try {
-        const res = await fetch(`/api/rooms/${roomId}/state`);
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await apiFetch(`/api/rooms/${roomId}/state`, { timeoutMs: 7000 });
+        if (!active) return;
+        setConnected(true);
+        if (revision !== queue.revision && data.resetEpoch === lastResetEpochRef.current) return;
 
         const digest = JSON.stringify({
           bp: data.broadcastPage,
@@ -211,24 +230,23 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
         setBroadcastSlideIdx(data.broadcastPage ?? 0);
         if (data.notepad !== undefined) setNotepadText(data.notepad);
 
-        if (data.sharedAnswers && typeof data.sharedAnswers === 'object') {
-          setRoomAnswers(prev => ({
-            ...prev,
-            ...data.sharedAnswers
-          }));
-        }
-
-        if (!isTeacher && data.resetEpoch) {
-          if (lastResetEpochRef.current === 0) {
-            lastResetEpochRef.current = data.resetEpoch;
-          } else if (data.resetEpoch > lastResetEpochRef.current) {
-            lastResetEpochRef.current = data.resetEpoch;
-            setRoomAnswers({});
-            setIsCompleted(false);
-            setCurrentSlideIdx(0);
-            localStorage.removeItem(`ls_ans_${roomId}`);
-            toast.info('Преподаватель сбросил ответы урока.');
-          }
+        const epoch = data.resetEpoch || 0;
+        const epochKey = 'ls_reset_' + roomId;
+        const previous = lastResetEpochRef.current ?? Number(localStorage.getItem(epochKey) || 0);
+        lastResetEpochRef.current = epoch;
+        if (epoch !== previous) localStorage.setItem(epochKey, String(epoch));
+        if (epoch > previous) {
+          queue.clear();
+          setSync('saved');
+          setRoomAnswers(data.sharedAnswers || {});
+          setIsCompleted(false);
+          setFinalScore(null);
+          setCurrentSlideIdx(0);
+          localStorage.removeItem(`ls_ans_${roomId}`);
+          if (!isTeacher) toast.info('Преподаватель сбросил ответы урока.');
+        } else if (data.sharedAnswers) {
+          const shared = Object.entries(data.sharedAnswers).filter(([id]) => !queue.has(id));
+          setRoomAnswers(prev => ({ ...prev, ...Object.fromEntries(shared) }));
         }
 
         if (data.whiteboard) {
@@ -266,33 +284,17 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
             setTimeout(() => window.scrollTo({ top: 0, behavior: 'smooth' }), 150);
           }
         }
-      } catch {}
+      } catch {
+        if (active) setConnected(false);
+      } finally {
+        loading = false;
+      }
     };
 
     fetchState();
     const interval = setInterval(fetchState, 1200);
-    return () => clearInterval(interval);
-  }, [roomId, isTeacher, isHomeworkMode, toast]);
-
-  const syncAnswerToServer = useCallback((blockId, answerVal) => {
-    if (!roomId || isHomeworkMode) return;
-
-    if (debounceTimersRef.current[blockId]) {
-      clearTimeout(debounceTimersRef.current[blockId]);
-    }
-
-    debounceTimersRef.current[blockId] = setTimeout(() => {
-      fetch(`/api/rooms/${roomId}/answer`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          studentId: isTeacher ? 'teacher' : studentId,
-          blockId,
-          answer: answerVal
-        })
-      }).catch(() => {});
-    }, 180);
-  }, [roomId, studentId, isTeacher, isHomeworkMode]);
+    return () => { active = false; clearInterval(interval); };
+  }, [roomId, isTeacher, isHomeworkMode, toast, queue]);
 
   const handleAnswerChange = (blockId, newVal) => {
     setRoomAnswers(prev => {
@@ -308,7 +310,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
       return updated;
     });
 
-    syncAnswerToServer(blockId, newVal);
+    if (roomId && !isHomeworkMode) queue.push(blockId, newVal ?? null);
   };
 
   const handleBringEveryoneHere = async (targetIdx = safeSlideIdx) => {
@@ -410,6 +412,18 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     });
     if (!ok) return;
 
+    if (isTeacher) {
+      try {
+        await apiFetch(`/api/rooms/${roomId}/reset`, { method: 'POST' });
+        toast.success('Комната сброшена');
+      } catch {
+        toast.error('Ошибка сброса комнаты');
+        return;
+      }
+    }
+
+    queue.clear();
+    setSync('saved');
     setRoomAnswers({});
     setCurrentSlideIdx(0);
     setBroadcastSlideIdx(0);
@@ -417,14 +431,6 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
     setFinalScore(null);
     localStorage.removeItem(`ls_ans_${roomId}`);
 
-    if (isTeacher) {
-      try {
-        await apiFetch(`/api/rooms/${roomId}/reset`, { method: 'POST' });
-        toast.success('Комната сброшена');
-      } catch {
-        toast.error('Ошибка сброса комнаты');
-      }
-    }
   };
 
   const handleFinish = async () => {
@@ -686,7 +692,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
             </p>
             {finalScore?.score !== undefined && (
               <p className="text-3xl font-extrabold text-emerald-600 mt-1">
-                {finalScore.score} / {finalScore.total_questions || '-'} pts ({finalScore.percentage ?? 0}%)
+                {finalScore.total_questions ? <>{finalScore.score} / {finalScore.total_questions} ({finalScore.percentage}%)</> : 'На проверке'}
               </p>
             )}
           </div>
@@ -735,9 +741,9 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     <span>&bull;</span>
                     <span className="text-indigo-600 font-bold">Слайд {safeSlideIdx + 1} / {totalSlides}</span>
                     {!isHomeworkMode && (
-                      <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        Live
+                      <span role="status" className={connected && sync === 'saved' ? 'text-emerald-700' : 'text-amber-700'}>
+                        {sync === 'retry' ? 'Повторяем отправку…' : connected === false ? 'Нет связи' :
+                          sync === 'saving' ? 'Сохраняем…' : connected ? 'В сети' : 'Подключение…'}
                       </span>
                     )}
                   </div>

@@ -1,3 +1,4 @@
+import { generateAudioWithAI } from './api/audio.js';
 import { ensureTables } from './db/schema.js';
 import {
   getLessons,
@@ -22,7 +23,7 @@ import {
   transformBlockWithAI,
   fetchYouTubeTranscriptNative,
   evaluateOpenInputWithAI,
-  generatePodcastAudioWithAI,
+  generatePodcastScript,
   scanDocumentAndBuildLesson,
   runAiPipeline
 } from './api/ai.js';
@@ -111,9 +112,12 @@ export default {
         const totalLen = bytes.byteLength;
         const rangeHeader = request.headers.get('Range');
         if (rangeHeader && rangeHeader.startsWith('bytes=')) {
-          const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
-          const start = Math.max(0, parseInt(startStr, 10) || 0);
-          const end = endStr ? Math.min(totalLen - 1, parseInt(endStr, 10)) : totalLen - 1;
+          const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+          const start = match?.[1] ? Number(match[1]) : Math.max(0, totalLen - Number(match?.[2]));
+          const end = match?.[1] && match[2] ? Math.min(totalLen - 1, Number(match[2])) : totalLen - 1;
+          if (!match || start > end || !Number.isFinite(start)) {
+            return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + totalLen } });
+          }
           const slice = bytes.subarray(start, end + 1);
           return new Response(slice, {
             status: 206,
@@ -367,9 +371,14 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
           return res.error ? jsonResponse({ error: res.error }, 500) : jsonResponse(res);
         }
 
+        if (path === '/api/ai/speak' && method === 'POST') {
+          const result = await generateAudioWithAI(env, await request.json());
+          return jsonResponse(result, result.error ? 422 : 200);
+        }
+
         if (path === '/api/ai/generate-podcast' && method === 'POST') {
           const payload = await request.json();
-          const res = await generatePodcastAudioWithAI(env, payload);
+          const res = await generatePodcastScript(env, payload);
           return res.error ? jsonResponse({ error: res.error }, 500) : jsonResponse(res);
         }
 
@@ -541,7 +550,7 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
           payload.studentId = userContext.id;
         }
         const res = await submitHomework(env, payload);
-        return jsonResponse(res);
+        return jsonResponse(res, res.error ? 422 : 200);
       }
 
       // ---------------------------------------------------------------------
@@ -591,9 +600,6 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
       if (path.match(/\/api\/rooms\/[^/]+\/reset$/) && method === 'POST') {
         if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход преподавателя' }, 403);
         const roomId = path.split('/')[3];
-        if (env.DB) {
-          await env.DB.prepare('DELETE FROM room_shared_answers WHERE room_id = ?').bind(roomId).run().catch(() => {});
-        }
         const res = await resetRoomState(env, roomId);
         return jsonResponse(res);
       }
@@ -609,28 +615,8 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
         const roomId = path.split('/')[3];
         const { studentId, blockId, answer } = await request.json();
 
-        if (env.DB && blockId) {
-          try {
-            if (answer === null || answer === undefined) {
-              await env.DB.prepare(
-                'DELETE FROM room_shared_answers WHERE room_id = ? AND block_id = ?'
-              ).bind(roomId, blockId).run();
-            } else {
-              await env.DB.prepare(`
-                INSERT INTO room_shared_answers (room_id, block_id, answer_json, updated_at)
-                VALUES (?, ?, ?, unixepoch())
-                ON CONFLICT(room_id, block_id) DO UPDATE SET
-                  answer_json = excluded.answer_json,
-                  updated_at = excluded.updated_at
-              `).bind(roomId, blockId, JSON.stringify(answer)).run();
-            }
-          } catch (e) {
-            console.error('Error saving shared answer:', e);
-          }
-        }
-
         const res = await saveStudentAnswer(env, roomId, studentId || 'teacher', blockId, answer);
-        return jsonResponse(res || { success: true });
+        return jsonResponse(res, res.error ? 400 : 200);
       }
 
       return jsonResponse({ error: 'Endpoint not found: ' + path }, 404);
