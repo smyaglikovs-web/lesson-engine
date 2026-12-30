@@ -166,3 +166,11 @@ test('two clients get identical choice order without mutating the answer key', a
   assert.deepEqual(lessonOrder(options,'q1'),lessonOrder([...options],'q1'));
   assert.deepEqual(options,['one','two','three','four']);
 });
+
+test('word bank renders one usable phrase and accepts alternative keys', async () => {
+  const {bankLabel,areAnswersEquivalent} = await import('./src/frontend/utils/grading.js');
+  const key = "I can’t | I cannot";
+  assert.equal(bankLabel(key),"I can’t");
+  assert.ok(areAnswersEquivalent(bankLabel(key),key));
+  assert.ok(areAnswersEquivalent('I cannot',key));
+});

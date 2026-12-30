@@ -1,3 +1,5 @@
+import { bankLabel } from '../utils/grading.js';
+import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useState, useEffect, useMemo } from 'react';
 import { normalizeBlockType } from './BlockRenderer.jsx';
 import { getAuthHeaders } from '../utils/api.js';
@@ -160,7 +162,7 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
       const rawParts = (block.text || '').split(/\[(.*?)\]/);
       const answers = rawParts.filter((_, i) => i % 2 === 1).map(w => w.trim()).filter(Boolean);
       const distractors = Array.isArray(block.distractors) ? block.distractors : [];
-      const allWordPool = [...answers, ...distractors].filter(d => !/^\d+$/.test(d));
+      const allWordPool = lessonOrder([...answers.map(bankLabel), ...distractors], block.id);
 
       return (
         <div key={idx} className="print-card my-5 p-4 border border-slate-300 rounded-xl space-y-3">

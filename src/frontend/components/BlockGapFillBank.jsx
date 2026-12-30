@@ -1,4 +1,4 @@
-import { areAnswersEquivalent } from '../utils/grading.js';
+import { areAnswersEquivalent, bankLabel } from '../utils/grading.js';
 import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useState, useMemo } from 'react';
 import { Puzzle, CheckCircle2, RotateCcw, X } from 'lucide-react';
@@ -34,7 +34,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
     const cleanDistractors = distractors
       .map(d => String(d).trim())
       .filter(d => Boolean(d) && !/^[-_.\s]+$/.test(d));
-    const allWords = [...correctAnswers, ...cleanDistractors];
+    const allWords = [...correctAnswers.map(bankLabel), ...cleanDistractors];
     return lessonOrder(allWords.map((w, idx) => ({ id: `w-${idx}-${w}`, text: w })), block.id);
   }, [block.id, correctAnswers, JSON.stringify(distractors)]);
 

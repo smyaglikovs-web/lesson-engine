@@ -65,3 +65,8 @@ export function areAnswersEquivalent(userVal, expectedVal) {
   }
   return false;
 }
+
+// A word-bank tile shows one phrase. The grader still accepts every alternative.
+export function bankLabel(key) {
+  return String(key).split('|').map(s => s.trim()).find(Boolean) || '';
+}
