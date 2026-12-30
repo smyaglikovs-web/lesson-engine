@@ -1,0 +1,106 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ChevronRight, Play, CopyPlus, Upload } from 'lucide-react';
+import { apiFetch } from '../utils/api.js';
+import { useFeedback } from './ui/FeedbackProvider.jsx';
+import { LessonPreview } from './LessonPreview.jsx';
+
+const colors = ['#414894','#006960','#94432e','#35355d'];
+const fetchBooks = () => apiFetch('/api/books');
+
+export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onAdded }) {
+  const {toast, confirm} = useFeedback();
+  const [rows,setRows] = useState(null);
+  const [book,setBook] = useState('');
+  const [preview,setPreview] = useState(null);
+  const [busy,setBusy] = useState('');
+  const [error,setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    fetchBooks().then(data => { if (live) setRows(data); })
+      .catch(e => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, []);
+
+  async function upload(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setBusy('Проверка файла…');
+      const items = JSON.parse(await file.text());
+      if (!Array.isArray(items) || !items.length || new Set(items.map(l => l.id)).size !== items.length)
+        throw Error('Нужен пакет уроков с уникальными идентификаторами');
+      if (!await confirm({title:'Загрузка учебников', message:'Добавить уроки в общую библиотеку преподавателей (' + items.length + ')?', confirmText:'Загрузить'})) return;
+      for (let i=0; i<items.length; i+=10) {
+        setBusy('Загружено ' + i + ' из ' + items.length);
+        await apiFetch('/api/books/import', {method:'POST', body:JSON.stringify(items.slice(i,i+10))});
+      }
+      const updated = await fetchBooks();
+      setRows(updated);
+      setError('');
+      toast.success('Уроков в учебниках · ' + updated.length);
+    } catch (e) {
+      setError(e.message + '. Можно повторить загрузку без дубликатов.');
+    } finally { setBusy(''); }
+  }
+
+  async function open(row, action) {
+    if (busy) return;
+    try {
+      setBusy('Открываю урок…');
+      const url = '/api/books/' + row.id;
+      if (action === 'preview') return setPreview(await apiFetch(url));
+      const {id} = await apiFetch(url + '/copy', {method:'POST'});
+      await onReloadLessons();
+      if (action === 'launch') await onOpenLesson(id);
+      else onAdded(row);
+    } catch(e) { toast.error(e.message); }
+    finally { setBusy(''); }
+  }
+
+  const groups = new Map();
+  for (const row of rows || []) {
+    if (book && row.book !== book) continue;
+    const key = book ? row.section : row.book;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  return <section className="space-y-4">
+    <div className="flex items-center flex-wrap gap-3">
+      {book && <button className="tool" onClick={() => setBook('')}><ArrowLeft size={16}/>К учебникам</button>}
+      <h2 className="font-bold text-lg">{book || (rows && 'Уроков в учебниках · ' + rows.length)}</h2>
+      {busy && <span role="status" className="text-sm">{busy}</span>}
+      {isMaster && !book && <label className="tool ml-auto focus-within:ring-2">
+        <Upload size={16}/>Загрузить подборку
+        <input type="file" className="sr-only" accept=".json" onChange={upload} disabled={!!busy}/>
+      </label>}
+    </div>
+    {error && <p role="alert" className="text-rose-700">{error}</p>}
+    {!error && !rows && <p>Загрузка…</p>}
+    {rows?.length === 0 && <p>Здесь появятся учебники после загрузки владельцем.</p>}
+    {book && <p className="text-sm text-slate-600">Название открывает просмотр. Для занятия используется ваша копия урока.</p>}
+    <div className={book ? 'space-y-2' : 'grid sm:grid-cols-2 lg:grid-cols-4 gap-5'}>
+      {[...groups].map(([key,items],i) => book ?
+        <details key={key} className="bg-white rounded-xl border border-slate-200 group">
+          <summary className="cursor-pointer flex items-center gap-3 p-4 font-semibold">
+            <ChevronRight className="group-open:rotate-90 shrink-0 text-indigo-600" size={18}/>{key}
+            <span className="ml-auto text-sm text-slate-500">{items.length}</span>
+          </summary>
+          {items.map(row => <div key={row.id} className="border-t flex gap-2 items-center p-3 sm:px-5">
+            <button className="flex-1 text-left hover:text-indigo-700 text-sm sm:text-base" onClick={() => open(row,'preview')}>{row.pos}. {row.title}</button>
+            <button className="tool" disabled={!!busy} title="К личной копии" onClick={() => open(row,'copy')}><CopyPlus size={18}/></button>
+            <button className="lib-primary" disabled={!!busy} aria-label={'Провести урок '+row.title} onClick={() => open(row,'launch')}><Play size={16}/><span className="hidden sm:inline">Провести</span></button>
+          </div>)}
+        </details> :
+        <button key={key} onClick={() => setBook(key)} style={{backgroundColor:colors[i%colors.length]}}
+          className="book-cover text-left rounded-2xl p-6 pl-8 text-white relative overflow-hidden flex flex-col gap-7 min-h-60 hover:brightness-110 transition">
+          <span className="text-sm font-bold tracking-wider">{items[0].level}</span>
+          <span className="text-2xl font-bold tracking-tight leading-tight">{key.split(' · ')[0]}
+            <span className="block text-lg font-medium mt-1">{key.split(' · ')[1]}</span>
+          </span>
+          <span className="mt-auto text-sm">Разделов {new Set(items.map(x => x.unit)).size} · Уроков {items.length}</span>
+        </button>)}
+    </div>
+    {preview && <LessonPreview lesson={preview} onClose={() => setPreview(null)}/>}
+  </section>;
+}

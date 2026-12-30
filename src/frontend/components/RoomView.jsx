@@ -737,9 +737,9 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     {activeLesson.title}
                   </h2>
                   <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium">
-                    <span className="truncate">{isTeacher ? 'Преподаватель' : (studentName || 'Гость')}</span>
-                    <span>&bull;</span>
-                    <span className="text-indigo-600 font-bold">Слайд {safeSlideIdx + 1} / {totalSlides}</span>
+                    <span className="hidden sm:inline truncate">{isTeacher ? 'Преподаватель' : (studentName || 'Гость')}</span>
+                    <span className="hidden sm:inline">&bull;</span>
+                    <span className="text-indigo-600 font-bold whitespace-nowrap"><span className="hidden sm:inline">Слайд</span> {safeSlideIdx + 1} / {totalSlides}</span>
                     {!isHomeworkMode && (
                       <span role="status" className={connected && sync === 'saved' ? 'text-emerald-700' : 'text-amber-700'}>
                         {sync === 'retry' ? 'Повторяем отправку…' : connected === false ? 'Нет связи' :
@@ -784,11 +784,11 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     title="Таймер"
                   >
                     <Timer className="w-3.5 h-3.5" />
-                    <span className="tabular-nums">{timerSeconds > 0 ? formatTimer(timerSeconds) : 'Таймер'}</span>
+                    <span className={timerSeconds > 0 ? 'tabular-nums' : 'hidden sm:inline'}>{timerSeconds > 0 ? formatTimer(timerSeconds) : 'Таймер'}</span>
                   </button>
 
                   {showTimerMenu && (
-                    <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 space-y-2.5 z-50 animate-slide-up">
+                    <div className="absolute -right-20 min-[420px]:-right-32 sm:right-0 top-full mt-2 w-56 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 space-y-2.5 z-50 animate-slide-up">
                       <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                         <span>Таймер задания</span>
                         {timerSeconds > 0 && (
@@ -835,11 +835,12 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                 <button
                   type="button"
                   disabled={submitting}
+                  title={isTeacher ? 'Завершить' : 'Сдать'}
                   onClick={handleFinish}
                   className="px-3.5 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl cursor-pointer shadow-xs transition disabled:opacity-50 flex items-center gap-1.5"
                 >
                   <Flag className="w-3.5 h-3.5" />
-                  <span>{isTeacher ? 'Завершить' : submitting ? 'Отправка...' : 'Сдать'}</span>
+                  <span className="sr-only min-[420px]:not-sr-only">{isTeacher ? 'Завершить' : submitting ? 'Отправка...' : 'Сдать'}</span>
                 </button>
 
                 <button

@@ -127,3 +127,42 @@ test('suffix and unsatisfiable audio ranges', async () => {
   assert.equal(await (await request('bytes=-2')).text(), 'ef');
   assert.equal((await request('bytes=6-')).status, 416);
 });
+
+test('unkeyed questions do not award points or penalize a learner', async () => {
+  await saveLesson(env, {id:'manual', blocks:[
+    {type:'gap_fill', id:'g', text:'I [?] here.'},
+    {type:'multiple_choice', id:'m', options:['a','b'], correct:0, explanation:'Open / discussion question'},
+    {type:'sentence_reorder', id:'s', sentences:['I work']},
+    {type:'gap_fill', id:'k', text:'I [am] here.'}
+  ]});
+  const result = await submitHomework(env, {lessonId:'manual', answers:{
+    m:{selected:0}, g:{userAnswers:{'0_1':'live'}}, k:{userAnswers:{'0_1':'am'}},
+    s:{sentenceAnswers:{0:{isCorrect:true, selectedWordObjects:[{text:'wrong'}]}}}
+  }});
+  assert.equal(result.total_questions,2);
+  assert.equal(result.percentage,50);
+  assert.deepEqual(Object.keys(result.breakdown),['s','k']);
+});
+
+test('book copies are private to each teacher and repeat imports preserve edits', async () => {
+  const {booksApi} = await import('./src/api/books.js');
+  const row = {id:'test-1',level:'A1',title:'Demo',section:'Unit',book:'Demo',pos:1,unit:1,pages:[{blocks:[]}]};
+  const call = (path,owner,master=false) => booksApi(DB,{method:'POST',json:async()=>[row]},
+    '/api/books/'+path,owner,master,(data,status=200)=>({data,status}));
+  assert.equal((await call('import','teacher')).status,403);
+  assert.equal((await call('test-1/copy',null)).status,403);
+  await call('import','master_owner',true);
+  const {data:{id}} = await call('test-1/copy','teacher');
+  await saveLesson(env,{teacher_id:'teacher', id,title:'Edited'});
+  await call('import','master_owner',true);
+  assert.equal((await call('test-1/copy','teacher')).data.id,id);
+  assert.notEqual((await call('test-1/copy','other')).data.id,id);
+  assert.equal(db.prepare('SELECT title FROM lessons WHERE id=?').get(id).title,'Edited');
+});
+
+test('two clients get identical choice order without mutating the answer key', async () => {
+  const {lessonOrder} = await import('./src/frontend/utils/lessonOrder.js');
+  const options = ['one','two','three','four'];
+  assert.deepEqual(lessonOrder(options,'q1'),lessonOrder([...options],'q1'));
+  assert.deepEqual(options,['one','two','three','four']);
+});

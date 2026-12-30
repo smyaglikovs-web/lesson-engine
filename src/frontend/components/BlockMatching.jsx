@@ -1,15 +1,7 @@
+import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useState, useMemo } from 'react';
 import { Link2, ArrowRight, RotateCcw, CheckCircle2 } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
-
-const shuffleArray = (arr) => {
-  const res = [...arr];
-  for (let i = res.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [res[i], res[j]] = [res[j], res[i]];
-  }
-  return res;
-};
 
 export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
   const matched = value?.matched || [];
@@ -20,7 +12,7 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
   const pairs = Array.isArray(block.pairs) ? block.pairs : [];
 
   const rightItems = useMemo(() => {
-    return shuffleArray(pairs.map((p, idx) => ({ id: `r-${idx}`, text: p.right, origIndex: idx })));
+    return lessonOrder(pairs.map((p, idx) => ({ id: `r-${idx}`, text: p.right, origIndex: idx })), block.id);
   }, [block.id, JSON.stringify(pairs)]);
 
   const unmatchedPairs = pairs.filter(p => !matched.some(m => m.left === p.left));

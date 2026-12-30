@@ -1,3 +1,4 @@
+import { booksApi } from './api/books.js';
 import { generateAudioWithAI } from './api/audio.js';
 import { ensureTables } from './db/schema.js';
 import {
@@ -240,6 +241,11 @@ export default {
       const userContext = await getAuthenticatedUser(request, env);
       const isMasterUser = Boolean(userContext?.isMaster || userContext?.role === 'admin');
       const isTeacherAuthorized = Boolean(userContext?.role === 'teacher' || isMasterUser);
+
+      if (path === '/api/books' || path.startsWith('/api/books/')) {
+        const owner = isMasterUser ? 'master_owner' : isTeacherAuthorized && userContext.id;
+        return await booksApi(env.DB, request, path, owner, isMasterUser, jsonResponse);
+      }
 
       if (path === '/api/auth/me' && method === 'GET') {
         if (!userContext) return jsonResponse({ error: 'Unauthorized' }, 401);

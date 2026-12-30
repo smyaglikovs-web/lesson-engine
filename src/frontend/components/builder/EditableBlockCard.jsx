@@ -1,4 +1,6 @@
+import { needsReview } from '../../../gradingMode.js';
 import { AudioBlockEditor } from './AudioBlockEditor.jsx';
+import { discussionMarker } from '../../../gradingMode.js';
 import React, { useState } from 'react';
 import { BlockVideo } from '../BlockMedia.jsx';
 import { compressAndUploadImage } from '../../utils/youtube.js';
@@ -1017,7 +1019,11 @@ export const EditableBlockCard = ({
 
     const updateOpt = (idx, val) => onChange({ ...block, options: options.map((o, i) => i === idx ? val : o) });
     const addOpt = () => onChange({ ...block, options: [...options, 'New Option'] });
-    const removeOpt = (idx) => onChange({ ...block, options: options.filter((_, i) => i !== idx) });
+    const removeOpt = (idx) => {
+      const current = Number(block.correct);
+      const correct = needsReview(block) || current === idx ? null : current > idx ? current - 1 : current;
+      onChange({ ...block, correct, options: options.filter((_, i) => i !== idx) });
+    };
 
     return (
       <div className="space-y-3">
@@ -1029,14 +1035,16 @@ export const EditableBlockCard = ({
           className="p-2.5 border rounded-xl text-sm font-bold w-full"
         />
         <div className="space-y-2">
-          <label className="text-[10px] font-bold text-slate-400 uppercase">Варианты ответа (отметьте правильный):</label>
+          <label className="text-[10px] font-bold text-slate-400 uppercase">Варианты ответа</label>
+          <label className="flex items-center gap-2 text-sm"><input type="radio" name={'correct-'+block.id}
+            checked={needsReview(block)} onChange={() => onChange({...block, correct:null})}/>Обсуждение без оценки</label>
           {options.map((opt, i) => (
             <div key={i} className="flex gap-2 items-center">
               <input
                 type="radio"
                 name={`correct-${block.id}`}
-                checked={Number(block.correct) === i}
-                onChange={() => onChange({ ...block, correct: i })}
+                checked={!needsReview(block) && Number(block.correct) === i}
+                onChange={() => onChange({ ...block, correct: i, explanation: discussionMarker.test(block.explanation) ? '' : block.explanation })}
                 className="w-4 h-4 accent-indigo-600 cursor-pointer"
               />
               <input

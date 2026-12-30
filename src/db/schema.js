@@ -31,6 +31,14 @@ export async function ensureTables(env) {
     `).run();
 
     await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS book_lessons (
+        id TEXT PRIMARY KEY, book TEXT NOT NULL, level TEXT NOT NULL,
+        unit INTEGER NOT NULL, section TEXT NOT NULL, pos INTEGER NOT NULL,
+        title TEXT NOT NULL, data TEXT NOT NULL
+      );
+    `).run();
+
+    await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS folders (
         id TEXT PRIMARY KEY,
         name TEXT UNIQUE,
@@ -107,6 +115,7 @@ export async function ensureTables(env) {
     `).run();
 
     const migrations = [
+      `ALTER TABLE lessons ADD COLUMN book_ref TEXT`,
       `ALTER TABLE lessons ADD COLUMN folder_name TEXT DEFAULT ''`,
       `ALTER TABLE lessons ADD COLUMN author_id TEXT DEFAULT 'teacher'`,
       `ALTER TABLE lessons ADD COLUMN teacher_id TEXT DEFAULT 'master_owner'`,
@@ -119,6 +128,7 @@ export async function ensureTables(env) {
     }
 
     const indexes = [
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_book_copy ON lessons(teacher_id,book_ref)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_level ON lessons(level)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_folder ON lessons(folder_name)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_teacher ON lessons(teacher_id)`,

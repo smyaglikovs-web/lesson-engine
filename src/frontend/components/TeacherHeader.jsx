@@ -18,9 +18,9 @@ export const TeacherHeader = ({ view, setView, user, onLogout }) => {
     { id: 'library', label: 'Библиотека', icon: BookOpen },
     { id: 'students', label: 'Ученики', icon: Users },
     { id: 'dictionary', label: 'Словарь', icon: Star },
-    { id: 'vocab', label: 'Vocab Trainer', icon: Layers },
+    { id: 'vocab', label: 'Тренажёр', icon: Layers },
     { id: 'create', label: 'Создать урок', icon: PlusCircle },
-    { id: 'prompts', label: 'AI Промпты', icon: Sparkles }
+    { id: 'prompts', label: 'Запросы к ИИ', icon: Sparkles }
   ];
 
   return (
@@ -42,7 +42,7 @@ export const TeacherHeader = ({ view, setView, user, onLogout }) => {
             {isMaster ? (
               <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-600 uppercase tracking-wider">
                 <Crown className="w-3 h-3" />
-                <span>Master Access</span>
+                <span>Владелец</span>
               </span>
             ) : (
               <span className="text-[10px] text-slate-400 font-bold block">
@@ -92,6 +92,7 @@ export const TeacherHeader = ({ view, setView, user, onLogout }) => {
         {/* MOBILE HAMBURGER */}
         <button
           type="button"
+          aria-label="Меню" aria-expanded={mobileMenuOpen}
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
           className="lg:hidden w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer"
         >

@@ -1,10 +1,13 @@
+import { lessonOrder } from '../utils/lessonOrder.js';
+import { needsReview } from '../../gradingMode.js';
 import React, { useMemo } from 'react';
 import { HelpCircle, CheckCircle2, XCircle, RotateCcw, Check } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
 
 export const BlockMultipleChoice = ({ block = {}, value = {}, onChange }) => {
   const selectedOriginalIndex = value?.selected !== undefined && value?.selected !== null ? Number(value.selected) : null;
-  const submitted = value?.submitted ?? false;
+  const manual = needsReview(block);
+  const submitted = !manual && value?.submitted;
   const isCorrect = selectedOriginalIndex !== null && Number(selectedOriginalIndex) === Number(block.correct);
 
   const shuffledOptions = useMemo(() => {
@@ -15,13 +18,8 @@ export const BlockMultipleChoice = ({ block = {}, value = {}, onChange }) => {
       text: typeof opt === 'object' && opt !== null ? (opt.text || opt.option || JSON.stringify(opt)) : String(opt)
     }));
 
-    for (let i = mapped.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [mapped[i], mapped[j]] = [mapped[j], mapped[i]];
-    }
-
-    return mapped;
-  }, [block.id, JSON.stringify(block.options)]);
+    return manual ? mapped : lessonOrder(mapped, block.id);
+  }, [manual, block.id, JSON.stringify(block.options)]);
 
   const handleSelect = (origIdx) => {
     if (submitted) return;
@@ -98,7 +96,7 @@ export const BlockMultipleChoice = ({ block = {}, value = {}, onChange }) => {
         })}
       </div>
 
-      {!submitted ? (
+      {manual ? <p className="text-sm text-slate-500">Discuss your choice with your teacher.</p> : !submitted ? (
         <button
           type="button"
           disabled={selectedOriginalIndex === null}

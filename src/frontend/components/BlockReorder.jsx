@@ -1,3 +1,5 @@
+import { areAnswersEquivalent } from '../utils/grading.js';
+import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useState, useMemo } from 'react';
 import { ArrowUpDown, CheckCircle2, RotateCcw, ChevronRight, X } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
@@ -39,12 +41,8 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
   const poolWords = useMemo(() => {
     const rawChunks = chunkSentence(currentSentence);
     const list = rawChunks.map((w, i) => ({ id: `w-${activeIdx}-${i}-${w}`, text: w }));
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [list[i], list[j]] = [list[j], list[i]];
-    }
-    return list;
-  }, [activeIdx, currentSentence]);
+    return lessonOrder(list, block.id + '-' + activeIdx);
+  }, [block.id, activeIdx, currentSentence]);
 
   const usedWordIds = currentSelected.map(w => w.id);
 
@@ -72,13 +70,10 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
     });
   };
 
-  const normalizeForCheck = (str = '') =>
-    str.toLowerCase().replace(/[.,/#!$%^&*;:{}=\-_`~()?"'«»]/g, '').replace(/\s+/g, ' ').trim();
-
   const handleCheckCurrentSentence = () => {
     if (currentSelected.length === 0 || !onChange) return;
     const userText = currentSelected.map(w => w.text).join(' ');
-    const isCorrect = normalizeForCheck(userText) === normalizeForCheck(currentSentence);
+    const isCorrect = areAnswersEquivalent(userText, currentSentence);
 
     if (isCorrect) playCorrectSound();
     else playWrongSound();

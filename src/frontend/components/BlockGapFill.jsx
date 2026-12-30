@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { needsReview } from '../../gradingMode.js';
+import React from 'react';
 import { PenLine, CheckCircle2, RotateCcw } from 'lucide-react';
 import { areAnswersEquivalent } from '../utils/grading.js';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
@@ -6,46 +7,16 @@ import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
 export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
   const rawText = block.text || '';
   const lines = rawText.split('\n').filter(line => line.trim().length > 0);
-  const submitted = value?.submitted || false;
+  const manual = needsReview(block);
+  const submitted = !manual && value?.submitted;
+  const localAnswers = value?.userAnswers || {};
 
-  const [localAnswers, setLocalAnswers] = useState(value?.userAnswers || {});
-  const syncTimerRef = useRef(null);
-  const lastTypedAtRef = useRef(0);
-
-  useEffect(() => {
-    return () => {
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    };
-  }, []);
-
-  // Only accept remote co-op updates if the user isn't actively typing right now
-  useEffect(() => {
-    const isActivelyTyping = (Date.now() - lastTypedAtRef.current) < 1500;
-    if (isActivelyTyping && !submitted) return;
-
-    const incoming = value?.userAnswers || {};
-    setLocalAnswers(prev => {
-      if (JSON.stringify(prev) === JSON.stringify(incoming)) return prev;
-      return incoming;
-    });
-  }, [value?.userAnswers, submitted]);
-
-  const handleLocalChange = (key, val) => {
-    if (submitted) return;
-    lastTypedAtRef.current = Date.now();
-    const nextAnswers = { ...localAnswers, [key]: val };
-    setLocalAnswers(nextAnswers);
-
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(() => {
-      if (onChange) {
-        onChange({ userAnswers: nextAnswers, userAnswer: Object.values(nextAnswers).join(', '), submitted: false });
-      }
-    }, 220);
-  };
+  function handleLocalChange(key, val) {
+    const userAnswers = { ...localAnswers, [key]: val };
+    onChange?.({ userAnswers, userAnswer: Object.values(userAnswers).join(', '), submitted: false });
+  }
 
   const handleSubmit = () => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     let total = 0;
     let correct = 0;
 
@@ -69,9 +40,6 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
   };
 
   const handleReset = () => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    lastTypedAtRef.current = 0;
-    setLocalAnswers({});
     if (onChange) {
       onChange({ userAnswers: {}, userAnswer: '', submitted: false });
     }
@@ -128,8 +96,8 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
                         value={studentAns}
                         disabled={submitted}
                         onChange={e => handleLocalChange(key, e.target.value)}
-                        placeholder="type..."
-                        className={`border-b-2 outline-none px-3 py-1 font-bold text-center transition min-w-24 text-xs sm:text-sm rounded-t-lg ${
+                        aria-label={"Blank " + key} placeholder="type..."
+                        className={`border-b-2 outline-none px-3 py-1 font-bold text-center transition max-w-full min-w-24 text-xs sm:text-sm rounded-t-lg ${
                           submitted
                             ? lineIsCorrect
                               ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
@@ -152,7 +120,7 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
         })}
       </div>
 
-      {!submitted ? (
+      {manual ? <p className="text-sm text-slate-500">Your teacher will review your answers.</p> : !submitted ? (
         <button
           type="button"
           onClick={handleSubmit}

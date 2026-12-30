@@ -500,7 +500,6 @@ export default function App() {
             lessons={lessons}
             loading={loading}
             isMaster={isMasterUser}
-            onScopeChange={(scope) => fetchLessons(scope)}
             onOpenLesson={handleLaunchClassroom}
             onCreateNew={handleCreateNew}
             onEditLesson={handleEditLesson}

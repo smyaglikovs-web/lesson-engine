@@ -1,3 +1,5 @@
+import { LessonPreview } from './LessonPreview.jsx';
+import { Copy, Eye, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { BuilderPagesBar } from './builder/BuilderPagesBar.jsx';
 import { BuilderPalette } from './builder/BuilderPalette.jsx';
@@ -25,7 +27,9 @@ const DEFAULT_LESSON = {
 };
 
 export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson, onCancel }) => {
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
+  const [preview, setPreview] = useState(false);
+  const [collapsed, setCollapsed] = useState({});
   const [lesson, setLesson] = useState(initialLesson || DEFAULT_LESSON);
   const [activePageIndex, setActivePageIndex] = useState(0);
 
@@ -263,8 +267,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     insertedBlock.current = null;
   }, [lesson]);
 
-  const handleInsertBlockAt = (targetIdx, rawType = 'text') => {
-    const newBlock = createDefaultBlock(rawType);
+  const handleInsertBlockAt = (targetIdx, rawType = 'text', copy = null) => {
+    const newBlock = copy ? { ...structuredClone(copy), id: crypto.randomUUID() } : createDefaultBlock(rawType);
     insertedBlock.current = newBlock.id;
     updateLessonState(prev => {
       const pages = [...(prev.pages || [])];
@@ -344,7 +348,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     });
   };
 
-  const handleDeleteBlock = (blockIdx) => {
+  const handleDeleteBlock = async (blockIdx) => {
+    if (!await confirm({ title: 'Удалить блок?', message: 'Упражнение исчезнет со страницы.', confirmText: 'Удалить', danger: true })) return;
     updateLessonState(prev => ({
       ...prev,
       pages: (prev.pages || []).map((p, pIdx) =>
@@ -462,7 +467,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
   return (
     <div className="space-y-4 w-full min-w-0">
-      <div className="bg-white p-3 sm:p-4 rounded-3xl border border-slate-200/90 shadow-xs sticky top-16 z-30 transition">
+      <div className="bg-white p-3 sm:p-4 rounded-3xl border border-slate-200/90 shadow-xs sm:sticky sm:top-16 z-30 transition">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 flex-1 min-w-0">
             <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-base shadow-2xs shrink-0">
@@ -507,6 +512,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
               className="w-28 sm:w-32 px-2.5 py-2 bg-slate-50 border border-slate-200 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 outline-none transition"
             />
 
+            <button type="button" className="flex items-center gap-1 py-2 px-3 rounded-xl text-indigo-700 bg-indigo-50 font-bold text-xs"
+              onClick={() => setPreview(true)}><Eye size={16}/> Просмотр</button>
             <button
               type="button"
               onClick={onCancel}
@@ -527,6 +534,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         </div>
       </div>
 
+      {preview && <LessonPreview lesson={lesson} onClose={() => setPreview(false)} />}
       <BuilderPagesBar
         pages={lesson.pages || []}
         activePageIndex={activePageIndex}
@@ -627,20 +635,26 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button type="button" title="Дублировать блок" className="tool" onClick={() => handleInsertBlockAt(idx+1, block.type, block)}><Copy size={16}/></button>
+                        <button type="button" title={collapsed[block.id] ? 'Развернуть блок' : 'Свернуть блок'} className="tool"
+                          onClick={() => setCollapsed(c => ({ ...c, [block.id]: !c[block.id] }))}>
+                          {collapsed[block.id] ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleOpenAiModal(block, idx)}
                           className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white font-extrabold rounded-xl shadow-xs transition text-xs flex items-center gap-1.5 cursor-pointer"
                         >
-                          <span>✨ Generate / Fill with AI</span>
+                          <span>Создать с ИИ</span>
                         </button>
                         <button type="button" onClick={() => handleMoveBlock(idx, -1)} disabled={idx === 0} className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer">▲</button>
                         <button type="button" onClick={() => handleMoveBlock(idx, 1)} disabled={idx === (activePage.blocks?.length || 1) - 1} className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer">▼</button>
-                        <button type="button" onClick={() => handleDeleteBlock(idx)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer" title="Удалить блок">🗑️</button>
+                        <button type="button" onClick={() => handleDeleteBlock(idx)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer" title="Удалить блок"><Trash2 size={16}/></button>
                       </div>
                     </div>
 
+                    <div hidden={!!collapsed[block.id]}>
                     <EditableBlockCard
                       block={block}
                       onChange={updated => handleUpdateBlock(idx, updated)}
@@ -652,6 +666,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                       lessonTitle={lesson.title || lesson.topic || ''}
                       level={lesson.level || 'B1'}
                     />
+                    </div>
                   </div>
                 </React.Fragment>
               ))}

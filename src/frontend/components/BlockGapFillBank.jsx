@@ -1,15 +1,8 @@
+import { areAnswersEquivalent } from '../utils/grading.js';
+import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useState, useMemo } from 'react';
 import { Puzzle, CheckCircle2, RotateCcw, X } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
-
-const shuffleArray = (arr) => {
-  const res = [...arr];
-  for (let i = res.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [res[i], res[j]] = [res[j], res[i]];
-  }
-  return res;
-};
 
 export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
   const text = block.text || '';
@@ -42,8 +35,8 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
       .map(d => String(d).trim())
       .filter(d => Boolean(d) && !/^[-_.\s]+$/.test(d));
     const allWords = [...correctAnswers, ...cleanDistractors];
-    return shuffleArray(allWords.map((w, idx) => ({ id: `w-${idx}-${w}`, text: w })));
-  }, [correctAnswers, JSON.stringify(distractors)]);
+    return lessonOrder(allWords.map((w, idx) => ({ id: `w-${idx}-${w}`, text: w })), block.id);
+  }, [block.id, correctAnswers, JSON.stringify(distractors)]);
 
   const placedSlots = value?.placedSlots || {};
   const submitted = Boolean(value?.submitted);
@@ -82,9 +75,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
     if (!onChange) return;
     let correctCount = 0;
     correctAnswers.forEach((ans, idx) => {
-      const userPlaced = (placedSlots[idx]?.text || '').trim().toLowerCase();
-      const validOptions = ans.split('|').map(a => a.trim().toLowerCase());
-      if (validOptions.includes(userPlaced)) correctCount++;
+      if (areAnswersEquivalent(placedSlots[idx]?.text, ans)) correctCount++;
     });
 
     if (correctCount === correctAnswers.length && correctAnswers.length > 0) playCorrectSound();
@@ -98,9 +89,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
 
   let correctCount = 0;
   correctAnswers.forEach((ans, idx) => {
-    const userPlaced = (placedSlots[idx]?.text || '').trim().toLowerCase();
-    const validOptions = ans.split('|').map(a => a.trim().toLowerCase());
-    if (validOptions.includes(userPlaced)) correctCount++;
+    if (areAnswersEquivalent(placedSlots[idx]?.text, ans)) correctCount++;
   });
 
   if (correctAnswers.length === 0) return null;
@@ -148,8 +137,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
           const gapIdx = idx;
           const hasGap = idx < correctAnswers.length;
           const placedWord = placedSlots[gapIdx];
-          const expectedAnswers = (correctAnswers[gapIdx] || '').split('|').map(a => a.trim().toLowerCase());
-          const isSlotCorrect = placedWord && expectedAnswers.includes(placedWord.text.trim().toLowerCase());
+          const isSlotCorrect = areAnswersEquivalent(placedWord?.text, correctAnswers[gapIdx]);
 
           return (
             <React.Fragment key={idx}>
