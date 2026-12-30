@@ -1,3 +1,4 @@
+import { ListeningPlayer, listeningSpeed } from '../BlockMedia.jsx';
 import React, { useState } from 'react';
 import { apiFetch } from '../../utils/api.js';
 import { useFeedback } from '../ui/FeedbackProvider.jsx';
@@ -12,6 +13,8 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
   const [custom, setCustom] = useState(false);
   const speaker = block.speaker || 'luna';
   const tracks = block.tracks || [];
+  const speed = listeningSpeed(block.playbackSpeed);
+  const changeSpeed = playbackSpeed => onChange({ ...block, playbackSpeed });
   const parts = block.scriptDraft || (tracks.length ? tracks.map(t => t.text || '') : [block.transcript || '']);
 
   async function createScript() {
@@ -90,9 +93,12 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
       {block.scriptDraft && <button type="button" className="text-sm font-bold text-indigo-700"
         onClick={() => onChange({ ...block, scriptDraft: undefined, audioDraft: undefined })}>Отменить правки сценария</button>}
       {block.scriptDraft && <p className="text-sm text-amber-900">Сценарий в черновике. До завершения озвучки ученик видит прежнюю запись.</p>}
+      {(tracks.some(t => t.audioUrl) || block.url) && (
+        <p className="text-sm text-indigo-900">Скорость для ученика · {speed}×. Выберите темп под плеером сразу для всех частей.</p>
+      )}
       {tracks.map(t => t.audioUrl && <div key={t.id} className="text-sm">
         {t.title} {t.engine === 'aura-1' && '· резервный голос Asteria'}
-        <audio controls preload="metadata" className="mt-1 w-full" src={t.audioUrl} />
+        <ListeningPlayer key={t.audioUrl} src={t.audioUrl} speed={speed} onSpeedChange={changeSpeed} />
       </div>)}
       {!tracks.length && <>
         <input className={field} aria-label="Ссылка на аудио" placeholder="Или вставьте ссылку на аудио" value={block.url || ''}
@@ -101,7 +107,7 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
           onClick={() => onChange({ ...block, transcript: parts.join('\n\n'), scriptDraft: undefined, audioDraft: undefined })}>
           Сохранить текст для ссылки
         </button>}
-        {block.url && <audio controls className="w-full" src={block.url} />}
+        {block.url && <ListeningPlayer key={block.url} src={block.url} speed={speed} onSpeedChange={changeSpeed} />}
       </>}
     </fieldset>
   );

@@ -338,21 +338,27 @@ export const BlockVideo = ({ block, onEditMedia }) => {
   );
 };
 
-const ListeningPlayer = ({ src }) => {
+const speeds = [0.75, 0.9, 1, 1.25];
+export const listeningSpeed = value => speeds.includes(value) ? value : 1;
+
+export const ListeningPlayer = ({ src, speed, onSpeedChange }) => {
   const ref = useRef(null);
-  const [speed, setSpeed] = useState(1);
+  useEffect(() => {
+    ref.current.defaultPlaybackRate = speed;
+    ref.current.playbackRate = speed;
+  }, [speed]);
   const [failed, setFailed] = useState(false);
   return (
     <div className="space-y-2">
       <audio ref={ref} controls preload="metadata" src={src} className="w-full h-10"
-        onRateChange={e => setSpeed(e.currentTarget.playbackRate)}
+        onRateChange={e => { if (e.currentTarget.playbackRate !== speed) onSpeedChange(e.currentTarget.playbackRate); }}
         onError={() => setFailed(true)} onCanPlay={() => setFailed(false)} />
       {failed && <p role="alert" className="text-sm text-red-700">Не удалось загрузить запись.</p>}
       <div className="flex flex-wrap gap-2">
-        {[0.75, 1, 1.25].map(rate => (
+        {speeds.map(rate => (
           <button key={rate} type="button" aria-pressed={rate === speed}
             className={rate === speed ? 'rounded-lg px-3 py-1 bg-indigo-600 text-white' : 'rounded-lg px-3 py-1 bg-white'}
-            onClick={() => { ref.current.playbackRate = rate; }}>{rate}×</button>
+            onClick={() => onSpeedChange(rate)}>{rate}×</button>
         ))}
         <button type="button" className="text-sm font-bold text-indigo-700" onClick={() => {
           if (failed) ref.current.load();
@@ -366,6 +372,7 @@ const ListeningPlayer = ({ src }) => {
 
 export const BlockAudio = ({ block = {}, onEditMedia }) => {
   const [showTranscript, setShowTranscript] = useState(false);
+  const [speed, setSpeed] = useState(listeningSpeed(block.playbackSpeed));
   const tracks = Array.isArray(block.tracks) && block.tracks.length > 0 ? block.tracks : null;
 
   const speakTrack = (text) => {
@@ -424,7 +431,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
               </div>
 
               {t.audioUrl && (
-                <ListeningPlayer key={t.audioUrl} src={t.audioUrl} />
+                <ListeningPlayer speed={speed} onSpeedChange={setSpeed} key={t.audioUrl} src={t.audioUrl} />
               )}
 
               {t.text && <details className="text-sm leading-relaxed text-slate-700">
@@ -436,7 +443,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
         </div>
       ) : block.url ? (
         <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-          <ListeningPlayer key={block.url} src={block.url} />
+          <ListeningPlayer speed={speed} onSpeedChange={setSpeed} key={block.url} src={block.url} />
         </div>
       ) : (
         <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-500 italic">

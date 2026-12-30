@@ -256,8 +256,16 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     return newBlock;
   };
 
+  const insertedBlock = useRef(null);
+  useEffect(() => {
+    if (!insertedBlock.current) return;
+    document.getElementById('editor-' + insertedBlock.current)?.scrollIntoView({ block: 'start' });
+    insertedBlock.current = null;
+  }, [lesson]);
+
   const handleInsertBlockAt = (targetIdx, rawType = 'text') => {
     const newBlock = createDefaultBlock(rawType);
+    insertedBlock.current = newBlock.id;
     updateLessonState(prev => {
       const pages = [...(prev.pages || [])];
       if (!pages[activePageIndex]) {
@@ -582,6 +590,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                   </div>
 
                   <div
+                    id={'editor-' + block.id}
+                    style={{ scrollMarginTop: '14rem' }}
                     draggable={draggableCardIdx === idx}
                     onDragStart={() => setDraggedBlockIdx(idx)}
                     onDragEnd={() => {

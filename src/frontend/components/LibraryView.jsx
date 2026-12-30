@@ -8,6 +8,11 @@ import { PrintWorksheetModal } from './PrintWorksheetModal.jsx';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 
+function createdLabel(value) {
+  const date = new Date(String(value).replace(' ', 'T').replace(/(T\d\d:\d\d:\d\d)$/, '$1Z'));
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 export const LibraryView = ({
   lessons = [],
   loading,
@@ -28,6 +33,10 @@ export const LibraryView = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [printLesson, setPrintLesson] = useState(null);
   const [masterScope, setMasterScope] = useState('all');
+
+  const folderNames = [...new Set([
+    ...folders.map(f => f.name), ...lessons.map(l => l.folder_name)
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
 
   const fetchFolders = async () => {
     try {
@@ -63,6 +72,7 @@ export const LibraryView = ({
   };
 
   const handleScopeToggle = (scope) => {
+    setActiveFolder('');
     setMasterScope(scope);
     if (onScopeChange) onScopeChange(scope);
   };
@@ -167,36 +177,9 @@ export const LibraryView = ({
         </div>
       </div>
 
-      {/* BENTO STATS STRIP */}
-      <div className="grid grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Всего уроков</span>
-            <span className="text-xl sm:text-2xl font-extrabold text-slate-900">{lessons.length}</span>
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center text-slate-500">
-            <BookOpen className="w-4 h-4" />
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Папок</span>
-            <span className="text-xl sm:text-2xl font-extrabold text-indigo-600">{folders.length}</span>
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-            <Folder className="w-4 h-4" />
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Показано</span>
-            <span className="text-xl sm:text-2xl font-extrabold text-emerald-600">{filteredLessons.length}</span>
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-            <Search className="w-4 h-4" />
-          </div>
-        </div>
-      </div>
+      <p role="status" className="text-sm text-slate-600">
+        Показано {filteredLessons.length} из {lessons.length} · Папок {folderNames.length}
+      </p>
 
       {/* MASTER OWNER SCOPE */}
       {isMaster && (
@@ -240,21 +223,14 @@ export const LibraryView = ({
           Все ({lessons.length})
         </button>
 
-        {folders.map(f => (
-          <button
-            key={f.id}
-            type="button"
-            onClick={() => setActiveFolder(f.name)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-              activeFolder === f.name
-                ? 'bg-indigo-600 text-white shadow-2xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Folder className="w-3 h-3" />
-            <span>{f.name}</span>
-          </button>
-        ))}
+        {folderNames.length > 0 && (
+          <select aria-label="Папка урока" value={activeFolder}
+            onChange={e => setActiveFolder(e.target.value)}
+            className="max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800">
+            <option value="">Все папки</option>
+            {folderNames.map(name => <option key={name}>{name}</option>)}
+          </select>
+        )}
 
         <button
           type="button"
@@ -269,7 +245,7 @@ export const LibraryView = ({
       {/* SEARCH & FILTER */}
       <div className="flex flex-col sm:flex-row gap-3">
         <select
-          value={filterLevel}
+          aria-label="Уровень урока" value={filterLevel}
           onChange={e => setFilterLevel(e.target.value)}
           className="px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer shadow-2xs shrink-0"
         >
@@ -283,7 +259,7 @@ export const LibraryView = ({
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Поиск по названию, теме, грамматике..."
+            aria-label="Поиск уроков" placeholder="Поиск по названию, теме, описанию…"
             className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-medium text-slate-900 outline-none shadow-2xs"
           />
         </div>
@@ -372,6 +348,7 @@ export const LibraryView = ({
 
                 <div>
                   <h3 className="text-lg font-extrabold text-slate-900 leading-snug">{l.title}</h3>
+                  {l.created_at && <p className="text-xs text-slate-500">Создан {createdLabel(l.created_at)}</p>}
                   <p className="text-slate-500 text-xs mt-1.5 line-clamp-2 leading-relaxed">{l.description}</p>
                 </div>
               </div>
