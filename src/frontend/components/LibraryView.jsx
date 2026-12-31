@@ -1,15 +1,17 @@
 import { prepareLesson } from '../../lessonInput.js';
-import { BookShelf } from './BookShelf.jsx';
-import { LessonPreview } from './LessonPreview.jsx';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
 import {
   ArrowUpRight, Plus, Upload, Search, Folder, FolderPlus, Printer, Download, Grid2X2, List,
   Pencil, BarChart2, Trash2, Play, Link2, BookOpen, MoreHorizontal, Eye
 } from 'lucide-react';
 import { LessonCardSkeleton } from './ui/Skeleton.jsx';
-import { PrintWorksheetModal } from './PrintWorksheetModal.jsx';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+import { DeferredView, lazyView } from './ui/DeferredView.jsx';
+
+const BookShelf = lazyView(() => import('./BookShelf.jsx'), 'BookShelf');
+const LessonPreview = lazyView(() => import('./LessonPreview.jsx'), 'LessonPreview');
+const PrintWorksheetModal = lazyView(() => import('./PrintWorksheetModal.jsx'), 'PrintWorksheetModal');
 
 function createdLabel(value) {
   const date = new Date(String(value).replace(' ', 'T').replace(/(T\d\d:\d\d:\d\d)$/, '$1Z'));
@@ -47,7 +49,7 @@ function Tape({ x, y, rotate = 0, fill = '#FFE147' }) {
   </g>;
 }
 
-function CoverGraphic({ kind }) {
+const CoverGraphic = memo(function CoverGraphic({ kind }) {
   return <svg className="lesson-cover-svg" viewBox="0 0 300 130" preserveAspectRatio="xMidYMid slice" fill="none" focusable="false" aria-hidden="true">
     {/* Torn strip of printed paper and asymmetric small cut-outs give every cover texture. */}
     <path d="M-5 92 15 85 34 89 53 83 75 90 91 85 107 92 132 86 149 93 164 87 189 94 210 88 229 94 251 88 271 96 305 88V133H-5Z" fill="#FFF9E8" opacity=".96"/>
@@ -119,7 +121,7 @@ function CoverGraphic({ kind }) {
       <path d="m61 75 4 9 10 3-10 4-4 10-4-10-9-4 9-3Z" fill="#FFE147" stroke="#171B30" strokeWidth="1.4"/>
     </>}
   </svg>;
-}
+});
 
 function CreateArt() {
   return <svg className="library-create-art" viewBox="0 0 300 225" fill="none" aria-hidden="true">
@@ -178,9 +180,9 @@ export const LibraryView = ({
     catch (e) { toast.error(e.message); }
   }
 
-  const folderNames = [...new Set([
+  const folderNames = useMemo(() => [...new Set([
     ...folders.map(f => f.name), ...lessons.map(l => l.folder_name)
-  ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru')), [folders, lessons]);
 
   const fetchFolders = async () => {
     try {
@@ -215,18 +217,20 @@ export const LibraryView = ({
     }
   };
 
-  const filteredLessons = lessons.filter(l => {
-    if (scope === 'my' && l.teacher_id && l.teacher_id !== 'master_owner') return false;
-    const matchFolder = !activeFolder || l.folder_name === activeFolder;
-    const matchLevel = !filterLevel || l.level === filterLevel;
+  const filteredLessons = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    const matchSearch = !q ||
-      (l.title && l.title.toLowerCase().includes(q)) ||
-      (l.topic && l.topic.toLowerCase().includes(q)) ||
-      (l.description && l.description.toLowerCase().includes(q));
+    return lessons.filter(l => {
+      if (scope === 'my' && l.teacher_id && l.teacher_id !== 'master_owner') return false;
+      const matchFolder = !activeFolder || l.folder_name === activeFolder;
+      const matchLevel = !filterLevel || l.level === filterLevel;
+      const matchSearch = !q ||
+        (l.title && l.title.toLowerCase().includes(q)) ||
+        (l.topic && l.topic.toLowerCase().includes(q)) ||
+        (l.description && l.description.toLowerCase().includes(q));
 
-    return matchFolder && matchLevel && matchSearch;
-  });
+      return matchFolder && matchLevel && matchSearch;
+    });
+  }, [lessons, scope, activeFolder, filterLevel, searchQuery]);
 
 
   const handleExportLesson = async (lessonSummary, e) => {
@@ -317,7 +321,7 @@ export const LibraryView = ({
             <button type="button" aria-pressed={layout === 'list'} className="tool" aria-label="Список" title="Список" onClick={() => setLayout('list')}><List size={20}/></button>
           </div>}
         </div>
-        {scope === 'books' ? <BookShelf {...{isMaster,onOpenLesson,onReloadLessons,onEditLesson}}/> : <>
+        {scope === 'books' ? <DeferredView><BookShelf {...{isMaster,onOpenLesson,onReloadLessons,onEditLesson}}/></DeferredView> : <>
         <div className="library-filter-row">
           <label className="library-search">
             <Search size={18} className="text-slate-500"/>
@@ -352,10 +356,11 @@ export const LibraryView = ({
         ) : (
         <div className="library-grid" data-layout={layout}>
           {filteredLessons.map(l => {
+            const cover = lessonCover(l);
             return (
               <article key={l.id} className="lesson-panel library-lesson" data-band={String(l.level || '').trim().charAt(0).toUpperCase()}>
-                <button className="library-lesson-cover" onClick={() => showPreview(l.id)} aria-label={"Открыть предпросмотр · " + l.title} data-graphic={lessonCover(l)}>
-                  <span className="library-cover-kicker" aria-hidden="true">LESSON / STUDIO</span><CoverGraphic kind={lessonCover(l)}/><span className="library-cover-arrow" aria-hidden="true"><ArrowUpRight size={20}/></span>
+                <button className="library-lesson-cover" onClick={() => showPreview(l.id)} aria-label={"Открыть предпросмотр · " + l.title} data-graphic={cover}>
+                  <span className="library-cover-kicker" aria-hidden="true">LESSON / STUDIO</span><CoverGraphic kind={cover}/><span className="library-cover-arrow" aria-hidden="true"><ArrowUpRight size={20}/></span>
                 </button>
                 <div className="library-lesson-body">
                 <div className="min-w-0 flex-1 space-y-2">
@@ -363,9 +368,19 @@ export const LibraryView = ({
                     {l.level && <span className="studio-level">{l.level}</span>}
                     {l.folder_name && <button className="truncate text-slate-600 text-xs" onClick={() => setActiveFolder(l.folder_name)}>
                       <Folder className="inline mr-1" size={14}/>{l.folder_name}</button>}
-                    <details className="relative ml-auto" name="lesson-tools">
+                    <details className="relative ml-auto" name="lesson-tools" onKeyDown={e => {
+                      if (e.key === 'Escape' && e.currentTarget.open) {
+                        e.stopPropagation();
+                        e.currentTarget.open = false;
+                        e.currentTarget.querySelector('summary')?.focus();
+                      }
+                    }}>
                       <summary className="tool list-none" aria-label={'Действия · '+l.title}><MoreHorizontal size={19}/></summary>
-                      <div className="lesson-options" onClick={e => { e.currentTarget.parentElement.open = false; }}>
+                      <div className="lesson-options" onClickCapture={e => {
+                        const disclosure = e.currentTarget.parentElement;
+                        disclosure.open = false;
+                        disclosure.querySelector('summary')?.focus({ preventScroll: true });
+                      }}>
                         <button onClick={() => onViewSubmissions(l)}><BarChart2/>Результаты ДЗ</button>
                         <button onClick={() => setPrintLesson(l)}><Printer/>Печать A4</button>
                         <button onClick={e => handleExportLesson(l,e)}><Download/>Скачать JSON</button>
@@ -394,9 +409,9 @@ export const LibraryView = ({
       )}
         </>}
       </section>
-      {preview && <LessonPreview lesson={preview} onClose={() => setPreview(null)}/>}
+      {preview && <DeferredView onDismiss={() => setPreview(null)}><LessonPreview lesson={preview} onClose={() => setPreview(null)}/></DeferredView>}
       {printLesson && (
-        <PrintWorksheetModal lesson={printLesson} onClose={() => setPrintLesson(null)} />
+        <DeferredView onDismiss={() => setPrintLesson(null)}><PrintWorksheetModal lesson={printLesson} onClose={() => setPrintLesson(null)}/></DeferredView>
       )}
     </div>
   );

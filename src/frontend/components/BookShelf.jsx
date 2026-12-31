@@ -5,7 +5,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CopyPlus, Play, Pencil, Upload, MoreHorizontal, Download, Trash2, RefreshCw, Search } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
-import { LessonPreview } from './LessonPreview.jsx';
+import { DeferredView, lazyView } from './ui/DeferredView.jsx';
+
+const LessonPreview = lazyView(() => import('./LessonPreview.jsx'), 'LessonPreview');
 
 const colors = ['#ffe147','#9be26a','#a684ff','#ff927c','#80dce8'];
 const manage=(action,book,items,name)=>apiFetch('/api/books/manage/'+action,{
@@ -220,6 +222,6 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onEditLesso
         </div>}
         </div>)}
     </div>
-    {preview && <LessonPreview lesson={preview} onClose={() => setPreview(null)}/>}
+    {preview && <DeferredView onDismiss={() => setPreview(null)}><LessonPreview lesson={preview} onClose={() => setPreview(null)}/></DeferredView>}
   </section>;
 }

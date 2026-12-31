@@ -4,7 +4,7 @@ import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles, Download, CheckC
 import { VisualBuilderView } from './VisualBuilderView.jsx';
 import { restoreEditorDraft, importEditorLesson } from './builder/lessonDraft.js';
 import { chooseStableLessonId, createStableLessonId, prepareBuilderSave } from './builder/builderSave.js';
-import { newDraftSlot, readDraftSlots, readDraftMaterial } from './builder/draftSlots.js';
+import { newDraftSlot, readDraftSlots, readDraftMaterial, createDraftWriteGuard } from './builder/draftSlots.js';
 import './builder/create-lesson-design.css';
 import './builder/builder-ai-design.css';
 import { compressAndUploadImage } from '../utils/youtube.js';
@@ -69,6 +69,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
   const backupKey = draftKey && draftKey + ':before-json';
   const [draft, setDraft] = useState(() => readDraftMaterial(draftKey));
   const draftIdKey=draftKey&&draftKey+':id';
+  const guardRef=useRef(null);if(!guardRef.current)guardRef.current=createDraftWriteGuard(draftKey);
   const stableId=useRef(null);
   if(!stableId.current){
     let stored=null;
@@ -87,12 +88,14 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
     if(!pending)return true;
     if(!draftKey)return false;
     try{
+      const guard=guardRef.current;
+      if(!guard.current()){if(showStatus&&mounted.current)setDraftStatus('Черновик изменён в другой вкладке или хранилище недоступно. Ваши правки остались в редакторе. Скачайте JSON или сохраните урок вручную.');return false;}
       // The backup and ID are separate from raw JSON; malformed JSON never
       // replaces the last editable canvas if backup storage fails.
-      if(pending.kind==='json'&&!localStorage.getItem(backupKey))localStorage.setItem(backupKey,JSON.stringify(pending.backup));
-      localStorage.setItem(draftIdKey,pending.id);
-      localStorage.setItem(draftKey,typeof pending.value==='string'?pending.value:JSON.stringify(pending.value));
-      if(pending.kind==='visual')localStorage.removeItem(backupKey);
+      if(pending.kind==='json'&&!localStorage.getItem(backupKey))guard.write(backupKey,JSON.stringify(pending.backup));
+      guard.write(draftIdKey,pending.id);
+      guard.write(draftKey,typeof pending.value==='string'?pending.value:JSON.stringify(pending.value));
+      if(pending.kind==='visual')guard.remove(backupKey);
       pendingDraft.current=null;
       if(showStatus&&mounted.current)setDraftStatus('Черновик сохранён на устройстве');
       return true;
@@ -111,13 +114,20 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
   useEffect(()=>{
     const flush=()=>flushDraft(false);
     const visibility=()=>{if(document.visibilityState==='hidden')flush();};
-    window.addEventListener('pagehide',flush);
+    const beforeUnload=e=>{if(!flushDraft(false)){e.preventDefault();e.returnValue='';}};
+    window.addEventListener('pagehide',flush);window.addEventListener('beforeunload',beforeUnload);
     document.addEventListener('visibilitychange',visibility);
-    return()=>{window.removeEventListener('pagehide',flush);document.removeEventListener('visibilitychange',visibility);flush();};
+    return()=>{window.removeEventListener('pagehide',flush);window.removeEventListener('beforeunload',beforeUnload);document.removeEventListener('visibilitychange',visibility);flush();};
   },[draftKey]);
   function discardDraft(resetIdentity=false) {
     clearTimeout(draftTimer.current);pendingDraft.current=null;
-    try{if(draftKey){localStorage.removeItem(draftKey);localStorage.removeItem(backupKey);localStorage.removeItem(draftIdKey);}}catch{}
+    try{if(draftKey){
+      const guard=guardRef.current;
+      if(!guard.current()){
+        if(mounted.current)setDraftStatus('Черновик изменён в другой вкладке или хранилище недоступно. Другой черновик не удалён.');return;
+      }
+      guard.remove(draftKey);guard.remove(backupKey);guard.remove(draftIdKey);
+    }}catch{if(mounted.current)setDraftStatus('Не удалось удалить локальный черновик.');return;}
     if(mounted.current){
       if(resetIdentity&&!initialLesson?.id){
         stableId.current=createStableLessonId();
@@ -158,11 +168,18 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
     if (persist) { authored.current = true; storeDraft(value); }
   }
   function restoreDraft() {
+    let raw=draft;
+    if(!guardRef.current.current()){
+      const latest=readDraftMaterial(draftKey);
+      if(latest===null||!guardRef.current.acceptLatest()){setDraftStatus('Черновик изменён в другой вкладке или недоступен. Старый снимок не заменяет новые данные.');return;}
+      raw=latest;
+      try{stableId.current=chooseStableLessonId(initialLesson?.id,localStorage.getItem(draftIdKey));}catch{}
+    }
     setDraft(null);
     setDraftStatus('Локальный черновик восстановлен');
     authored.current = true;
     try {
-      applyVisual(restoreEditorDraft(draft, stableId.current, initialLesson), false);
+      applyVisual(restoreEditorDraft(raw, stableId.current, initialLesson), false);
       setMode('visual');
     } catch (e) {
       try {
@@ -173,7 +190,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
           setBuilderSeedLesson(value);
         }
       } catch { /* The raw JSON is still recoverable. */ }
-      setJsonText(draft);
+      setJsonText(raw);
       jsonDirty.current = true;
       setJsonError('Черновик открыт в JSON. ' + e.message);
       setMode('json');
@@ -349,12 +366,17 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
     } catch (e) { if (mounted.current) setJsonError('Файл не импортирован. ' + (e.message || 'Не удалось прочитать файл.')); }
     finally { operation.current = false; if (mounted.current) setReadingFile(false); }
   }
-  function exportJson() {
-    const url = URL.createObjectURL(new Blob([jsonText], { type: 'application/json' }));
+  async function leaveEditor(){
+    if(!flushDraft()&&!await confirm({title:'Выйти без сохранения текущих правок?',message:'Локальный черновик не сохранился. Можно остаться и скачать JSON или сохранить урок вручную.',confirmText:'Выйти без сохранения',danger:true}))return;
+    onCancel();
+  }
+  function downloadDraft(text){
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     const anchor = document.createElement('a');
     anchor.href = url; anchor.download = 'lesson-draft.json'; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function exportJson(){downloadDraft(jsonText);}
   async function restoreValidJson() {
     if (!await confirm({ title: 'Вернуть последнюю версию конструктора?', message: 'Текущий текст JSON будет заменён. Можно сначала скачать черновик.', confirmText: 'Вернуть версию' })) return;
     applyVisual(latestLessonRef.current);
@@ -524,6 +546,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
       {draft!==null && <div className="creation-notice creation-draft" role="status">
         <div><strong>Есть локальный черновик</strong><p>Продолжите его или создайте {initialLesson?'другой вариант':'новый урок'}. Прежний черновик останется на этом устройстве.</p></div>
         <button type="button" className="creation-primary" onClick={restoreDraft}>Восстановить</button>
+        {draftStatus.startsWith('Черновик изменён')&&<button type="button" className="creation-secondary" onClick={()=>downloadDraft(draft)}>Скачать снимок JSON</button>}
         <button type="button" className="creation-secondary" onClick={()=>onStartNew(initialLesson?'visual':'topic_ai')}>{initialLesson?'Начать с сохранённой версии':'Новый урок'}</button>
         <button type="button" className="creation-secondary creation-draft-delete" onClick={async () => {
           if (await confirm({ title: 'Удалить локальный черновик?', message: 'Восстановить несохранённые изменения после удаления не получится.', confirmText: 'Удалить', danger: true })) discardDraft(true);
@@ -538,7 +561,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
       </details>}
       {storageUnavailable&&<p role="alert" className="creation-notice creation-error">Хранилище устройства недоступно. Прежние черновики не удалены. Скачивайте JSON или сохраняйте урок вручную.</p>}
       {(draftStatus || busy) && <div role="status" aria-live="polite" className="creation-status">
-        {busy ? <><LoaderCircle size={16} className="animate-spin" aria-hidden="true"/>{busyText}</> : <>{draftStatus.startsWith('Не удалось')?null:<CheckCircle2 size={16} aria-hidden="true"/>}{draftStatus}</>}
+        {busy ? <><LoaderCircle size={16} className="animate-spin" aria-hidden="true"/>{busyText}</> : <>{!draftStatus.startsWith('Черновик сохранён')&&!draftStatus.startsWith('Локальный черновик восстановлен')?null:<CheckCircle2 size={16} aria-hidden="true"/>}{draftStatus}</>}
       </div>}
       <fieldset disabled={busy} aria-busy={busy} className="min-w-0 space-y-4">
         <div className="creation-modes" role="group" aria-label="Способ создания урока">
@@ -621,6 +644,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
                 placeholder="например: Twenty One Pilots, Job Interview, Travel in Rome..."
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-sm font-bold text-slate-900 outline-none transition"
               />
+              {scaffoldMode&&<p className="creation-help">Если тема — конкретная книга, альбом, фильм или человек, укажите точное название, автора и тип произведения; при неоднозначности добавьте краткий контекст или исходник.</p>}
               {scaffoldMode&&<p id="scaffold-topic-limit" className={`creation-help ${scaffoldLimits.topic.over?'text-rose-700 font-semibold':''}`} aria-live="polite">
                 {scaffoldLimits.topic.chars}/200 знаков · {scaffoldLimits.topic.bytes}/400 байт UTF-8 {scaffoldLimits.topic.over?'· превышен лимит':''}
               </p>}
@@ -684,7 +708,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
           </fieldset>}
 
           {stagedMode?<ProgressiveLessonPanel run={staged} input={progressiveSource} onDurationChange={setTopicDuration}
-            onAccept={acceptStaged} onDiscard={discardStaged} onExit={onCancel}/>:<>
+            onAccept={acceptStaged} onDiscard={discardStaged} onExit={leaveEditor}/>:<>
           <div className="lego-ai-provider">
             <p className="creation-help">{topicProviderMessage} Доступность проверяется при запросе.</p>
             {topicRoute.cap!==null&&<p className="creation-help">Лимит Groq: до <b>{scaffoldMode?Math.min(850,topicRoute.cap):topicRoute.cap}</b> выходных токенов на запрос (настройка, не остаток квоты).</p>}
@@ -699,7 +723,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
           <div className="creation-actions">
             <button
               type="button"
-              onClick={onCancel}
+              onClick={leaveEditor}
               className="creation-secondary"
             >
               Отмена
@@ -829,7 +853,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
           <div className="creation-actions">
             <button
               type="button"
-              onClick={onCancel}
+              onClick={leaveEditor}
               className="creation-secondary"
             >
               Отмена
@@ -855,7 +879,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
             }
             latestLessonRef.current = l;
           }}
-          onCancel={onCancel}
+          onCancel={leaveEditor}
         />
       )}
 
@@ -880,7 +904,7 @@ const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel,
           <textarea rows="22" aria-label="JSON урока" spellCheck={false} value={jsonText}
             onChange={e => changeJson(e.target.value)}
             className="creation-json-editor w-full p-4 font-mono rounded-lg outline-none leading-relaxed" />
-          <div className="creation-actions"><button type="button" className="creation-secondary" onClick={onCancel}>Отмена</button></div>
+          <div className="creation-actions"><button type="button" className="creation-secondary" onClick={leaveEditor}>Отмена</button></div>
         </div>
       )}
       </fieldset>}
