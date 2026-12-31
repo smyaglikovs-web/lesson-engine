@@ -1,5 +1,8 @@
 import { booksApi } from './api/books.js';
 import { generateAudioWithAI } from './api/audio.js';
+import { freeAiStatus } from './api/freeInference.js';
+import { generateProgressiveLessonStage } from './api/progressiveLesson.js';
+import { generateCompactScaffold } from './api/compactScaffold.js';
 import { ensureTables } from './db/schema.js';
 import {
   getLessons,
@@ -329,9 +332,10 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
           ? `Word: "${cleanWord}"\nContext: "${contextSentence.slice(0, 250)}"`
           : `Word: "${cleanWord}"`;
 
-        const res = await runAiPipeline(env, sysPrompt, userMsg, 220, true);
+        const res = await runAiPipeline(env, sysPrompt, userMsg, 220, true, data=>typeof data?.translation==='string'&&data.translation.trim());
+        // Text selections may occur in student work; never automatically send them to hosted AI.
         if (res.data) return jsonResponse({ success: true, ...res.data });
-        return jsonResponse({ success: false, error: 'Lookup unavailable' }, 500);
+        return jsonResponse({ success:false,error:'Локальный словарь ИИ недоступен. Слово можно сохранить вручную.',code:res.code }, 503);
       }
 
       // ---------------------------------------------------------------------
@@ -347,16 +351,37 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
           return jsonResponse({ error: `Слишком много запросов. Подождите ${rateCheck.resetInSeconds} сек.` }, 429);
         }
 
+        if (path === '/api/ai/status' && method === 'GET') {
+          return jsonResponse(freeAiStatus(env));
+        }
+        if (path === '/api/ai/generate-stage' && method === 'POST') {
+          // Small text-only stage/continuation request; stop reading oversized
+          // bodies before parsing or calling any provider.
+          let payload;
+          try {
+            const reader=request.body?.getReader(), decoder=new TextDecoder();
+            if(!reader)throw Error('Missing request');
+            let size=0,raw='';
+            try {
+              while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;
+                if(size>32000){await reader.cancel();throw Error('Too large');}raw+=decoder.decode(value,{stream:true});}
+              raw+=decoder.decode();payload=JSON.parse(raw);
+            } finally {reader.releaseLock();}
+          } catch {return jsonResponse({error:'Некорректный или слишком большой запрос этапа.',code:'invalid_input'},422);}
+          const res=await generateProgressiveLessonStage(env,payload,String(userContext?.id||''));
+          return res.error?jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:['provider_not_configured','hosted_consent_required','provider_unavailable'].includes(res.code)?503:422):jsonResponse(res);
+        }
+
         if (path === '/api/ai/generate' && method === 'POST') {
           const payload = await request.json();
-          const res = await generateFullLessonWithAI(env, payload);
-          return res.error ? jsonResponse({ error: res.error }, 500) : jsonResponse(res);
+          const res = await (payload?.mode==='scaffold'?generateCompactScaffold(env,payload):generateFullLessonWithAI(env,payload));
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
 
         if (path === '/api/ai/transform-block' && method === 'POST') {
           const payload = await request.json();
           const res = await transformBlockWithAI(env, payload);
-          return res.error ? jsonResponse({ error: res.error }, 500) : jsonResponse(res);
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
 
         if (path === '/api/ai/speak' && method === 'POST') {
@@ -367,13 +392,13 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
         if (path === '/api/ai/generate-podcast' && method === 'POST') {
           const payload = await request.json();
           const res = await generatePodcastScript(env, payload);
-          return res.error ? jsonResponse({ error: res.error }, 500) : jsonResponse(res);
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
 
         if (path === '/api/ai/scan-doc' && method === 'POST') {
           const payload = await request.json();
           const res = await scanDocumentAndBuildLesson(env, payload);
-          return res.error ? jsonResponse({ error: res.error }, 500) : jsonResponse(res);
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
       }
 
