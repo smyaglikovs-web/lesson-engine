@@ -47,6 +47,16 @@ export function gapTable(lines) {
   for (let start=0; start<lines.length; start++) {
     const restored=recoverRows(lines[start]);
     if (restored) return {...restored,start,end:start+1,flat:true};
+    // Some HTML exporters keep row breaks but discard all cell separators.
+    if (lines[start+1]?.includes('][') && !lines[start].includes('[')) {
+      let end=start+1;
+      while (end<lines.length && /^[A-Z][a-z-]*\s+\d+(?:\[[^\]]*\]){2,}$/.test(lines[end])) end++;
+      if (end>start+2) {
+        const grid=recoverRows(lines.slice(start,end).join(''));
+        if (grid && grid.rows.length===end-start)
+          return {...grid,start,end,indices:grid.rows.map((_,i)=>start+i)};
+      }
+    }
     const first=tableCells(lines[start]);
     if (!first) continue;
     if (start && tableCells(lines[start-1])) continue;

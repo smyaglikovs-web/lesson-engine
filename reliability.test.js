@@ -354,3 +354,10 @@ test('owner can back up, rename, delete and restore a book without losing person
   assert.deepEqual((await call('manage/export',spec)).data,backup);
   assert.throws(()=>planBookUpdate([{...rows[0],section:'Unrelated'}],backup));
 });
+
+test('multi-line exported grids retain the original line numbers for answers',()=>{
+  const grid=gapTable(['Intro','NameAge','Guest 1[?][?]','Guest 2[?][?]','Discuss']);
+  assert.deepEqual(grid.indices,[1,2,3]);
+  assert.deepEqual(grid.rows[2],['Guest 2','[?]','[?]']);
+  assert.equal(grid.end,4);
+});
