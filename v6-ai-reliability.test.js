@@ -11,7 +11,7 @@ import {needsReview} from './src/gradingMode.js';
 import {fullA1ProviderFixture} from './test-fixtures/lego-generation-fixtures.js';
 
 const env={JWT_SECRET:'synthetic-v6-reliability-secret',GROQ_API_KEY:'synthetic-no-live-key',GROQ_FREE_MODEL:'qwen/qwen3.8-27b',AI_ENABLE_GROQ_FREE:'true',AI_GROQ_HARD_FREE_CONFIRMED:'true',AI_GROQ_ZDR_CONFIRMED:'true',GROQ_FREE_MAX_COMPLETION_TOKENS:'850',AI_ENABLE_CLOUDFLARE_FREE_FALLBACK:'true',AI_CLOUDFLARE_HARD_FREE_CONFIRMED:'true'};
-const input={mode:'scaffold',topic:'Change a meeting',level:'A1',context:'Synthetic adult practice',text:'',format:'live',durationMinutes:45,allowHosted:true};
+const input={mode:'scaffold',topic:'Change a meeting',level:'A1',context:'Synthetic adult practice; read a short email',text:'',format:'live',durationMinutes:45,allowHosted:true};
 const actual={h:['Reading: A New Time','Comprehension Check','Next Practice'],r:"Hi Anna,\n\nI am sorry. I cannot come to the meeting at 2:00 PM. I have a doctor's visit.\n\nCan we change the time? I can come at 4:00 PM. Is that okay for you?\n\nPlease let me know.\n\nThanks,\nBen",q:['What time can Ben come to the meeting?',['2:00 PM','4:00 PM','1:00 PM'],1,'I can come at 4:00 PM.']};
 const response=(value,finish_reason='stop')=>Response.json({choices:[{finish_reason,message:{content:JSON.stringify(value)}}]});
 async function request(e,body,role='teacher',actor='synthetic-reliability-owner',path='/api/ai/generate'){
