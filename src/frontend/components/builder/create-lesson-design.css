@@ -36,7 +36,8 @@
 .creation-secondary:hover:not(:disabled) { background:#ffe147; }
 .creation-upload { background:#ffe147; box-shadow:2px 2px 0 var(--ink); position:relative; }
 .creation-upload:hover { background:#ffd62c; }
-.lesson-creation button:disabled,.lesson-creation fieldset:disabled .creation-mode { cursor:wait; opacity:.58; box-shadow:none; }
+.lesson-creation button:disabled { cursor:not-allowed; opacity:.58; box-shadow:none; }
+.lesson-creation fieldset[aria-busy=true] :disabled { cursor:progress; }
 .creation-notice { display:flex; flex-wrap:wrap; align-items:center; gap:9px; color:var(--ink); padding:12px 14px; border:1px solid var(--ink); border-radius:3px; box-shadow:2px 2px 0 var(--ink); background:#fffdfa; font-size:13px; font-weight:650; }
 .creation-notice > span { flex:1 1 190px; min-width:0; overflow-wrap:anywhere; }
 .creation-draft { background:#ffe147; }
@@ -105,3 +106,12 @@
 .lesson-creation .creation-notice-close { border:1px solid #d7cdbf; border-radius:8px; }
 .lesson-creation .creation-json-editor { border:1px solid #4e4665; border-radius:11px; box-shadow:inset 0 4px 16px #090a1a46; }
 @media (max-width:680px) { .lesson-creation .creation-modes { gap:9px; } .lesson-creation .creation-mode { padding:9px; } }
+
+/* A dormant local draft is a choice, not a network wait. Mode cards stay
+   selectable; separate on-device slots can be recovered without deleting. */
+.creation-draft-delete { font-size:12px; color:#8a3531; }
+.lesson-creation .creation-draft-shelf { display:block; }
+.creation-draft-shelf summary { cursor:pointer; font-weight:750; }
+.creation-draft-shelf p { margin:7px 0; font-size:12px; font-weight:550; }
+.creation-draft-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:7px 0; border-top:1px dashed #d7cdbf; }
+.creation-draft-row > span { flex:1 1 160px; min-width:0; overflow-wrap:anywhere; }
