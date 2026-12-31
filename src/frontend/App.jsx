@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ArrowUpRight, GraduationCap, MessagesSquare, PanelsTopLeft } from 'lucide-react';
 import { TeacherHeader } from './components/TeacherHeader.jsx';
 import { StudentHeader } from './components/StudentHeader.jsx';
 import { TeacherAuthModal } from './components/TeacherAuthModal.jsx';
-import { generateVocabLesson } from './utils/vocabParser.js';
+import { createLocalVocabPracticeLesson, readVocabPracticeLesson } from './utils/vocabPractice.js';
 import { apiFetch, clearAuthTokens, getAuthToken } from './utils/api.js';
 import { roomExitTarget } from './utils/classroomMode.js';
 import { useFeedback } from './components/ui/FeedbackProvider.jsx';
@@ -16,6 +16,7 @@ const AIPromptsView = lazyView(() => import('./components/AIPromptsView.jsx'), '
 const RoomView = lazyView(() => import('./components/RoomView.jsx'), 'RoomView');
 const SubmissionsModal = lazyView(() => import('./components/SubmissionsModal.jsx'), 'SubmissionsModal');
 const VocabTrainerView = lazyView(() => import('./components/VocabTrainerView.jsx'), 'VocabTrainerView');
+const VocabPracticeView = lazyView(() => import('./components/VocabPracticeView.jsx'), 'VocabPracticeView');
 const DictionaryView = lazyView(() => import('./components/DictionaryView.jsx'), 'DictionaryView');
 const StudentDashboard = lazyView(() => import('./components/StudentDashboard.jsx'), 'StudentDashboard');
 
@@ -363,7 +364,8 @@ export default function App() {
 
   const handleLaunchTrainerFromDictionary = (wordsList) => {
     if (!wordsList || wordsList.length === 0) return;
-    const generatedLesson = generateVocabLesson('My Saved Vocabulary', 'B2', wordsList);
+    const generatedLesson = createLocalVocabPracticeLesson(wordsList);
+    if (!generatedLesson) { toast.info('Нет подходящих слов для тренировки.'); return; }
     setActiveLesson(generatedLesson);
     setRoomId(generatedLesson.id);
     setRoomMode('practice');
@@ -371,6 +373,7 @@ export default function App() {
     setIsTeacher(false);
   };
 
+  const adaptiveVocab = useMemo(() => roomMode === 'practice' ? readVocabPracticeLesson(activeLesson) : null, [roomMode, activeLesson]);
   const isMasterUser = Boolean(currentUser?.isMaster || currentUser?.role === 'admin');
   const teacherWorkspace = isTeacher && isAuthenticated && view !== 'room';
 
@@ -498,6 +501,7 @@ export default function App() {
         {view === 'vocab' && isTeacher && isAuthenticated && (
           <VocabTrainerView
             onSaveLesson={handleSaveLesson}
+            onStartLive={handleLaunchClassroom}
             onCancel={() => { fetchLessons(); setView('library'); }}
           />
         )}
@@ -513,7 +517,10 @@ export default function App() {
 
         {view === 'prompts' && isTeacher && isAuthenticated && <AIPromptsView onCreateLesson={handleCreateNew} />}
 
-        {view === 'room' && activeLesson && (
+        {view === 'room' && activeLesson && adaptiveVocab && (
+          <VocabPracticeView key={'adaptive-vocab:'+roomId} sessionKey={roomId} {...adaptiveVocab} onExit={() => exitClassroom()} />
+        )}
+        {view === 'room' && activeLesson && !adaptiveVocab && (
           <RoomView
             key={roomMode + ':' + roomId}
             mode={roomMode}

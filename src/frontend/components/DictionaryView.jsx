@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, LayoutGrid, List, RotateCw, Search, Trash2, Volume2, X, Zap } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
-import { normalizeVocabWords } from '../utils/vocabParser.js';
+import { normalizePracticeWords, MAX_VOCAB_PACK_WORDS } from '../utils/vocabPractice.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import './vocabulary-paper.css';
+import './vocab-practice-studio.css';
 
 const text = value => typeof value === 'string' ? value.trim() : '';
 
@@ -18,6 +19,8 @@ export const DictionaryView = ({ onLaunchTrainer, onBack }) => {
   const [viewMode, setViewMode] = useState('flashcards');
   const [flippedMap, setFlippedMap] = useState({});
   const [deleting, setDeleting] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const [chosenKeys, setChosenKeys] = useState([]);
   const searchRef = useRef(null);
 
   useEffect(() => {
@@ -75,7 +78,14 @@ export const DictionaryView = ({ onLaunchTrainer, onBack }) => {
     return sort === 'alphabetical' ? result.sort((a,b) => text(a.word).localeCompare(text(b.word), 'en', { sensitivity: 'base' })) : result;
   }, [words, search, translatedOnly, sort]);
 
-  const trainingWords = useMemo(() => normalizeVocabWords(filteredWords), [filteredWords]);
+  const trainingWords = useMemo(() => normalizePracticeWords(filteredWords), [filteredWords]);
+  const selectionKey = item => JSON.stringify([item.word, item.translation]);
+  const chosenWords = trainingWords.filter(item => chosenKeys.includes(selectionKey(item)));
+  const launch = () => { if (!onLaunchTrainer || !trainingWords.length) return; if (trainingWords.length > MAX_VOCAB_PACK_WORDS) { setPicking(true); setChosenKeys([]); } else onLaunchTrainer(trainingWords); };
+  function toggleTrainingWord(item) {
+    const key = selectionKey(item); const visible = chosenWords.map(selectionKey);
+    setChosenKeys(visible.includes(key) ? visible.filter(value => value !== key) : visible.length < MAX_VOCAB_PACK_WORDS ? [...visible, key] : visible);
+  }
   const clearFilters = () => { setSearch(''); setTranslatedOnly(false); searchRef.current?.focus(); };
   const filterActive = Boolean(search.trim() || translatedOnly);
 
@@ -96,10 +106,11 @@ export const DictionaryView = ({ onLaunchTrainer, onBack }) => {
           <span className="vp-tape">МОЯ КОЛЛЕКЦИЯ</span>
           <h1 id="dictionary-title">Мой словарь.</h1>
           <p>Слова с уроков: переворачивай карточки и слушай произношение.</p>
-          <button type="button" className="vp-primary vp-primary--sun" disabled={!trainingWords.length || status !== 'ready' || !onLaunchTrainer} onClick={() => onLaunchTrainer(trainingWords)}>
+          <button type="button" className="vp-primary vp-primary--sun" disabled={!trainingWords.length || status !== 'ready' || !onLaunchTrainer} onClick={launch}>
             <Zap size={19} aria-hidden="true"/> Vocab Trainer ({trainingWords.length}) <ArrowRight size={19} aria-hidden="true"/>
           </button>
-          {status === 'ready' && <p className="vp-training-note">{filterActive ? 'Найденные слова с переводом.' : 'Все слова с переводом.'} Результат личный.</p>}
+          {status === 'ready' && <p className="vp-training-note">{filterActive ? 'Найденные слова.' : 'Все слова словаря.'} Раунды по 10 слов; результат личный. Слова без перевода доступны для подходящих аудиозаданий.</p>}
+          {status === 'ready' && trainingWords.length > 0 && <button type="button" className="vs-dict-select" aria-expanded={picking} onClick={() => { setPicking(value => !value); setChosenKeys([]); }}>{picking ? 'Закрыть выбор' : 'Выбрать отдельные слова'}</button>}
         </div>
         <div className="vp-index-art" aria-hidden="true">
           <span className="vp-index-page"/>
@@ -126,6 +137,8 @@ export const DictionaryView = ({ onLaunchTrainer, onBack }) => {
         </div>
         <label className="vp-checkbox"><input type="checkbox" checked={translatedOnly} onChange={e => setTranslatedOnly(e.target.checked)}/> Только с переводом</label>
       </div>
+
+      {picking && status === 'ready' && <section className="vs-dict-picker" aria-labelledby="dictionary-practice-selection"><h2 id="dictionary-practice-selection">Соберите свой раунд</h2><p>Выберите до {MAX_VOCAB_PACK_WORDS} слов из текущего поиска или тренируйте все {trainingWords.length} по раундам. Ничего из словаря не удаляется.</p><div className="vs-dict-actions"><button type="button" className="vp-secondary" disabled={!trainingWords.length} onClick={() => setChosenKeys(trainingWords.slice(0, MAX_VOCAB_PACK_WORDS).map(selectionKey))}>Выбрать первые {Math.min(trainingWords.length, MAX_VOCAB_PACK_WORDS)}</button><button type="button" className="vp-plain" onClick={() => setChosenKeys([])}>Снять выбор</button><span role="status">Выбрано {chosenWords.length} из {MAX_VOCAB_PACK_WORDS}</span></div><div className="vs-dict-choice-list">{trainingWords.map(item => <label key={selectionKey(item)} className="vs-dict-choice"><input type="checkbox" aria-label={`Тренировать ${item.word}${item.translation ? ` — ${item.translation}` : ''}`} checked={chosenWords.some(word => selectionKey(word) === selectionKey(item))} disabled={!chosenKeys.includes(selectionKey(item)) && chosenWords.length >= MAX_VOCAB_PACK_WORDS} onChange={() => toggleTrainingWord(item)}/><span><strong>{item.word}</strong><small>{item.translation || 'Без перевода'}</small></span></label>)}</div><div className="vs-dict-actions"><button type="button" className="vp-primary" disabled={!chosenWords.length || !onLaunchTrainer} onClick={() => onLaunchTrainer(chosenWords)}>Тренировать выбранные ({chosenWords.length}) <ArrowRight size={18}/></button><button type="button" className="vp-secondary" disabled={!trainingWords.length || !onLaunchTrainer} onClick={() => onLaunchTrainer(trainingWords)}>Тренировать все {trainingWords.length} по раундам</button></div></section>}
 
       {status === 'loading' ? <div role="status" className="vp-empty">Загрузка словаря…</div>
        : status === 'error' ? <div role="alert" className="vp-empty"><div><h2>Словарь не загрузился</h2><p>Не получилось получить данные. Проверь соединение и повтори.</p></div><button type="button" className="vp-secondary" onClick={() => setAttempt(n => n + 1)}>Повторить <RotateCw size={17}/></button></div>
