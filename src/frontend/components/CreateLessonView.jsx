@@ -4,6 +4,7 @@ import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles, Download, CheckC
 import { VisualBuilderView } from './VisualBuilderView.jsx';
 import { restoreEditorDraft, importEditorLesson } from './builder/lessonDraft.js';
 import { chooseStableLessonId, createStableLessonId, prepareBuilderSave } from './builder/builderSave.js';
+import { newDraftSlot, readDraftSlots, readDraftMaterial } from './builder/draftSlots.js';
 import './builder/create-lesson-design.css';
 import './builder/builder-ai-design.css';
 import { compressAndUploadImage } from '../utils/youtube.js';
@@ -32,7 +33,32 @@ const DEFAULT_LESSON = {
   ]
 };
 
-export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCancel }) => {
+export const CreateLessonView = (props) => {
+  const {draftOwner,initialLesson}=props;
+  const root=draftOwner&&'lesson-draft:'+draftOwner+':'+(initialLesson?.id||(initialLesson?'import:'+initialLesson.title:'new'));
+  return <DraftSession key={root||'no-owner'} {...props} root={root}/>;
+};
+
+// A mounted editor has one immutable draft key (including its JSON backup
+// and progressive checkpoint). Switching slots remounts it; hooks/timers
+// cannot accidentally write the previous lesson into the new one.
+function DraftSession({root,...props}) {
+  const [inventory,setInventory]=useState(()=>readDraftSlots(root));
+  const [selection,setSelection]=useState(()=>({key:inventory.slots[0]?.key||(inventory.unavailable?newDraftSlot(root,createStableLessonId()):root),mode:null}));
+  const refresh=()=>setInventory(readDraftSlots(root));
+  useEffect(()=>{
+    const changed=e=>{if(!e.key||e.key===root||e.key.startsWith(root+':'))refresh();};
+    window.addEventListener('storage',changed);
+    return()=>window.removeEventListener('storage',changed);
+  },[root]);
+  const startNew=mode=>{refresh();setSelection({key:newDraftSlot(root,createStableLessonId()),mode});};
+  const open=key=>{refresh();setSelection({key,mode:null});};
+  return <CreateLessonEditor key={selection.key||'unsaved'} {...props} draftKey={selection.key}
+    initialMode={selection.mode} otherDrafts={inventory.slots.filter(slot=>slot.key!==selection.key)}
+    storageUnavailable={inventory.unavailable} onStartNew={startNew} onOpenDraft={open} onDraftChange={refresh}/>;
+}
+
+const CreateLessonEditor = ({ draftOwner, initialLesson, onSaveLesson, onCancel, draftKey, initialMode, otherDrafts, storageUnavailable, onStartNew, onOpenDraft, onDraftChange }) => {
   const { toast, confirm } = useFeedback();
   const mounted = useRef(true);
   const operation = useRef(false);
@@ -40,16 +66,13 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const jsonDirty = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  const draftKey = draftOwner && 'lesson-draft:' + draftOwner + ':' + (initialLesson?.id || (initialLesson ? 'import:' + initialLesson.title : 'new'));
   const backupKey = draftKey && draftKey + ':before-json';
-  const [draft, setDraft] = useState(() => {
-    try { return draftKey && localStorage.getItem(draftKey); } catch { return null; }
-  });
+  const [draft, setDraft] = useState(() => readDraftMaterial(draftKey));
   const draftIdKey=draftKey&&draftKey+':id';
   const stableId=useRef(null);
   if(!stableId.current){
     let stored=null;
-    try{if(draft&&draftIdKey)stored=localStorage.getItem(draftIdKey);}catch{}
+    try{if(draft!==null&&draftIdKey)stored=localStorage.getItem(draftIdKey);}catch{}
     stableId.current=chooseStableLessonId(initialLesson?.id,stored);
   }
   const pendingDraft=useRef(null);
@@ -61,7 +84,8 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   function flushDraft(showStatus=true) {
     clearTimeout(draftTimer.current);draftTimer.current=null;
     const pending=pendingDraft.current;
-    if(!pending||!draftKey)return;
+    if(!pending)return true;
+    if(!draftKey)return false;
     try{
       // The backup and ID are separate from raw JSON; malformed JSON never
       // replaces the last editable canvas if backup storage fails.
@@ -71,12 +95,14 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       if(pending.kind==='visual')localStorage.removeItem(backupKey);
       pendingDraft.current=null;
       if(showStatus&&mounted.current)setDraftStatus('Черновик сохранён на устройстве');
+      return true;
     }catch{
       if(showStatus&&mounted.current)setDraftStatus('Не удалось сохранить черновик. Скачайте JSON или сохраните урок вручную.');
+      return false;
     }
   }
   function storeDraft(value,kind='visual') {
-    if(!draftKey||draft||!mounted.current)return;
+    if(!draftKey||draft!==null||!mounted.current)return;
     pendingDraft.current={value,kind,id:stableId.current,backup:kind==='json'?latestLessonRef.current:null};
     clearTimeout(draftTimer.current);
     setDraftStatus('Сохраняем локальный черновик…');
@@ -97,7 +123,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         stableId.current=createStableLessonId();
         applyVisual({...initialLesson||DEFAULT_LESSON,id:stableId.current},false);
       }
-      setDraft(null);setDraftStatus('');
+      setDraft(null);setDraftStatus('');onDraftChange();
     }
   }
   async function saveLesson(value) {
@@ -117,7 +143,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   }
   function parseEditor(text) { return importEditorLesson(text, stableId.current, initialLesson); }
   const startingLesson = {...initialLesson||DEFAULT_LESSON,id:stableId.current};
-  const [mode, setMode] = useState(initialLesson ? 'visual' : 'topic_ai');
+  const [mode, setMode] = useState(initialMode||(initialLesson ? 'visual' : 'topic_ai'));
   const [builderSeedLesson, setBuilderSeedLesson] = useState(startingLesson);
   const latestLessonRef = useRef(startingLesson);
   const [jsonText, setJsonText] = useState(JSON.stringify(startingLesson, null, 2));
@@ -208,7 +234,9 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const busyText = saving ? 'Сохраняем урок…' : generating ? 'Создаём урок по теме…' : scanningDoc ? 'Готовим черновик материала…' : 'Читаем файл…';
 
   const handleModeSwitch = (nextMode) => {
-    if (operation.current || stagedActive || mode === nextMode) return;
+    if (operation.current || stagedActive) return;
+    if (draft!==null){onStartNew(nextMode);return;}
+    if (mode === nextMode) return;
     flushDraft();
     if (mode === 'visual') setBuilderSeedLesson(latestLessonRef.current);
     if (mode === 'json' && jsonDirty.current) {
@@ -228,6 +256,21 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     setErrorMsg('');resetTopicConsent();setScanHosted(false);
     setMode(nextMode);
   };
+  async function openOtherDraft(key){
+    if(operation.current||stagedActive||busy)return;
+    // The current slot remains exactly where it is. Never leave failed
+    // in-memory autosave or an unpersisted progressive checkpoint behind.
+    if(!flushDraft()){
+      setErrorMsg('Текущий черновик не сохранён на устройстве. Скачайте JSON или сохраните урок, прежде чем открывать другой.');return;
+    }
+    if(staged.job){
+      try{if(JSON.stringify(staged.job)!==localStorage.getItem(draftKey+':progressive-v1'))throw Error();}
+      catch{setErrorMsg('Этапы ещё не сохранены на устройстве. Не закрывайте их.');return;}
+    }
+    if((scaffoldProposal||topicInput||topicContext||optionalSourceText||docText||docImages.length)&&
+      !await confirm({title:'Открыть другой черновик?',message:'Сохранённые блоки останутся на устройстве. Несохранённые поля темы, исходника и AI-предпросмотра будут закрыты.',confirmText:'Открыть черновик'}))return;
+    if(mounted.current&&!operation.current&&flushDraft())onOpenDraft(key);
+  }
   async function allowReplacement() {
     return !authored.current || await confirm({
       title: 'Заменить текущий черновик?',
@@ -478,21 +521,30 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         <div><span className="creation-kicker">Paper Studio / Уроки</span><h2>{initialLesson ? 'Редактирование урока' : 'Создание урока'}</h2></div>
         <span className="creation-mode-note">Выберите способ работы</span>
       </div>
-      {draft && <div className="creation-notice creation-draft" role="status">
-        <div><strong>Есть локальный черновик</strong><p>Восстановите его, чтобы продолжить, или начните заново.</p></div>
+      {draft!==null && <div className="creation-notice creation-draft" role="status">
+        <div><strong>Есть локальный черновик</strong><p>Продолжите его или создайте {initialLesson?'другой вариант':'новый урок'}. Прежний черновик останется на этом устройстве.</p></div>
         <button type="button" className="creation-primary" onClick={restoreDraft}>Восстановить</button>
-        <button type="button" className="creation-secondary" onClick={async () => {
+        <button type="button" className="creation-secondary" onClick={()=>onStartNew(initialLesson?'visual':'topic_ai')}>{initialLesson?'Начать с сохранённой версии':'Новый урок'}</button>
+        <button type="button" className="creation-secondary creation-draft-delete" onClick={async () => {
           if (await confirm({ title: 'Удалить локальный черновик?', message: 'Восстановить несохранённые изменения после удаления не получится.', confirmText: 'Удалить', danger: true })) discardDraft(true);
         }}>Удалить черновик</button>
       </div>}
+      {otherDrafts.length>0&&<details className="creation-notice creation-draft-shelf">
+        <summary>Другие локальные черновики ({otherDrafts.length})</summary>
+        <p>Они сохранены на этом устройстве; их можно открыть позже.</p>
+        {otherDrafts.map(slot=><div className="creation-draft-row" key={slot.key}>
+          <span>{slot.title}</span><button type="button" className="creation-secondary" disabled={busy||stagedActive} onClick={()=>openOtherDraft(slot.key)}>Открыть черновик</button>
+        </div>)}
+      </details>}
+      {storageUnavailable&&<p role="alert" className="creation-notice creation-error">Хранилище устройства недоступно. Прежние черновики не удалены. Скачивайте JSON или сохраняйте урок вручную.</p>}
       {(draftStatus || busy) && <div role="status" aria-live="polite" className="creation-status">
-        {busy ? <><LoaderCircle size={16} className="animate-spin" aria-hidden="true"/>{busyText}</> : <><CheckCircle2 size={16} aria-hidden="true"/>{draftStatus}</>}
+        {busy ? <><LoaderCircle size={16} className="animate-spin" aria-hidden="true"/>{busyText}</> : <>{draftStatus.startsWith('Не удалось')?null:<CheckCircle2 size={16} aria-hidden="true"/>}{draftStatus}</>}
       </div>}
-      <fieldset disabled={!!draft || busy} aria-busy={busy} className="min-w-0 space-y-4">
+      <fieldset disabled={busy} aria-busy={busy} className="min-w-0 space-y-4">
         <div className="creation-modes" role="group" aria-label="Способ создания урока">
           {tabs.map(tab => {
             const Icon = tab.icon;
-            const active = mode === tab.id;
+            const active = draft===null&&mode === tab.id;
             return <button key={tab.id} type="button" data-tone={tab.tone} aria-label={tab.label} aria-pressed={active}
               disabled={stagedActive&&mode!==tab.id} onClick={() => handleModeSwitch(tab.id)} className="creation-mode">
               <span className="creation-mode-icon"><Icon size={20} aria-hidden="true"/></span>
@@ -501,7 +553,9 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </button>;
           })}
         </div>
-
+      </fieldset>
+      {draft!==null&&errorMsg&&<p role="alert" className="creation-notice creation-error">{errorMsg}</p>}
+      {draft===null&&<fieldset disabled={busy} aria-busy={busy} className="min-w-0 space-y-4">
       {builderSeedLesson?.pages && layoutWarnings(builderSeedLesson).length>0 && (
         <p role="status" className="p-3 text-sm text-amber-900 bg-amber-50 rounded-xl">
           Не удалось определить границы таблицы. Сохранён исходный текст. Проверьте страницу и блок · {layoutWarnings(builderSeedLesson).join(', ')}
@@ -829,7 +883,8 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           <div className="creation-actions"><button type="button" className="creation-secondary" onClick={onCancel}>Отмена</button></div>
         </div>
       )}
-      </fieldset>
+      </fieldset>}
+      {draft!==null&&<p className="creation-help">Выберите любой из четырёх способов выше, чтобы начать новый материал без удаления черновика.</p>}
     </div>
   );
 };
