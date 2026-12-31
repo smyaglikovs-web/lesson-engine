@@ -92,9 +92,19 @@ export async function booksApi(db, request, path, owner, master, respond) {
   }
   const match = path.match(/^\/api\/books\/([a-z0-9-]+)(\/copy)?$/);
   if (!match || request.method !== (match[2] ? 'POST' : 'GET')) return respond({error:'Нет маршрута'},404);
-  const source = await db.prepare('SELECT data FROM book_lessons WHERE id=?').bind(match[1]).first();
+  const source = await db.prepare('SELECT data,title,level,book,section FROM book_lessons WHERE id=?').bind(match[1]).first();
   if (!source) return respond({error:'Урок не найден'},404);
-  const lesson = JSON.parse(source.data);
+  const stored = JSON.parse(source.data);
+  // Early/imported book rows may keep metadata only in the catalog columns.
+  // Complete missing values in the read/copy result, never in the stored
+  // chapter. In particular, retain any explicitly authored metadata.
+  const lesson = {
+    ...stored,
+    title: stored.title ?? source.title,
+    level: stored.level ?? source.level,
+    topic: stored.topic ?? source.section,
+    folder_name: stored.folder_name ?? (source.book + ' / ' + source.section),
+  };
   if (!match[2]) return respond(lesson);
 
   // The unique index also protects against simultaneous clicks in different tabs.

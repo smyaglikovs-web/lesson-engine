@@ -130,7 +130,10 @@ export function prepareBlock(input) {
   } else if (type === 'spinning_wheel') requireValue(strings(b.items),'Нет вариантов для колеса');
   else if (['image','audio','video','link'].includes(type)) {
     const urls=[b.url,...array(b.images).map(i=>i?.url || i),...array(b.tracks).map(i=>i?.audioUrl)].filter(Boolean);
-    requireValue(urls.length && urls.every(u=>hasText(u) && /^(https?:\/\/|\/api\/|data:(image|audio)\/)/i.test(u)), 'Проверьте ссылку на материал');
+    // Explicit, text-backed device voice is a valid audio option without
+    // a fabricated URL. Ordinary/legacy audio still uses the old URL check.
+    if(type==='audio'&&b.mode==='device_voice'&&!urls.length)requireValue(hasText(b.transcript),'Введите текст для локального голоса');
+    else requireValue(urls.length && urls.every(u=>hasText(u) && /^(https?:\/\/|\/api\/|data:(image|audio)\/)/i.test(u)), 'Проверьте ссылку на материал');
   }
   return b;
 }

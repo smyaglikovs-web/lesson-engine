@@ -9,6 +9,7 @@ import { generatePodcastScript } from './src/api/ai.js';
 import { createAnswerQueue } from './src/frontend/utils/answerQueue.js';
 import worker from './src/worker.js';
 
+const hardFree={AI_ENABLE_CLOUDFLARE_FREE_FALLBACK:'true',AI_CLOUDFLARE_HARD_FREE_CONFIRMED:'true'};
 const db = new DatabaseSync(':memory:');
 const DB = {
   prepare(sql) {
@@ -66,14 +67,14 @@ test('open questions stay ungraded, multiple choice still scores', async () => {
 
 test('script generation never claims to have synthesized speech', async () => {
   const AI = { run: async () => ({ response: [1,2,3].map(n => '[PART ' + n + '] A paragraph about travel by train.').join('\n') }) };
-  const script = await generatePodcastScript({ AI }, { topic: 'Travel' });
+  const script = await generatePodcastScript({ ...hardFree,AI }, { topic: 'Travel',allowHosted:true });
   assert.equal(script.parts.length, 3);
   assert.equal(script.audioUrl, undefined);
 });
 
 test('invalid speech on both providers returns an error', async () => {
   const AI = { run: async () => new Uint8Array(300) };
-  const result = await generateAudioWithAI({ DB, AI }, { text: 'Hello' });
+  const result = await generateAudioWithAI({ ...hardFree,DB,AI }, { text: 'Hello',allowHosted:true });
   assert.ok(result.error);
   assert.ok(!result.success);
 });
@@ -88,7 +89,7 @@ test('fallback, multi-chunk MP3 storage and range playback', async () => {
     if (model.endsWith('2-en')) throw new Error('test failure');
     return new Response(bytes).body;
   } };
-  const result = await generateAudioWithAI({ DB, AI }, { text: 'Hello' });
+  const result = await generateAudioWithAI({ ...hardFree,DB,AI }, { text: 'Hello',allowHosted:true });
   assert.deepEqual(calls, ['@cf/deepgram/aura-2-en', '@cf/deepgram/aura-1']);
   const url = 'https://example.test' + result.audioUrl;
   const response = await worker.fetch(new Request(url), env);
@@ -235,7 +236,7 @@ test('AI retries wrong type and incomplete data, then accepts OpenAI-style Worke
     if(calls.length===2)return {response:'{"blocks":[]}'};
     return {choices:[{message:{content:'{"blocks":[{"type":"text","text":"Short."}]}'}}]};
   }};
-  const result=await transformBlockWithAI({AI},{actions:['revise'],sourceBlock:{type:'text',text:'Longer.'},instruction:'Shorter'});
+  const result=await transformBlockWithAI({...hardFree,AI},{actions:['revise'],sourceBlock:{type:'text',text:'Longer.'},instruction:'Shorter',allowHosted:true});
   assert.match(calls[0],/qwen/);
   assert.match(calls[1],/gemma/);
   assert.equal(result.isFallback,true);
@@ -244,7 +245,7 @@ test('AI retries wrong type and incomplete data, then accepts OpenAI-style Worke
 test('AI quota stops same-provider retries and never returns secrets',async()=>{
   let count=0;
   const AI={run:async()=>{count++;throw Error('3036 daily free allocation private-detail')}};
-  const result=await runAiPipeline({AI},'system','input');
+  const result=await runAiPipeline({...hardFree,AI},'system','input',2600,true,Boolean,{allowHosted:true});
   assert.equal(count,1);
   assert.equal(result.data,null);
   assert.doesNotMatch(result.error,/private-detail/);

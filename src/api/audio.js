@@ -1,4 +1,5 @@
 import { inferenceMode, privateRequest } from './privateInference.js';
+import { cloudflareFreeEnabled, localAiStatus } from './freeInference.js';
 import { ensureTables } from '../db/schema.js';
 
 async function readMp3(result) {
@@ -31,21 +32,20 @@ async function synthesize(ai, model, text, speaker) {
   }
 }
 
-export async function generateAudioWithAI(env, { text, speaker }) {
+export async function generateAudioWithAI(env, { text, speaker, allowHosted = false }) {
   if (typeof text !== 'string' || !text.trim() || text.length > 1800) {
     return { error: 'Длина одной части должна быть от 1 до 1800 символов.' };
   }
   const mode = inferenceMode(env);
   if (!env.DB) return { error: 'Для сохранения записи нужна база D1.' };
   if (mode === 'disabled') return { error: 'Неверный режим ИИ. Проверьте конфигурацию сервера.' };
-  if (mode === 'hosted' && !env.AI) return { error: 'Для озвучки нужен Workers AI или частный голосовой сервер.' };
+  const local = localAiStatus(env).tts;
+  const cloud = mode !== 'private' && allowHosted === true && cloudflareFreeEnabled(env);
+  if(!local && !cloud)return {error:mode==='private'?'Частная озвучка не настроена. Сценарий можно сохранить без записи.':'Нет настроенной бесплатной озвучки. Внешняя озвучка требует разрешения и жёсткого бесплатного лимита; можно вставить готовую аудиозапись.',code:'provider_not_configured'};
   const voice = ['luna', 'orion', 'asteria'].includes(speaker) ? speaker : 'luna';
   let audio;
   let engine;
-  if (mode === 'private') {
-    if (!env.PRIVATE_TTS_BASE_URL || !env.PRIVATE_TTS_MODEL) {
-      return { error: 'Частная озвучка не настроена. Сценарий можно сохранить без записи.' };
-    }
+  if (local) {
     const presets = {
       luna: env.PRIVATE_TTS_VOICE_1 || 'af_heart',
       orion: env.PRIVATE_TTS_VOICE_2 || 'am_adam',
@@ -54,10 +54,11 @@ export async function generateAudioWithAI(env, { text, speaker }) {
     try {
       audio = await privateRequest(env, 'speech', {
         model: env.PRIVATE_TTS_MODEL, input: text.trim(), voice: presets[voice], response_format: 'mp3'
-      }, readMp3);
+      }, readMp3, 22000);
       engine = 'private-tts';
-    } catch { return { error: 'Частная озвучка недоступна. Сценарий сохранён в редакторе; внешние сервисы не вызывались.' }; }
-  } else for (const [model, name] of [['aura-2-en', voice], ['aura-1', 'asteria']]) {
+    } catch { /* No external fallback without explicit consent and hard-free gate. */ }
+  }
+  if(!audio && cloud) for (const [model, name] of [['aura-2-en', voice], ['aura-1', 'asteria']]) {
     try {
       audio = await synthesize(env.AI, '@cf/deepgram/' + model, text.trim(), name);
       engine = model;
@@ -67,7 +68,7 @@ export async function generateAudioWithAI(env, { text, speaker }) {
       if (/3036|daily free allocation/i.test(error?.message || '')) break;
     }
   }
-  if (!audio) return { error: 'Озвучка недоступна. Сценарий сохранён в редакторе. Повторите попытку позже.' };
+  if (!audio) return { error: 'Бесплатная озвучка недоступна. Сценарий сохранён в редакторе. Платная озвучка не вызывалась.',code:'provider_unavailable' };
   await ensureTables(env);
   const id = crypto.randomUUID();
   const writes = [];
@@ -79,5 +80,5 @@ export async function generateAudioWithAI(env, { text, speaker }) {
       .bind(id, writes.length, 'audio/mpeg', data));
   }
   await env.DB.batch(writes);
-  return { success: true, audioUrl: '/api/audio/' + id, engine };
+  return { success: true, audioUrl: '/api/audio/' + id, engine, provider:engine==='private-tts'?'private':'cloudflare' };
 }

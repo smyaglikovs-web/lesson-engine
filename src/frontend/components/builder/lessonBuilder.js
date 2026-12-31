@@ -175,3 +175,22 @@ export function createDefaultBlock(rawType) {
 
   return newBlock;
 }
+
+// Empty editable counterparts of the teaching examples. They deliberately have
+// no guessed answers. The save preflight asks teachers to complete them.
+export function createEmptyBlock(rawType) {
+  const b=createDefaultBlock(rawType);
+  const fields={
+    heading:{text:''},text:{text:''},grammar_card:{title:'',formula:'',explanation:'',examples:[]},
+    teacher_notes:{aim:'',speech:''},image:{url:'',caption:'',images:[]},audio:{title:'',url:'',transcript:'',tracks:[]},
+    video:{title:'',url:'',transcript:''},link:{title:'',url:'',description:''},
+    flashcards:{title:'',cards:[{front:'',back:'',example:''}]},
+    multiple_choice:{question:'',options:rawType==='true_false'?['True','False']:['',''],correct:null,explanation:''},
+    matching:{instruction:'',pairs:[{left:'',right:''}]},inline_select:{instruction:'',text:''},
+    gap_fill:{instruction:'',text:'',answers:[]},gap_fill_bank:{instruction:'',text:'',distractors:[]},
+    sentence_reorder:{instruction:'',sentence:'',sentences:['']},categorization:{instruction:'',categories:['',''],items:[{id:'it-'+crypto.randomUUID(),text:'',categoryIndex:0}]},
+    spinning_wheel:{title:'',instruction:'',items:[]},open_input:{prompt:'',placeholder:''}
+  };
+  if(rawType==='table')return {...b,instruction:'',text:'| Item | Answer |\n| 1 | [?] |',answers:[]};
+  return {...b,...fields[b.type]};
+}
