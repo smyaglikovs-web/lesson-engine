@@ -27,12 +27,11 @@ function decodeJsonBase64Url(b64url) {
 }
 
 export function getJwtSecret(env) {
-  if (env?.JWT_SECRET && env.JWT_SECRET.trim().length >= 16) {
-    return env.JWT_SECRET.trim();
-  }
-  // Fallback only so existing deployments don't crash before JWT_SECRET is configured
-  console.warn('[SECURITY WARNING] JWT_SECRET env var is missing. Set a strong JWT_SECRET in Cloudflare.');
-  return 'change-me-in-cloudflare-dashboard-jwt-secret';
+  const secret=typeof env?.JWT_SECRET==='string'?env.JWT_SECRET.trim():'';
+  // Public source must never supply an install-wide signing secret. An
+  // unconfigured deployment still serves public lesson/guest routes, but
+  // cannot issue or accept account/teacher authorization tokens.
+  return secret.length>=16?secret:null;
 }
 
 async function getCryptoKey(secret) {
@@ -174,14 +173,17 @@ export function getBearerToken(request) {
 
 export async function getAuthenticatedUser(request, env) {
   const token = getBearerToken(request);
-  if (!token) return null;
-  const result = await verifyJWT(token, getJwtSecret(env));
+  const secret=getJwtSecret(env);
+  if (!token||!secret) return null;
+  const result = await verifyJWT(token, secret);
   return result.valid ? result.payload : null;
 }
 
 export async function authenticateTeacher(env, passwordInput) {
-  const cleanInput = (passwordInput || '').trim();
-  const expectedPass = (env.TEACHER_PASSWORD || '').trim();
+  const secret=getJwtSecret(env);
+  if(!secret)return {success:false,error:'Вход преподавателя не настроен на сервере.',code:'auth_unavailable'};
+  const cleanInput = typeof passwordInput==='string'?passwordInput.trim():'';
+  const expectedPass = typeof env.TEACHER_PASSWORD==='string'?env.TEACHER_PASSWORD.trim():'';
 
   if (!expectedPass) {
     return { success: false, error: 'TEACHER_PASSWORD is not configured on the server' };
@@ -194,7 +196,7 @@ export async function authenticateTeacher(env, passwordInput) {
       isMaster: true,
       name: 'Владелец (Master)'
     };
-    const token = await signJWT(masterUser, getJwtSecret(env));
+    const token = await signJWT(masterUser, secret);
     return { success: true, token, user: masterUser };
   }
 
