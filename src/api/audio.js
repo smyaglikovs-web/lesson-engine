@@ -1,3 +1,4 @@
+import { inferenceMode, privateRequest } from './privateInference.js';
 import { ensureTables } from '../db/schema.js';
 
 async function readMp3(result) {
@@ -34,17 +35,36 @@ export async function generateAudioWithAI(env, { text, speaker }) {
   if (typeof text !== 'string' || !text.trim() || text.length > 1800) {
     return { error: 'Длина одной части должна быть от 1 до 1800 символов.' };
   }
-  if (!env.AI || !env.DB) return { error: 'Для озвучки нужны Workers AI и база D1.' };
+  const mode = inferenceMode(env);
+  if (!env.DB) return { error: 'Для сохранения записи нужна база D1.' };
+  if (mode === 'disabled') return { error: 'Неверный режим ИИ. Проверьте конфигурацию сервера.' };
+  if (mode === 'hosted' && !env.AI) return { error: 'Для озвучки нужен Workers AI или частный голосовой сервер.' };
   const voice = ['luna', 'orion', 'asteria'].includes(speaker) ? speaker : 'luna';
   let audio;
   let engine;
-  for (const [model, name] of [['aura-2-en', voice], ['aura-1', 'asteria']]) {
+  if (mode === 'private') {
+    if (!env.PRIVATE_TTS_BASE_URL || !env.PRIVATE_TTS_MODEL) {
+      return { error: 'Частная озвучка не настроена. Сценарий можно сохранить без записи.' };
+    }
+    const presets = {
+      luna: env.PRIVATE_TTS_VOICE_1 || 'af_heart',
+      orion: env.PRIVATE_TTS_VOICE_2 || 'am_adam',
+      asteria: env.PRIVATE_TTS_VOICE_3 || 'bf_emma'
+    };
+    try {
+      audio = await privateRequest(env, 'speech', {
+        model: env.PRIVATE_TTS_MODEL, input: text.trim(), voice: presets[voice], response_format: 'mp3'
+      }, readMp3);
+      engine = 'private-tts';
+    } catch { return { error: 'Частная озвучка недоступна. Сценарий сохранён в редакторе; внешние сервисы не вызывались.' }; }
+  } else for (const [model, name] of [['aura-2-en', voice], ['aura-1', 'asteria']]) {
     try {
       audio = await synthesize(env.AI, '@cf/deepgram/' + model, text.trim(), name);
       engine = model;
       break;
     } catch (error) {
-      console.warn('Audio generation failed', model, error.message);
+      console.warn('Audio generation failed:', model);
+      if (/3036|daily free allocation/i.test(error?.message || '')) break;
     }
   }
   if (!audio) return { error: 'Озвучка недоступна. Сценарий сохранён в редакторе. Повторите попытку позже.' };
