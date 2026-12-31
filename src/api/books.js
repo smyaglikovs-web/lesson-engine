@@ -76,6 +76,11 @@ export async function booksApi(db, request, path, owner, master, respond) {
       statements = rows.map(row => {
         const {id,book,level,unit,section,pos,title,before} = row;
         const data = bookData({...row,pages:prepareLesson(row).pages});
+        // D1 hard row size limit also applies to catalog chapter imports.
+        // Unlike new personal lessons, keep old backup chapters above 1.8 MB
+        // importable when they still fit the actual 2 MB row ceiling.
+        const size=new TextEncoder().encode(data+id+book+level+section+title).length;
+        if(size>2000000)throw Error('Глава учебника превышает предел базы данных (2 МБ). Разделите эту главу; подборка не изменена.');
         if (before) {
           if (!valid(before) || before.id !== id) throw Error('Неверная исходная версия');
           // Compare and update in one statement. Personal copies live in another table.
