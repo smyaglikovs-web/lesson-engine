@@ -327,33 +327,21 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
   const { toast, prompt } = useFeedback();
   const [promptInput, setPromptInput] = useState('');
   const [imageStyle, setImageStyle] = useState('cinematic, photorealistic, 4k, natural lighting');
-  const [generatingAiImg, setGeneratingAiImg] = useState(false);
+
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  const images = Array.isArray(block.images) ? block.images : (block.url ? [{ url: block.url, caption: block.caption || '' }] : []);
+  const images = Array.isArray(block.images) ? block.images.map(image=>typeof image==='string'?{url:image,caption:''}:image) : (block.url ? [{ url: block.url, caption: block.caption || '' }] : []);
 
   const updateImg = (idx, field, val) => {
     const updated = images.map((img, i) => i === idx ? { ...img, [field]: val } : img);
     onChange({ ...block, images: updated, url: updated[0]?.url || '' });
   };
 
-  const handleGenerateAiImage = () => {
-    if (!promptInput.trim()) {
-      toast.info('Опишите картинку, которую нужно сгенерировать');
-      return;
-    }
-    setGeneratingAiImg(true);
-
-    const cleanInput = promptInput.trim().slice(0, 160);
-    const fullPrompt = `${cleanInput}, ${imageStyle}`;
-    const randomSeed = Math.floor(Math.random() * 1000000);
-    const generatedUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=800&height=500&nologo=true&seed=${randomSeed}`;
-
-    const updated = [{ url: generatedUrl, caption: cleanInput }];
-    onChange({ ...block, images: updated, url: generatedUrl, caption: cleanInput });
-    toast.success('Изображение создаётся...');
-
-    setTimeout(() => setGeneratingAiImg(false), 2000);
+  // The legacy hosted image endpoint is not verified for free/private use.
+  // Existing lesson URLs still render; creating a new image remains manual.
+  const copyImagePrompt=async()=>{
+    try{await navigator.clipboard.writeText([promptInput.trim(),imageStyle].filter(Boolean).join(', '));toast.success('Промпт скопирован');}
+    catch{toast.info('Скопируйте текст промпта вручную.');}
   };
 
   const handleAutoSuggestPrompt = () => {
@@ -412,6 +400,7 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
   return (
     <div className="space-y-4">
       <div className="bg-gradient-to-r from-indigo-50/80 via-purple-50/60 to-pink-50/60 p-4 rounded-2xl border border-indigo-100 space-y-3 shadow-2xs">
+        <p className="text-xs text-slate-600 leading-relaxed">Автогенерация внешних изображений временно недоступна: бесплатность и хранение данных сервиса не подтверждены. Промпт можно копировать локально; загрузите свою картинку или вставьте готовую ссылку. Старые изображения остаются без изменений.</p>
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xl">🎨</span>
@@ -450,11 +439,11 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
 
           <button
             type="button"
-            disabled={generatingAiImg || !promptInput.trim()}
-            onClick={handleGenerateAiImage}
+            disabled={!promptInput.trim()}
+            onClick={copyImagePrompt}
             className="px-5 py-2.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white font-extrabold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
           >
-            {generatingAiImg ? '⌛ Painting...' : '🎨 Generate Image'}
+            Скопировать промпт
           </button>
         </div>
       </div>
