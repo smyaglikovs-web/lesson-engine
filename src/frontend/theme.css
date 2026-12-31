@@ -80,45 +80,18 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #4f46e5; outlin
 .book-cover::before { content: ''; position: absolute; width: 9rem; height: 9rem; right:-3rem; top:-5rem; border-radius: 50%; border: 1rem solid #ffffff20; box-shadow: 0 0 0 1rem #ffffff12; }
 
 /* The studio motif pairs printed language cards with ink, paper and highlighter. */
-.studio-brand { inline-size:2.4rem; block-size:2.4rem; flex:none; display:grid; place-items:center; background:#39347d; color:#fff; border-radius:.8rem .8rem .8rem .25rem; box-shadow:inset 0 -3px #201d51; }
 .studio-skip { position:fixed; z-index:100; top:.4rem; left:.5rem; transform:translateY(-180%); background:white; color:#322575; padding:.7rem 1rem; border-radius:.7rem; font-weight:700; }
 .studio-skip:focus { transform:none; }
 #lesson-content { scroll-margin-block-start:4.7rem; }
 #lesson-content:focus { outline:none; }
 .studio-hero { position:relative; isolation:isolate; display:grid; align-items:center; overflow:hidden; min-width:0; border-radius:1.55rem; padding:clamp(1.35rem,3.8vw,2.7rem); background:#342d74; color:white; }
-.studio-hero--library { background:linear-gradient(112deg,#302960 0%,#3b347e 70%,#514898); }
-.studio-hero--student { background:linear-gradient(116deg,#172e4a,#24465b); }
-.studio-hero--student::after { content:''; pointer-events:none; position:absolute; z-index:-1; bottom:-5rem; right:-8.5rem; width:15rem; height:15rem; border:1.3rem solid #a7f3d01c; border-radius:50%; box-shadow:0 0 0 1.1rem #a7f3d00b; }
-.studio-hero__copy { position:relative; z-index:1; min-width:0; }
-.studio-eyebrow,.studio-kicker,.studio-live-label { font-size:.72rem; font-weight:750; letter-spacing:.075em; text-transform:uppercase; }
+.studio-eyebrow,.studio-kicker { font-size:.72rem; font-weight:750; letter-spacing:.075em; text-transform:uppercase; }
 .studio-eyebrow { color:#eeeaff; display:flex; align-items:center; gap:.5rem; }
 .studio-eyebrow > span { width:1.45rem; height:.24rem; background:#e9df78; border-radius:1em; }
 .studio-hero h1 { margin:.6rem 0 .45rem; font-size:clamp(1.8rem,4vw,3rem); line-height:1.1; font-weight:780; letter-spacing:-.043em; overflow-wrap:anywhere; }
 .studio-lead { max-width:32rem; font-size:clamp(.88rem,1.4vw,1rem); line-height:1.55; color:#ececf6; }
 .studio-actions { display:flex; flex-wrap:wrap; gap:.55rem; margin-top:1.3rem; }
-.studio-action { display:inline-flex; align-items:center; justify-content:center; gap:.45rem; padding:.6rem 1rem; min-height:2.75rem; background:#ebe79a; color:#242342; border:1px solid transparent; border-radius:.77rem; font-weight:750; font-size:.875rem; }
-.studio-action:hover { background:#fff6a7; }
-.studio-action--quiet { background:transparent; color:white; border-color:#ffffff64; }
-.studio-action--quiet:hover { background:#ffffff19; }
-.studio-action:focus-visible { outline-color:white; }
-.studio-print { display:none; }
-@media (min-width:44rem) {
-  .studio-hero--library { grid-template-columns:minmax(0,1fr) 12.5rem; column-gap:1rem; }
-  .studio-print { position:relative; display:block; height:8.75rem; justify-self:end; width:12.5rem; pointer-events:none; }
-  .studio-print span { position:absolute; display:grid; place-items:center; width:7.6rem; height:6rem; border-radius:1.15rem 1.15rem 1.15rem .22rem; background:#c5eadc; color:#234a47; font-family:Georgia,serif; font-size:3.3rem; font-style:italic; box-shadow:0 .25rem .1rem #1c17342c; }
-  .studio-print span:first-child { left:.45rem; top:.35rem; transform:rotate(-12deg); }
-  .studio-print span:last-child { right:.35rem; bottom:.1rem; width:6.5rem; height:5.25rem; transform:rotate(11deg); background:#eee59a; color:#594e26; }
-}
-.studio-switcher { display:inline-flex; flex-wrap:wrap; align-items:center; gap:.18rem; padding:.24rem; max-width:100%; vertical-align:top; border:1px solid #dfe1e8; border-radius:1rem; background:white; }
-.studio-switcher button { min-height:2.6rem; }
 .studio-level { color:var(--level-ink,#453682); background:var(--level-bg,#eeebfa); display:inline-flex; align-items:center; border-radius:.45rem; padding:.22rem .52rem; font-weight:750; font-size:.72rem; white-space:nowrap; }
-.studio-lesson { border-top:3px solid var(--lesson-edge,#b8a8e7); box-shadow:0 2px 6px #28234606; }
-.studio-lesson[data-band="A"] { --lesson-edge:#78bba8; --level-ink:#205e4c; --level-bg:#e1f3eb; }
-.studio-lesson[data-band="B"] { --lesson-edge:#ada2e1; --level-ink:#4b3b83; --level-bg:#eeebfa; }
-.studio-lesson[data-band="C"] { --lesson-edge:#d6aa69; --level-ink:#744b19; --level-bg:#fff1d9; }
-.studio-lesson .tool { min-height:2.65rem; min-width:2.65rem; }
-.studio-lesson .lib-primary,.studio-join .lib-primary { min-height:2.75rem; }
-.studio-lesson details[open] { z-index:3; }
 .studio-text-action { display:inline-flex; align-items:center; gap:.4rem; color:#463693; min-height:2.5rem; font-size:.875rem; font-weight:700; text-align:start; }
 .studio-text-action:hover,.studio-alert button:hover { text-decoration:underline; }
 .studio-empty { display:flex; flex-direction:column; align-items:center; gap:.45rem; text-align:center; padding:2.3rem 1rem; border:1px dashed #cbd0df; border-radius:1.15rem; background:#fff; }
@@ -127,34 +100,8 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #4f46e5; outlin
 .studio-empty button { margin-top:.4rem; }
 .studio-alert { padding:.9rem 1rem; font-size:.9rem; background:#fff7e7; color:#724711; border:1px solid #e8c77d; border-radius:.75rem; }
 .studio-alert button { min-height:2.4rem; font-weight:750; text-decoration:underline; }
-.studio-student-top { display:grid; gap:1rem; }
-.studio-join { min-width:0; padding:1.35rem; background:#f4faf6; border:1px solid #c9ded1; border-radius:1.5rem; }
-.studio-live-label { display:flex; align-items:center; gap:.45rem; color:#316756; }
-.studio-join h2,.practice-week h2,.studio-section-title { margin:.28rem 0; font-size:1.35rem; font-weight:770; line-height:1.28; letter-spacing:-.028em; }
-.studio-join form { margin-top:.85rem; display:grid; gap:.4rem; }
-.studio-join label { color:#365445; font-size:.8rem; font-weight:650; }
-.studio-join input { width:100%; min-width:0; min-height:2.75rem; padding:.55rem .8rem; border:1px solid #a4bbad; border-radius:.7rem; background:white; font-size:1rem; }
-.studio-join input:focus-visible,.lib-filter:focus-visible { outline:2px solid #51459a; outline-offset:2px; }
-@media(min-width:48rem) { .studio-student-top { grid-template-columns:minmax(0,1.8fr) minmax(16rem,1fr); } }
-.practice-week { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1.1rem; padding:1.25rem; background:#fff; border:1px solid #dce5df; border-radius:1.2rem; }
+.lib-filter:focus-visible { outline:2px solid #51459a; outline-offset:2px; }
 .studio-kicker { color:#3e6e5d; }
-.practice-week p:not(.studio-kicker) { font-size:.86rem; color:#475569; }
-.practice-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:clamp(.2rem,1vw,.65rem); width:min(100%,21rem); }
-.practice-days li { display:grid; gap:.4rem; justify-items:center; color:#53645d; font-size:.73rem; font-weight:700; }
-.practice-days i { display:grid; place-items:center; width:min(100%,2.2rem); aspect-ratio:1; border-radius:.7rem; background:#edf2ef; font-style:normal; }
-.practice-days li[data-active="true"] i { background:#226650; color:#fff; }
-.practice-days li[data-today="true"] i { outline:2px solid #37775f; outline-offset:2px; }
-.studio-stat,.studio-submission { min-width:0; border:1px solid #dfe2e9; border-radius:1.1rem; padding:1.1rem 1.25rem; background:white; }
-.studio-stat { display:flex; align-items:center; gap:.85rem; }
-.studio-stat > svg { box-sizing:content-box; padding:.72rem; color:#51428c; background:#eeeafb; border-radius:.75rem; }
-.studio-stat--mint > svg { background:#e1f3eb; color:#21634d; }
-.studio-stat p,.studio-submission time { font-size:.82rem; color:#526073; }
-.studio-stat strong { font-size:1.35rem; letter-spacing:-.02em; }
-.studio-submission { display:flex; flex-direction:column; gap:.45rem; }
-.studio-submission h3 { font-size:1.05rem; font-weight:750; overflow-wrap:anywhere; }
-.studio-score { margin-inline-start:auto; color:#205c46; background:#e6f4ea; border-radius:2rem; padding:.25rem .65rem; font-size:.74rem; font-weight:700; }
-.studio-score--pending { color:#785117; background:#fdf0d8; }
-@media(max-width:24rem) { .studio-switcher .lib-tab { font-size:.8rem; padding-inline:.55rem; } .practice-week { padding:1rem; } }
 @media(prefers-reduced-motion:reduce) { .animate-slide-up,.animate-fade-in { animation:none !important; } }
 .studio-welcome { max-width:60rem; margin:clamp(1rem,7vh,5rem) auto; background:white; border:1px solid #dfe1e8; border-radius:1.75rem; overflow:hidden; box-shadow:0 12px 48px -30px #27234c50; }
 .studio-welcome__intro,.studio-welcome__roles { padding:clamp(1.45rem,4vw,3rem); min-width:0; }
@@ -838,3 +785,15 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #4f46e5; outlin
 .studio-role:last-child .studio-role__icon { background:#cbb9ef; border-color:#af99cc; }
 .studio-welcome__intro { background-color:#3444c7; }
 .bg-calm-canvas:has(.paper-auth),.bg-calm-canvas:has(.studio-welcome) { background-color:#fffaf0; background-image:radial-gradient(#9b79581c .6px,transparent .74px); background-size:10px 10px; }
+
+/* Deferred section status; never auto-reload or replace a teacher's draft. */
+.studio-deferred { display:grid; gap:.65rem; max-width:32rem; margin:1.5rem auto; padding:1.15rem; color:#222438; background:#fffef9; border:1px solid #d7cdba; border-radius:.9rem 1.15rem .94rem 1.1rem; box-shadow:1px 3px 0 #e8dfcb,0 5px 12px #382e2010; }
+.studio-deferred h2 { font-size:1.06rem; font-weight:710; }
+.studio-deferred p { margin:.3rem 0; font-size:.9rem; line-height:1.6; overflow-wrap:anywhere; }
+.studio-deferred .lib-primary { margin-top:.5rem; min-height:2.75rem; }
+.studio-deferred--modal { position:fixed; z-index:65; top:max(4.5rem,env(safe-area-inset-top,0px)); inset-inline-end:max(.75rem,env(safe-area-inset-right,0px)); margin:0; width:min(30rem,calc(100vw - 1.5rem)); }
+@media (max-width:68.74rem) {
+  .teacher-mobile-bar { padding-top:calc(.7rem + env(safe-area-inset-top,0px)); padding-left:max(1rem,env(safe-area-inset-left,0px)); padding-right:max(1rem,env(safe-area-inset-right,0px)); }
+  .teacher-navigation[data-open="true"] { max-height:calc(100dvh - 4.15rem - env(safe-area-inset-top,0px)); padding-bottom:max(1rem,env(safe-area-inset-bottom,0px)); }
+  .teacher-workspace-main { padding-inline-start:max(clamp(1.05rem,3vw,2.4rem),env(safe-area-inset-left,0px)); padding-inline-end:max(clamp(1.05rem,3vw,2.4rem),env(safe-area-inset-right,0px)); }
+}

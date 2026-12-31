@@ -1,7 +1,7 @@
 import { inferenceMode } from './privateInference.js';
 import { inferFree, localAiStatus } from './freeInference.js';
 import { assembleFullLessonDraft } from './fullLessonDraft.js';
-import { choiceFields, prepareLesson } from '../lessonInput.js';
+import { prepareLesson } from '../lessonInput.js';
 import { explicitAiOperation, validateAiBlock, safeSource, nativeAiType } from './aiBlocks.js';
 import { needsReview } from '../gradingMode.js';
 export const CEFR_MATRIX = {
@@ -19,22 +19,20 @@ const BROWSER_HEADERS = {
 };
 
 export function getYouTubeId(url = '') {
+  const raw=typeof url==='string'?url.trim():'';
+  const videoId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{11}$/.test(value)?value:null;
+  if(videoId(raw))return raw;
   try {
-    const parsedUrl = new URL(url);
-    if (parsedUrl.hostname.includes('youtu.be')) {
-      return parsedUrl.pathname.slice(1).split('?')[0];
+    const parsed=new URL(/^(?:[a-z0-9-]+\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(raw)?`https://${raw}`:raw);
+    if(!['https:','http:'].includes(parsed.protocol)||parsed.username||parsed.password)return null;
+    const host=parsed.hostname.toLowerCase();
+    const parts=parsed.pathname.split('/').filter(Boolean);
+    if(host==='youtu.be')return videoId(parts[0]);
+    if(host==='youtube.com'||host.endsWith('.youtube.com')||host==='youtube-nocookie.com'||host.endsWith('.youtube-nocookie.com')) {
+      if(['shorts','embed','live'].includes(parts[0]))return videoId(parts[1]);
+      return videoId(parsed.searchParams.get('v'));
     }
-    if (parsedUrl.hostname.includes('youtube.com')) {
-      if (parsedUrl.pathname.includes('/shorts/')) {
-        return parsedUrl.pathname.split('/shorts/')[1].split('/')[0].split('?')[0];
-      }
-      return parsedUrl.searchParams.get('v');
-    }
-  } catch {
-    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
-    const match = String(url).match(regExp);
-    return (match && match[2].length === 11) ? match[2] : null;
-  }
+  }catch{}
   return null;
 }
 
@@ -49,48 +47,6 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
     clearTimeout(id);
     throw err;
   }
-}
-
-async function promiseWithTimeout(promise, timeoutMs = 15000, label = 'Timeout') {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(label)), timeoutMs); })
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function fetchLiveWebSearch(query = '') {
-  if (!query || !query.trim()) return null;
-  const cleanQuery = query.trim();
-
-  try {
-    const wikiRes = await fetchWithTimeout(
-      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQuery)}&limit=1&namespace=0&format=json`,
-      { headers: BROWSER_HEADERS },
-      2500
-    );
-
-    if (wikiRes.ok) {
-      const data = await wikiRes.json();
-      if (Array.isArray(data) && data[1]?.[0] && data[3]?.[0]) {
-        return {
-          title: data[1][0],
-          url: data[3][0],
-          description: data[2]?.[0] || `Wikipedia article and reference on ${cleanQuery}.`
-        };
-      }
-    }
-  } catch {}
-
-  return {
-    title: `Web Reference: ${cleanQuery}`,
-    url: `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(cleanQuery)}`,
-    description: `Click to view reference articles and background context on ${cleanQuery}.`
-  };
 }
 
 export function cleanAndParseJson(rawText) {
@@ -136,197 +92,6 @@ export function cleanAndParseJson(rawText) {
       return null;
     }
   }
-}
-
-export function sanitizeBlockStructure(b) {
-  if (!b || typeof b !== 'object') return [];
-
-  let type = String(b.type || '').toLowerCase().trim();
-
-  if (!type) {
-    if (b.options || b.choices || b.questions || b.statement || b.question) type = 'multiple_choice';
-    else if (b.cards || b.flashcards) type = 'flashcards';
-    else if (b.pairs || b.matches) type = 'matching';
-    else if (b.formula || (b.explanation && b.examples)) type = 'grammar_card';
-    else if (b.sentences || (b.sentence && !b.options)) type = 'sentence_reorder';
-    else if (b.categories || (b.items && b.items[0]?.categoryIndex !== undefined)) type = 'categorization';
-    else if (b.items && (b.eliminateMode !== undefined || b.title?.includes('🎡') || b.title?.includes('wheel'))) type = 'spinning_wheel';
-    else if (b.distractors) type = 'gap_fill_bank';
-    else if (b.answers) type = 'gap_fill';
-    else if (b.images || b.url?.includes('image') || b.url?.includes('.jpg') || b.url?.includes('.png')) type = 'image';
-    else if (b.url) type = 'link';
-    else if (b.prompt || b.speech || b.aim) type = b.speech ? 'teacher_notes' : 'open_input';
-    else if (b.text || b.paragraph || b.content || b.passage || b.story) type = 'text';
-    else return [];
-  }
-
-  if (type === 'header' || type === 'title' || type === 'h1' || type === 'h2' || type === 'h3') type = 'heading';
-  if (type === 'paragraph' || type === 'reading' || type === 'article' || type === 'story' || type === 'reading_comprehension') type = 'text';
-  if (type === 'quiz' || type === 'question' || type === 'true_false' || type === 'true-false' || type === 'true/false' || type === 'mc' || type === 'multiple-choice') type = 'multiple_choice';
-  if (type === 'vocab' || type === 'words' || type === 'flashcard' || type === 'cards' || type === 'vocabulary_building') type = 'flashcards';
-  if (type === 'rule' || type === 'grammar' || type === 'grammar-card' || type === 'grammar_focus') type = 'grammar_card';
-  if (type === 'reorder' || type === 'sentence_order' || type === 'unscramble' || type === 'sentence-reorder' || type === 'sentence-construction') type = 'sentence_reorder';
-  if (type === 'categories' || type === 'bucket' || type === 'sorting' || type === 'category') type = 'categorization';
-  if (type === 'inline' || type === 'select_gap' || type === 'drop_down' || type === 'dropdown_select' || type === 'inline-select') type = 'inline_select';
-  if (type === 'wheel' || type === 'roulette' || type === 'spinning-wheel' || type === 'speaking_wheel') type = 'spinning_wheel';
-  if (type === 'notes' || type === 'teacher_notes' || type === 'teacher-notes') type = 'teacher_notes';
-  if (type === 'drag-and-drop' || type === 'word_bank' || type === 'drag_and_drop' || type === 'gap-fill-bank') type = 'gap_fill_bank';
-  if (type === 'gapfill' || type === 'gap-fill' || type === 'fill_gap' || type === 'fill-in-the-blank') type = 'gap_fill';
-  if (type === 'photo' || type === 'picture' || type === 'gallery') type = 'image';
-  if (type === 'url' || type === 'website' || type === 'web_link' || type === 'embed') type = 'link';
-  if (type === 'prompt' || type === 'speaking' || type === 'discussion' || type === 'question_input' || type === 'writing') type = 'open_input';
-
-  if (/^true[_/-]false$/i.test(b.type) && !b.options) b.options = ['True','False'];
-  b.type = type;
-
-  if (b.type === 'multiple_choice') {
-    const questions = Array.isArray(b.questions) ? b.questions : [b];
-    return questions.map(q => ({
-      ...q, ...choiceFields(q), type, id:q.id || crypto.randomUUID()
-    })).filter(q => q.question && q.options.length >= 2 && q.options.every(Boolean));
-  }
-
-  if (b.type === 'text') {
-    b.text = String(b.text || b.paragraph || b.content || b.story || b.passage || '').trim();
-    if (!b.text) return [];
-  }
-
-  if (b.type === 'image') {
-    let rawUrl = b.url || (Array.isArray(b.images) && b.images[0]?.url) || '';
-    if (!rawUrl) return []; // No hidden remote image generation or external fetch.
-    b.url = rawUrl;
-    b.caption = b.caption || b.prompt || 'Lesson Visual';
-    b.images = Array.isArray(b.images) && b.images.length > 0 ? b.images : (b.url ? [{ url: b.url, caption: b.caption }] : []);
-  }
-
-  if (b.type === 'gap_fill') {
-    let rawText = String(b.text || b.paragraph || b.content || '').trim();
-    if (Array.isArray(b.sentences)) rawText = b.sentences.join('\n');
-    b.text = rawText.replace(/\[[-_.\s]{2,}\]/g, '[?]');
-    const matches = [...(b.text || '').matchAll(/\[(.*?)\]/g)]
-      .map(m => m[1].trim())
-      .filter(w => !/^[-_.\s]+$/.test(w));
-    b.answers = matches;
-    b.instruction = b.instruction || 'Fill the missing words in the blanks:';
-  }
-
-  if (b.type === 'gap_fill_bank') {
-    const rawText = String(b.text || b.paragraph || b.content || b.passage || '').trim();
-
-    if (/\[[?_.\s-]*\]/.test(rawText)) return [{...b,type:'gap_fill',text:rawText}];
-    b.text = rawText;
-    let distractors = Array.isArray(b.distractors) ? b.distractors : [];
-    distractors = distractors
-      .map(d => String(d).replace(/^\d+[\s.)-]+/, '').trim())
-      .filter(d => Boolean(d) && !/^\d+$/.test(d) && !/^[-_.\s]+$/.test(d));
-
-    b.distractors = distractors;
-    b.instruction = b.instruction || 'Fill the gaps using the correct words from the bank:';
-  }
-
-  if (b.type === 'inline_select') {
-    let rawText = String(b.text || b.paragraph || b.content || '').trim();
-    if (Array.isArray(b.sentences)) rawText = b.sentences.join('\n');
-    b.text = rawText;
-    b.instruction = b.instruction || 'Choose the correct word in context:';
-  }
-
-  if (b.type === 'sentence_reorder') {
-    let sentencesList = [];
-    if (Array.isArray(b.sentences) && b.sentences.length > 0) {
-      sentencesList = b.sentences.map(s => String(s).trim()).filter(Boolean);
-    } else if (b.sentence && typeof b.sentence === 'string') {
-      sentencesList = [b.sentence.trim()];
-    } else if (b.text && typeof b.text === 'string') {
-      sentencesList = b.text.split('\n').map(s => s.trim()).filter(Boolean);
-    }
-
-    const biteSized = sentencesList.filter(s => s.split(/\s+/).length <= 11);
-    b.sentences = (biteSized.length >= 2 ? biteSized : sentencesList).slice(0, 4);
-    if (b.sentences.length === 0) {
-      b.sentences = ['Consistent daily practice builds conversational fluency.'];
-    }
-    b.sentence = b.sentences[0];
-    b.instruction = b.instruction || 'Put the words in order to form correct sentences:';
-  }
-
-  if (b.type === 'open_input') {
-    b.prompt = String(b.prompt || b.question || b.discussion || b.text || 'Discussion question / prompt...').trim();
-  }
-
-  if (b.type === 'flashcards') {
-    const rawCards = Array.isArray(b.cards) ? b.cards : [];
-    b.cards = rawCards.map(c => ({
-      front: String(c.front || c.word || c.term || 'Target Word').trim(),
-      back: String(c.back || c.translation || c.definition || 'Meaning').trim(),
-      example: String(c.example || c.sentence || '').trim()
-    }));
-    b.title = b.title || 'Key Target Vocabulary';
-  }
-
-  if (b.type === 'matching') {
-    const rawPairs = b.pairs || b.items || b.matches || [];
-    const normalizedPairs = [];
-    const usedRightVals = new Set();
-
-    if (Array.isArray(rawPairs)) {
-      rawPairs.forEach((p, idx) => {
-        let leftVal = p.left || p.term || p.word || (Array.isArray(p) ? p[0] : `Word ${idx + 1}`);
-        let rightVal = p.right || p.definition || p.translation || (Array.isArray(p) ? p[1] : `Match ${idx + 1}`);
-        leftVal = String(leftVal).trim();
-        rightVal = String(rightVal).trim();
-
-        if (leftVal && rightVal) {
-          if (usedRightVals.has(rightVal.toLowerCase())) {
-            rightVal = `${rightVal} (${leftVal.slice(0, 8)})`;
-          }
-          usedRightVals.add(rightVal.toLowerCase());
-          normalizedPairs.push({ left: leftVal, right: rightVal });
-        }
-      });
-    }
-
-    b.instruction = b.instruction || 'Match the words with their definitions / translations:';
-    b.pairs = normalizedPairs.length > 0 ? normalizedPairs : [{ left: 'Concept', right: 'Definition' }];
-  }
-
-  if (b.type === 'categorization') {
-    b.categories = Array.isArray(b.categories) && b.categories.length > 0 ? b.categories : ['Category 1', 'Category 2'];
-    const rawItems = Array.isArray(b.items) ? b.items : [];
-    b.items = rawItems.map((it, idx) => ({
-      id: it.id || `it-${idx}-${crypto.randomUUID().slice(0, 6)}`,
-      text: String(it.text || it).trim(),
-      categoryIndex: typeof it.categoryIndex === 'number' ? it.categoryIndex : (idx % b.categories.length)
-    }));
-    b.instruction = b.instruction || 'Sort the items into the correct categories:';
-  }
-
-  if (b.type === 'spinning_wheel') {
-    let items = Array.isArray(b.items) ? b.items : [];
-    items = items.map(it => String(it).trim()).filter(Boolean);
-    b.items = items.length > 0 ? items : ['What was the key insight today?', 'How will you apply this in real life?'];
-
-    const cleanTitle = String(b.title || 'Discussion Roulette').replace(/^[🎡🎲🎯\s]+/gu, '').trim();
-    b.title = cleanTitle || 'Discussion Roulette';
-    b.instruction = b.instruction || 'Spin the wheel and answer the selected question!';
-    b.eliminateMode = b.eliminateMode !== undefined ? b.eliminateMode : true;
-  }
-
-  if (b.type === 'grammar_card') {
-    b.title = b.title || 'Target Grammar Rule';
-    b.formula = b.formula || 'Subject + Verb';
-    b.explanation = b.explanation || 'Rule explanation.';
-    b.examples = Array.isArray(b.examples) && b.examples.length > 0 ? b.examples : ['Example sentence.'];
-  }
-
-  if (b.type === 'link') {
-    b.url = b.url || 'https://en.wikipedia.org';
-    b.title = b.title || 'Resource Link';
-    b.description = b.description || 'Click to open reference material.';
-    b.displayMode = b.displayMode || 'modal';
-  }
-
-  return [b];
 }
 
 export async function runAiPipeline(env, systemPrompt, userContent, maxTokens = 2600, expectJson = true, accepts = Boolean, options = {}) {

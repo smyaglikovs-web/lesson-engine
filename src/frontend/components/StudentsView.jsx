@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Award, BookOpenCheck, GraduationCap, Search, Users } from 'lucide-react';
+import { studentAccuracy, averageAccuracy, compareAccuracy } from '../utils/studentProgress.js';
 import { apiFetch } from '../utils/api.js';
 
 const count = n => Number(n) || 0;
@@ -39,12 +40,12 @@ export const StudentsView = () => {
     const found = students.filter(s => !query || String(s.name || '').toLocaleLowerCase().includes(query));
     return found.sort((a,b) => sortBy === 'name'
       ? String(a.name || '').localeCompare(String(b.name || ''),'ru')
-      : sortBy === 'accuracy' ? count(b.accuracyPercentage) - count(a.accuracyPercentage)
+      : sortBy === 'accuracy' ? compareAccuracy(a,b)
       : sortBy === 'works' ? count(b.totalSubmissions) - count(a.totalSubmissions)
       : dateNumber(b.lastActive) - dateNumber(a.lastActive));
   }, [students,search,sortBy]);
   const totalCompletedHw = students.reduce((acc,s) => acc + count(s.totalSubmissions),0);
-  const overallAvg = students.length ? Math.round(students.reduce((acc,s)=>acc+count(s.accuracyPercentage),0)/students.length) : null;
+  const overallAvg=averageAccuracy(students);
 
   return (
     <div className="paper-section">
@@ -84,12 +85,12 @@ export const StudentsView = () => {
           <table className="paper-student-table" role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col">Ученик</th><th scope="col">Работы</th><th scope="col">Баллы</th><th scope="col">Точность</th><th scope="col">Активность</th></tr></thead>
             <tbody role="rowgroup">{filtered.map((s, idx)=>{
-              const accuracy = count(s.accuracyPercentage);
+              const accuracy=studentAccuracy(s);
               return <tr key={String(s.name)+'-'+String(s.lastActive)+'-'+idx} role="row">
                 <td role="cell" className="paper-student-identity"><span className="paper-avatar" aria-hidden="true">{Array.from(s.name||'?')[0]?.toUpperCase()}</span><strong>{s.name || 'Ученик'}</strong></td>
                 <td role="cell" data-label="Работы">{count(s.totalSubmissions)}</td>
-                <td role="cell" data-label="Баллы" className="tabular-nums">{count(s.earnedPoints)} / {count(s.possiblePoints)}</td>
-                <td role="cell" data-label="Точность"><span className="paper-score" data-good={accuracy>=80}>{accuracy}%</span></td>
+                <td role="cell" data-label="Баллы" className="tabular-nums">{Number(s.possiblePoints)>0?`${count(s.earnedPoints)} / ${count(s.possiblePoints)}`:'Без оценивания'}</td>
+                <td role="cell" data-label="Точность"><span className="paper-score" data-good={accuracy!==null&&accuracy>=80}>{accuracy===null?'—':accuracy+'%'}</span></td>
                 <td role="cell" data-label="Активность" className="paper-date">{dateLabel(s.lastActive)}</td>
               </tr>;
             })}</tbody>

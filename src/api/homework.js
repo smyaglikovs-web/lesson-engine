@@ -1,15 +1,19 @@
+import { parseWordBankText } from '../wordBank.js';
 import { needsReview } from '../gradingMode.js';
 import { ensureTables } from '../db/schema.js';
 import { normalizeLessonPages } from './lessons.js';
 
-import { areAnswersEquivalent } from '../frontend/utils/grading.js';
+import { areAnswersEquivalent, numericChoiceIndex, categoryExpectedIndex } from '../frontend/utils/grading.js';
 export { normalizeAnswer, areAnswersEquivalent } from '../frontend/utils/grading.js';
 
+const MAX_HOMEWORK_DATA_BYTES=1800000;
 export async function submitHomework(env, payload) {
   await ensureTables(env);
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))return {error:'Некорректный формат работы. Ответы остались на устройстве.'};
   const { lessonId, studentId = '', studentName, answers = {} } = payload;
-
-  if (!lessonId) return { error: 'Lesson ID is required' };
+  if(typeof lessonId!=='string'||!lessonId.trim())return {error:'Lesson ID is required'};
+  if(!answers||typeof answers!=='object'||Array.isArray(answers)||studentName!=null&&typeof studentName!=='string')return {error:'Проверьте формат ответов. Работа не была сохранена.'};
+  if(new TextEncoder().encode(JSON.stringify(answers)).length>MAX_HOMEWORK_DATA_BYTES)return {error:'Работа слишком большая для сохранения. Ответы остались на устройстве.'};
 
   let totalEarnedPoints = 0;
   let totalMaxPoints = 0;
@@ -26,13 +30,13 @@ export async function submitHomework(env, payload) {
       pages.forEach(page => {
         (page.blocks || []).forEach(b => {
           if (needsReview(b)) return;
-          const studentAns = answers[b.id];
+          const studentAns = Object.hasOwn(answers,b.id)?answers[b.id]:undefined;
           let blockEarned = 0;
           let blockMax = 0;
 
           if (b.type === 'multiple_choice') {
             blockMax = 1;
-            if (studentAns && studentAns.selected !== undefined && studentAns.selected !== null && Number(studentAns.selected) === Number(b.correct)) {
+            if (studentAns && numericChoiceIndex(studentAns.selected)!==null && numericChoiceIndex(studentAns.selected)===numericChoiceIndex(b.correct)) {
               blockEarned = 1;
             }
           } else if (b.type === 'gap_fill') {
@@ -50,18 +54,10 @@ export async function submitHomework(env, payload) {
               }
             });
           } else if (b.type === 'gap_fill_bank') {
-            const rawParts = (b.text || '').split(/\[(.*?)\]/);
-            const correctAns = rawParts
-              .filter((_, idx) => idx % 2 === 1)
-              .map(w => w.trim())
-              .filter(w => !/^[-_.\s]+$/.test(w));
-
-            blockMax = correctAns.length;
-            if (studentAns && studentAns.placedSlots) {
-              correctAns.forEach((ans, idx) => {
-                const userPlaced = studentAns.placedSlots[idx]?.text || '';
-                if (areAnswersEquivalent(userPlaced, ans)) blockEarned++;
-              });
+            const {keys}=parseWordBankText(b.text||'');
+            blockMax=keys.length;
+            if(studentAns?.placedSlots)for(const {answer,slotIndex} of keys){
+              if(areAnswersEquivalent(studentAns.placedSlots[slotIndex]?.text||'',answer))blockEarned++;
             }
           } else if (b.type === 'inline_select') {
             const selections = studentAns?.selections || {};
@@ -116,19 +112,22 @@ export async function submitHomework(env, payload) {
             }
           } else if (b.type === 'categorization') {
             const items = Array.isArray(b.items) ? b.items : [];
-            blockMax = items.length;
             const placements = studentAns?.placements || {};
             items.forEach(it => {
-              if (placements[it.id] !== undefined && Number(placements[it.id]) === Number(it.categoryIndex)) {
-                blockEarned++;
-              }
+              const expected=categoryExpectedIndex(it,b.categories);
+              // Missing/invalid keys in legacy content are not invented or
+              // used to penalize the learner.
+              if(expected===null)return;
+              blockMax++;
+              const placed=Object.hasOwn(placements,it.id)?numericChoiceIndex(placements[it.id]):null;
+              if(placed!==null&&placed===expected)blockEarned++;
             });
           }
 
           if (blockMax > 0) {
             totalEarnedPoints += blockEarned;
             totalMaxPoints += blockMax;
-            breakdown[b.id] = { earned: blockEarned, max: blockMax, isFullyCorrect: blockEarned === blockMax };
+            Object.defineProperty(breakdown,b.id,{value:{earned:blockEarned,max:blockMax,isFullyCorrect:blockEarned===blockMax},enumerable:true,configurable:true,writable:true});
           }
         });
       });
@@ -143,7 +142,9 @@ export async function submitHomework(env, payload) {
   const percentage = finalTotal ? Math.round((finalScore / finalTotal) * 100) : null;
 
   const id = `sub_${crypto.randomUUID().slice(0, 12)}`;
-  const cleanName = (studentName || 'Student').trim();
+  const cleanName = ((studentName || 'Student').trim()||'Student');
+  const storedAnswers=JSON.stringify({userAnswers:answers,breakdown,percentage});
+  if(new TextEncoder().encode(storedAnswers).length>MAX_HOMEWORK_DATA_BYTES)return {error:'Работа слишком большая для сохранения. Ответы остались на устройстве.'};
 
   await env.DB.prepare(
     'INSERT INTO homework_submissions (id, lesson_id, student_id, student_name, score, total_questions, answers) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -154,7 +155,7 @@ export async function submitHomework(env, payload) {
     cleanName,
     finalScore,
     finalTotal,
-    JSON.stringify({ userAnswers: answers, breakdown, percentage })
+    storedAnswers
   ).run();
 
   return { success: true, id, score: finalScore, total_questions: finalTotal, maxScore: finalTotal, percentage, breakdown };
@@ -182,8 +183,8 @@ export async function getStudentsDirectory(env, teacherId = null) {
     FROM homework_submissions hs
     ${scoped ? 'WHERE hs.lesson_id IN (SELECT id FROM lessons WHERE teacher_id = ?)' : ''}
     GROUP BY CASE
-      WHEN hs.student_id IS NOT NULL AND hs.student_id != '' THEN hs.student_id
-      ELSE LOWER(TRIM(hs.student_name))
+      WHEN hs.student_id IS NOT NULL AND hs.student_id != '' THEN 'id:' || hs.student_id
+      ELSE 'name:' || LOWER(TRIM(hs.student_name))
     END
     ORDER BY last_active DESC
   `);
@@ -191,8 +192,8 @@ export async function getStudentsDirectory(env, teacherId = null) {
 
   return (results || []).map(r => {
     const earned = Number(r.total_earned_points) || 0;
-    const possible = Number(r.total_possible_points) || 1;
-    const accuracy = Math.round((earned / possible) * 100);
+    const possible = Number(r.total_possible_points) || 0;
+    const accuracy = possible>0?Math.round((earned / possible)*100):null;
     return {
       name: r.display_name || 'Student',
       totalSubmissions: r.total_homeworks,

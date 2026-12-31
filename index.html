@@ -5,20 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Lesson Engine</title>
 
-  <!-- Mobile Drag and Drop Polyfill for iPad/Touch Support -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/mobile-drag-drop@2.3.0-rc.2/default.css">
-  <script src="https://cdn.jsdelivr.net/npm/mobile-drag-drop@2.3.0-rc.2/index.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/mobile-drag-drop@2.3.0-rc.2/scroll-behaviour.min.js"></script>
-  <script>
-    window.addEventListener('DOMContentLoaded', () => {
-      if (window.MobileDragDrop) {
-        window.MobileDragDrop.polyfill({
-          dragImageTranslateOverride: window.MobileDragDrop.scrollBehaviourDragImageTranslateOverride
-        });
-      }
-    });
-  </script>
-
   <link rel="stylesheet" href="/src/frontend/theme.css">
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans min-h-screen antialiased selection:bg-indigo-100 selection:text-indigo-900">

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { editorIndex, validIndex, editorRenderKey } from './editorIdentity.js';
 import { ArrowLeft, ArrowRight, Plus, GripVertical, X } from 'lucide-react';
 
 export const BuilderPagesBar = ({
@@ -13,14 +14,18 @@ export const BuilderPagesBar = ({
   const [draggedPageIdx, setDraggedPageIdx] = useState(null);
   const [dragOverPageIdx, setDragOverPageIdx] = useState(null);
   const [dragActiveHandle, setDragActiveHandle] = useState(false);
+  const source=useRef(null);
 
   const handleDragStart = (e, idx) => {
+    if(!validIndex(pages,idx))return;
+    source.current=pages[idx];
     e.dataTransfer.setData('page-tab-idx', String(idx));
     e.dataTransfer.effectAllowed = 'move';
     setDraggedPageIdx(idx);
   };
 
   const handleDragEnd = () => {
+    source.current=null;
     setDraggedPageIdx(null);
     setDragOverPageIdx(null);
     setDragActiveHandle(false);
@@ -31,13 +36,8 @@ export const BuilderPagesBar = ({
     setDragOverPageIdx(null);
     setDragActiveHandle(false);
 
-    const fromIdxStr = e.dataTransfer.getData('page-tab-idx');
-    if (fromIdxStr !== undefined && fromIdxStr !== null && fromIdxStr !== '') {
-      const fromIdx = Number(fromIdxStr);
-      if (fromIdx !== targetIdx && onReorderPages) {
-        onReorderPages(fromIdx, targetIdx);
-      }
-    }
+    const fromIdx=editorIndex(pages,source.current);source.current=null;setDraggedPageIdx(null);
+    if(validIndex(pages,fromIdx)&&validIndex(pages,targetIdx)&&fromIdx!==targetIdx)onReorderPages?.(fromIdx,targetIdx);
   };
 
   return (
@@ -55,11 +55,11 @@ export const BuilderPagesBar = ({
           if (isActive) {
             return (
               <div
-                key={p.id || idx}
+                key={editorRenderKey(pages,idx)}
                 draggable={dragActiveHandle}
                 onDragStart={(e) => handleDragStart(e, idx)}
                 onDragEnd={handleDragEnd}
-                onDragOver={(e) => { e.preventDefault(); setDragOverPageIdx(idx); }}
+                onDragEnter={e=>{if(source.current)e.preventDefault();}} onDragOver={e=>{if(source.current){e.preventDefault();setDragOverPageIdx(idx);}}}
                 onDragLeave={() => { if (dragOverPageIdx === idx) setDragOverPageIdx(null); }}
                 onDrop={(e) => handleDrop(e, idx)}
                 className={`studio-page studio-page-active ${
@@ -68,8 +68,8 @@ export const BuilderPagesBar = ({
               >
                 {/* DEDICATED GRAB HANDLE FOR ACTIVE TAB */}
                 <span
-                  onMouseDown={() => setDragActiveHandle(true)}
-                  onMouseUp={() => setDragActiveHandle(false)}
+                  onPointerDown={() => setDragActiveHandle(true)}
+                  onPointerUp={() => setDragActiveHandle(false)}
                   className="studio-page-handle"
                   title="Потяните для изменения порядка страниц"
                 >
@@ -102,12 +102,12 @@ export const BuilderPagesBar = ({
 
           return (
             <button
-              key={p.id || idx}
+              key={editorRenderKey(pages,idx)}
               type="button"
               draggable
               onDragStart={(e) => handleDragStart(e, idx)}
               onDragEnd={handleDragEnd}
-              onDragOver={(e) => { e.preventDefault(); setDragOverPageIdx(idx); }}
+              onDragEnter={e=>{if(source.current)e.preventDefault();}} onDragOver={e=>{if(source.current){e.preventDefault();setDragOverPageIdx(idx);}}}
               onDragLeave={() => { if (dragOverPageIdx === idx) setDragOverPageIdx(null); }}
               onDrop={(e) => handleDrop(e, idx)}
               onClick={() => setActivePageIndex(idx)}

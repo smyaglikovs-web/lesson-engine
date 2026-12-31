@@ -3,19 +3,21 @@ import { ArrowUpRight, GraduationCap, MessagesSquare, PanelsTopLeft } from 'luci
 import { TeacherHeader } from './components/TeacherHeader.jsx';
 import { StudentHeader } from './components/StudentHeader.jsx';
 import { TeacherAuthModal } from './components/TeacherAuthModal.jsx';
-import { LibraryView } from './components/LibraryView.jsx';
-import { StudentsView } from './components/StudentsView.jsx';
-import { CreateLessonView } from './components/CreateLessonView.jsx';
-import { AIPromptsView } from './components/AIPromptsView.jsx';
-import { RoomView } from './components/RoomView.jsx';
-import { SubmissionsModal } from './components/SubmissionsModal.jsx';
-import { VocabTrainerView } from './components/VocabTrainerView.jsx';
-import { DictionaryView } from './components/DictionaryView.jsx';
-import { StudentDashboard } from './components/StudentDashboard.jsx';
 import { generateVocabLesson } from './utils/vocabParser.js';
-import { apiFetch, getAuthHeaders, getAuthToken } from './utils/api.js';
+import { apiFetch, clearAuthTokens, getAuthToken } from './utils/api.js';
 import { roomExitTarget } from './utils/classroomMode.js';
 import { useFeedback } from './components/ui/FeedbackProvider.jsx';
+import { DeferredView, lazyView } from './components/ui/DeferredView.jsx';
+
+const LibraryView = lazyView(() => import('./components/LibraryView.jsx'), 'LibraryView');
+const StudentsView = lazyView(() => import('./components/StudentsView.jsx'), 'StudentsView');
+const CreateLessonView = lazyView(() => import('./components/CreateLessonView.jsx'), 'CreateLessonView');
+const AIPromptsView = lazyView(() => import('./components/AIPromptsView.jsx'), 'AIPromptsView');
+const RoomView = lazyView(() => import('./components/RoomView.jsx'), 'RoomView');
+const SubmissionsModal = lazyView(() => import('./components/SubmissionsModal.jsx'), 'SubmissionsModal');
+const VocabTrainerView = lazyView(() => import('./components/VocabTrainerView.jsx'), 'VocabTrainerView');
+const DictionaryView = lazyView(() => import('./components/DictionaryView.jsx'), 'DictionaryView');
+const StudentDashboard = lazyView(() => import('./components/StudentDashboard.jsx'), 'StudentDashboard');
 
 export default function App() {
   const { toast, confirm } = useFeedback();
@@ -35,6 +37,8 @@ export default function App() {
   const [isTeacher, setIsTeacher] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loginError, setLoginError] = useState(false);
+  const [authCheckError,setAuthCheckError]=useState(false);
+  const lessonRequestVersion=useRef(0);
 
   const [roomId, setRoomId] = useState('');
   const [roomMode, setRoomMode] = useState('live');
@@ -43,10 +47,8 @@ export default function App() {
   const didInitRef = useRef(false);
 
   const handleLogout = useCallback(() => {
-    localStorage.removeItem('teacher_jwt');
-    localStorage.removeItem('auth_jwt');
-    localStorage.removeItem('ls_student_name');
-    localStorage.removeItem('ls_student_id');
+    lessonRequestVersion.current++;clearAuthTokens();
+    for(const key of ['ls_student_name','ls_student_id'])try{localStorage.removeItem(key);}catch{}
     setIsAuthenticated(false);
     setIsTeacher(false);
     setLessons([]);
@@ -60,25 +62,19 @@ export default function App() {
   }, []);
 
   const fetchLessons = useCallback(async (scope = '') => {
+    const version=++lessonRequestVersion.current;
     setLoading(true);
     setLessonListError(false);
     try {
       const scopeParam = scope ? `?scope=${encodeURIComponent(scope)}` : '';
-      const res = await fetch(`/api/lessons${scopeParam}`, { headers: getAuthHeaders() });
-      if (res.status === 401 || res.status === 403) {
-        handleLogout();
-        return;
-      }
-      if (!res.ok) throw new Error('Lesson list unavailable');
-      const data = await res.json();
-      if (!Array.isArray(data)) throw new Error('Invalid lesson list');
-      setLessons(data);
-    } catch (e) {
+      const data=await apiFetch(`/api/lessons${scopeParam}`,{timeoutMs:20000});
+      if(version!==lessonRequestVersion.current)return;
+      if(!Array.isArray(data))throw Error('Invalid lesson list');setLessons(data);
+    } catch(e){
+      if(version!==lessonRequestVersion.current)return;
+      if(e.status===401||e.status===403){handleLogout();return;}
       setLessonListError(true);
-      console.error('Could not fetch lessons:', e);
-    } finally {
-      setLoading(false);
-    }
+    }finally{if(version===lessonRequestVersion.current)setLoading(false);}
   }, [handleLogout]);
 
   const exitClassroom = useCallback((replace = false) => {
@@ -93,13 +89,8 @@ export default function App() {
 
   const openLesson = useCallback(async (lessonId, navigate = true, teacherRole = true, mode = teacherRole ? 'live' : 'homework') => {
     try {
-      const res = await fetch(`/api/lessons/${encodeURIComponent(lessonId)}`, { headers: getAuthHeaders() });
-      if (!res.ok) {
-        toast.error('Урок не найден или был удалён');
-        exitClassroom(true);
-        return;
-      }
-      const data = await res.json();
+      const data=await apiFetch(`/api/lessons/${encodeURIComponent(lessonId)}`,{timeoutMs:20000});
+      if(!data||typeof data!=='object')throw Error('Некорректный урок');
       if (data?.error) {
         toast.error(data.error);
         exitClassroom(true);
@@ -116,29 +107,20 @@ export default function App() {
       setRoomId(lessonId);
       setIsTeacher(teacherRole);
       setView('room');
-    } catch {
-      toast.error('Ошибка загрузки урока');
+    } catch(e){
+      toast.error(e.status===404?'Урок не найден или был удалён':'Не удалось загрузить урок. Попробуйте ещё раз.');
       exitClassroom(true);
     }
   }, [toast, exitClassroom]);
 
   const openRoomSession = useCallback(async (targetRoomId, teacherRole = true, navigate = false) => {
     try {
-      const stateRes = await fetch(`/api/rooms/${encodeURIComponent(targetRoomId)}/state`, { headers: getAuthHeaders() });
-      if (!stateRes.ok) {
-        await openLesson(targetRoomId, navigate, teacherRole, 'live');
-        return;
-      }
-      const stateData = await stateRes.json();
-      const targetLessonId = stateData.lessonId || targetRoomId;
-
-      const lessonRes = await fetch(`/api/lessons/${encodeURIComponent(targetLessonId)}`, { headers: getAuthHeaders() });
-      if (!lessonRes.ok) {
-        toast.error('Урок для этой комнаты не найден');
-        exitClassroom(true);
-        return;
-      }
-      const lessonData = await lessonRes.json();
+      let stateData;
+      try{stateData=await apiFetch(`/api/rooms/${encodeURIComponent(targetRoomId)}/state`,{timeoutMs:12000});}
+      catch(e){if(e.status===404){await openLesson(targetRoomId,navigate,teacherRole,'live');return;}throw e;}
+      const targetLessonId=stateData?.lessonId||targetRoomId;
+      const lessonData=await apiFetch(`/api/lessons/${encodeURIComponent(targetLessonId)}`,{timeoutMs:20000});
+      if(!lessonData||typeof lessonData!=='object'||lessonData.error)throw Error('Некорректный урок');
 
       if (navigate) {
         const params = new URLSearchParams({ room: targetRoomId });
@@ -150,8 +132,8 @@ export default function App() {
       setRoomId(targetRoomId);
       setIsTeacher(teacherRole);
       setView('room');
-    } catch {
-      await openLesson(targetRoomId, navigate, teacherRole, 'live');
+    } catch(e){
+      toast.error(e.status===404?'Урок для этой комнаты не найден':'Не удалось подключиться к комнате. Попробуйте ещё раз.');exitClassroom(true);
     }
   }, [openLesson, toast, exitClassroom]);
 
@@ -235,37 +217,22 @@ export default function App() {
   const resolveRouteRef = useRef(resolveRoute);
   resolveRouteRef.current = resolveRoute;
 
-  useEffect(() => {
-    if (didInitRef.current) return;
-    didInitRef.current = true;
-
-    const initAuth = async () => {
-      const token = getAuthToken();
-      let identifiedUser = null;
-
-      if (token) {
-        try {
-          const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } });
-          if (res.ok) {
-            const data = await res.json();
-            identifiedUser = data.user || null;
-            if (identifiedUser) {
-              setCurrentUser(identifiedUser);
-              currentUserRef.current = identifiedUser;
-              setIsAuthenticated(true);
-            }
-          } else {
-            localStorage.removeItem('teacher_jwt');
-            localStorage.removeItem('auth_jwt');
-          }
-        } catch {}
+  const retryAuth=useCallback(async()=>{
+    setView('loading');setAuthCheckError(false);
+    let identifiedUser=null;const token=getAuthToken();
+    if(token){
+      try{
+        const data=await apiFetch('/api/auth/me',{headers:{Authorization:`Bearer ${token}`},timeoutMs:12000});
+        if(!data?.user)throw Error('Сервер не подтвердил профиль.');
+        identifiedUser=data.user;setCurrentUser(identifiedUser);currentUserRef.current=identifiedUser;setIsAuthenticated(true);
+      }catch(e){
+        if(e.status===401||e.status===403)clearAuthTokens();
+        else{setAuthCheckError(true);setView('auth_check_error');return;}
       }
-
-      resolveRouteRef.current(identifiedUser);
-    };
-
-    initAuth();
-  }, []);
+    }
+    resolveRouteRef.current(identifiedUser);
+  },[]);
+  useEffect(()=>{if(!didInitRef.current){didInitRef.current=true;retryAuth();}},[retryAuth]);
 
   useEffect(() => {
     const handlePopState = () => resolveRouteRef.current();
@@ -296,14 +263,8 @@ export default function App() {
     if (!clean) return;
 
     try {
-      const res = await fetch('/api/teacher/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: clean })
-      });
-      const data = await res.json();
-
-      if (res.ok && data.token) {
+      const data=await apiFetch('/api/teacher/login',{method:'POST',auth:false,timeoutMs:15000,body:JSON.stringify({password:clean})});
+      if(data?.token){
         localStorage.setItem('teacher_jwt', data.token);
         localStorage.setItem('auth_jwt', data.token);
         const masterUser = data.user || { role: 'admin', isMaster: true, name: 'Владелец (Master)' };
@@ -318,8 +279,8 @@ export default function App() {
       } else {
         setLoginError(true);
       }
-    } catch {
-      setLoginError(true);
+    }catch(e){
+      if(e.status===401||e.status===403)setLoginError(true);else throw e;
     }
   };
 
@@ -438,6 +399,7 @@ export default function App() {
       )}
 
       <main id="lesson-content" tabIndex={-1} className={view === 'room' ? 'w-full' : teacherWorkspace ? 'teacher-workspace-main' : 'max-w-6xl mx-auto px-4 py-5 sm:py-8'}>
+        <DeferredView resetKey={view}>
         {view === 'loading' && (
           <div className="max-w-md mx-auto my-24 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto text-xl animate-pulse">
@@ -446,6 +408,8 @@ export default function App() {
             <p className="text-xs font-bold text-slate-400">Загрузка Lesson Engine...</p>
           </div>
         )}
+
+        {view==='auth_check_error'&&authCheckError&&<section className="paper-message max-w-md mx-auto my-20" role="alert"><h2>Не удалось проверить вход</h2><p>Сервер временно не отвечает. Сохранённая сессия не удалена.</p><div className="flex flex-wrap gap-2 justify-center"><button type="button" className="paper-primary" onClick={retryAuth}>Повторить подключение</button><button type="button" className="creation-secondary" onClick={handleLogout}>Сменить аккаунт</button></div></section>}
 
         {view === 'role_select' && (
           <section aria-labelledby="welcome-heading" className="studio-welcome">
@@ -560,8 +524,12 @@ export default function App() {
           />
         )}
 
+        </DeferredView>
+
         {viewSubmissionsLesson && isTeacher && isAuthenticated && (
-          <SubmissionsModal lesson={viewSubmissionsLesson} onClose={() => setViewSubmissionsLesson(null)} />
+          <DeferredView onDismiss={() => setViewSubmissionsLesson(null)}>
+            <SubmissionsModal lesson={viewSubmissionsLesson} onClose={() => setViewSubmissionsLesson(null)} />
+          </DeferredView>
         )}
       </main>
     </div>

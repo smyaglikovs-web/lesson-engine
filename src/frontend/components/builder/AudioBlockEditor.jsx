@@ -4,6 +4,7 @@ import { apiFetch } from '../../utils/api.js';
 import { useFeedback } from '../ui/FeedbackProvider.jsx';
 import { DeviceVoiceControl } from '../ui/DeviceVoiceControl.jsx';
 import { LocalWavImport } from './LocalWavImport.jsx';
+import {LOCAL_SCRIPT_MAX_CHARS} from '../../../audioWavPlan.js';
 import { LocalKokoroAudio } from './LocalKokoroAudio.jsx';
 
 const field = 'w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-900';
@@ -88,7 +89,7 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
     <fieldset disabled={!!busy || localBusy || kokoroBusy} className="min-w-0 space-y-4 rounded-2xl bg-indigo-50 p-4">
       <h3 className="font-bold text-indigo-950">Аудирование на английском</h3>
       <div className="space-y-2 rounded-xl border border-slate-200 bg-white/80 p-3 text-xs text-slate-700">
-        {aiStatus ? <p role="status">{textAvailable ? 'ИИ сценариев настроен' : 'ИИ сценариев не настроен'} · {audioAvailable ? 'резервная серверная озвучка настроена' : 'резервная серверная озвучка не настроена'}. Локальный Heart ниже не требует настройки API; серверная доступность проверяется при запросе.</p> :
+        {aiStatus ? <p role="status">{textAvailable ? 'ИИ сценариев настроен' : 'ИИ сценариев не настроен'} · {audioAvailable ? 'резервная серверная озвучка настроена' : 'резервная серверная озвучка не настроена'}. Локальный Heart ниже не требует настройки API; одна запись до двух минут. Серверный резерв проверяется отдельно.</p> :
           <p role="status">{statusError?'Не удалось получить настройки ИИ.':'Проверяем настройки ИИ…'} Ручной сценарий и ссылка на запись доступны.</p>}
         {(!aiStatus || hosted.some(p=>p.text&&!p.publicOnly||p.tts)) && aiStatus?.mode!=='private' && <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={allowHosted} onChange={e=>setAllowHosted(e.target.checked)}/>
@@ -107,13 +108,13 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
         <button type="button" className={action} disabled={custom && !topic.trim()} onClick={createScript}>Создать сценарий</button>
       </div>
       {parts.map((text, i) => (
-        <label key={i} className="block text-sm font-semibold">Часть {i + 1} · {text.length}/1800
+        <label key={i} className="block text-sm font-semibold">Часть {i + 1} · {text.length}/{LOCAL_SCRIPT_MAX_CHARS}
           <textarea className={field + ' mt-1 font-normal'} rows={4} value={text} placeholder="Вставьте свой текст или создайте сценарий"
             onChange={e => {setAllowHosted(false);const next=parts.map((t,j)=>i===j?e.target.value:t);onChange({...block,scriptDraft:next,...(deviceOnly?{transcript:next.join('\n\n')}: {})});}} />
         </label>
       ))}
       <details className="rounded-xl border border-slate-200 bg-white/80 p-3">
-       <summary className="cursor-pointer text-sm font-bold text-indigo-900">Резервная серверная озвучка (по желанию)</summary>
+       <summary className="cursor-pointer text-sm font-bold text-indigo-900">Резервная серверная озвучка (до 1800 символов в части)</summary>
        <div className="mt-3 flex flex-wrap items-center gap-3">
         <select className="rounded-lg p-2" aria-label="Резервный голос" value={speaker} onChange={e => onChange({ ...block, speaker: e.target.value })}>
           <option value="luna">Luna</option><option value="orion">Orion</option><option value="asteria">Asteria</option>
@@ -133,7 +134,7 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
       )}
       {tracks.map(t => t.audioUrl && <div key={t.id} className="text-sm">
         {t.title} {t.engine === 'aura-1' && '· резервный голос Asteria'}
-        <ListeningPlayer key={t.audioUrl} src={t.audioUrl} speed={speed} onSpeedChange={changeSpeed} />
+        <ListeningPlayer key={t.audioUrl} src={t.audioUrl} transport={t.audioTransport} speed={speed} onSpeedChange={changeSpeed} />
       </div>)}
       {!tracks.length && <>
         <input className={field} aria-label="Ссылка на аудио" placeholder="Или вставьте ссылку на аудио" value={block.url || ''}

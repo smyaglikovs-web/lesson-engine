@@ -104,6 +104,18 @@ export async function ensureTables(env) {
     `).run();
 
     await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS long_audio_uploads (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        chunk_count INTEGER NOT NULL,
+        header_b64 TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','complete')),
+        expires_at INTEGER NOT NULL
+      );
+    `).run();
+
+    await env.DB.prepare(`
       CREATE TABLE IF NOT EXISTS room_participants (
         room_id TEXT NOT NULL,
         student_id TEXT NOT NULL,
@@ -129,6 +141,7 @@ export async function ensureTables(env) {
 
     const indexes = [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_book_copy ON lessons(teacher_id,book_ref)`,
+      `CREATE INDEX IF NOT EXISTS idx_long_audio_owner_state ON long_audio_uploads(owner_id,state,expires_at)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_level ON lessons(level)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_folder ON lessons(folder_name)`,
       `CREATE INDEX IF NOT EXISTS idx_lessons_teacher ON lessons(teacher_id)`,

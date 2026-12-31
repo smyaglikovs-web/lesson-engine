@@ -35,12 +35,13 @@ test('short explicit LEGO uses bounded Qwen instruct lane with complete, unchang
 test('long source, large requested outputs (EN/RU), unsafe partial edits, scans, whole lessons, podcast and legacy requests skip compact Groq',async t=>{
   const fetch=t.mock.method(globalThis,'fetch',()=>{throw Error('Network forbidden');});
   for(const payload of [
-    {...request,sourceText:'English sentence '.repeat(200)},
+    {...request,sourceText:'English sentence '.repeat(350)},
     {...request,targetType:'text',instruction:'Write an 800-word reading.'},
+    {...request,targetType:'text',instruction:'Write eight hundred words.'},
     {...request,targetType:'flashcards',instruction:'Generate 35 flashcards with examples.'},
     {...request,targetType:'flashcards',instruction:'Создай 24 карточки с примерами.'},
     {...request,targetType:'matching',instruction:'Create thirty pairs.'},
-    {...request,operation:'expand',sourceBlock:{type:'text',text:'Original detail '.repeat(100)},targetType:'text',instruction:'Expand without losing facts.'},
+    {...request,operation:'expand',sourceBlock:{type:'text',text:'Original detail '.repeat(200)},targetType:'text',instruction:'Expand without losing facts.'},
     {...request,operation:'revise',sourceBlock:{type:'matching',pairs:[{left:'one',right:'один'},{left:'two',right:'два'}]},targetType:'matching',instruction:'Add an example.'},
     {actions:['multiple_choice'],sourceText:'The train arrives at noon.',allowHosted:true},
   ]){
@@ -112,4 +113,31 @@ test('real Worker teacher endpoint carries provider quota metadata, rejects unco
   const call=body=>worker.fetch(new Request('https://synthetic.invalid/api/ai/transform-block',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
   const unconsented=await call({...request,allowHosted:false});assert.equal(unconsented.status,503);assert.equal(fetch.mock.callCount(),0);
   const limited=await call(request);assert.equal(limited.status,429);const data=await limited.json();assert.equal(data.retryAfterSeconds,38);assert.equal(data.code,'free_quota');assert.doesNotMatch(data.error,/do not expose/);assert.equal(fetch.mock.callCount(),1);
+});
+
+test('new long C1 starter remains usable as exact LEGO source; title words are not quantities, source duplication is removed only when exact',async t=>{
+  const source='The train arrives at noon. '+Array.from({length:34},(_,i)=>`In scene ${i+1}, the adult learner compares different possible interpretations.`).join(' ');
+  assert.ok(new TextEncoder().encode(source).length>2200&&new TextEncoder().encode(source).length<3600);
+  const calls=[];const f=t.mock.method(globalThis,'fetch',async(url,r)=>{assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');const b=JSON.parse(r.body);assert.equal(b.max_completion_tokens,850);calls.push(JSON.parse(b.messages[1].content));return answer({blocks:[block]});});
+  const p={...request,operation:'append',sourceBlock:{type:'text',text:source},sourceText:source,instruction:'Twenty One Pilots — Breach: ask one question from the supplied source.',level:'C1'};
+  const first=await transformBlockWithAI(groq,p);assert.equal(first.success,true,first.error);assert.equal(calls[0].sourceBlock.text,source);assert.equal(calls[0].sourceText,'','the complete source is present once, not clipped');
+  const additional='Use the learner’s interests as context.';const second=await transformBlockWithAI(groq,{...p,sourceText:additional});assert.equal(second.success,true,second.error);assert.equal(calls[1].sourceText,additional);assert.equal(calls[1].sourceBlock.text,source);
+  const standalone=await transformBlockWithAI(groq,{...request,sourceText:source,instruction:'Twenty One Pilots and Breach: one comprehension question.',level:'C1'});assert.equal(standalone.success,true,standalone.error);assert.equal(calls[2].sourceText,source);assert.equal(f.mock.callCount(),3);
+});
+
+test('standalone C1 350-word request can use the real 850-token lane; larger classes of work and raw oversized source fail without truncation',async t=>{
+  const raw={type:'text',text:Array.from({length:350},(_,i)=>'word'+i).join(' ')};
+  const f=t.mock.method(globalThis,'fetch',async(_url,r)=>{const b=JSON.parse(r.body);assert.equal(b.max_completion_tokens,850);return answer({blocks:[raw]});});
+  for(const instruction of ['Write a 350-word reading about music.','Write three hundred words about music.','Twenty One Pilots Breach — create a C1 text.']){
+    const r=await transformBlockWithAI(groq,{...request,targetType:'text',instruction,sourceText:'',level:'C1'});assert.equal(r.success,true,r.error);assert.equal(r.newBlocks[0].text,raw.text);
+  }
+  for(const instruction of ['Write 800 words.','Write eight hundred words.','Write a full lesson.']){
+    const r=await transformBlockWithAI(groq,{...request,targetType:'text',instruction,sourceText:'',level:'C1'});assert.equal(r.code,'provider_unavailable');assert.match(r.error,/лимит Groq/);
+  }
+  const oversized=await transformBlockWithAI(groq,{...request,sourceText:'x'.repeat(12001)});assert.equal(oversized.code,'invalid_input');assert.equal(f.mock.callCount(),3);
+});
+
+test('provider diagnostic for LEGO failure is actionable without exposing upstream text or secret',async t=>{
+  const f=t.mock.method(globalThis,'fetch',async()=>new Response('private provider details',{status:401}));const r=await transformBlockWithAI(groq,request);
+  assert.equal(r.code,'provider_unavailable');assert.deepEqual(r.diagnostic,{provider:'groq',kind:'access_rejected',httpStatus:401});assert.match(r.error,/HTTP 401/);assert.doesNotMatch(r.error,/private provider details/);assert.equal(f.mock.callCount(),1);
 });

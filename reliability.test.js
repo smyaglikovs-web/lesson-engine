@@ -178,7 +178,7 @@ test('word bank renders one usable phrase and accepts alternative keys', async (
 
 import { prepareLesson, prepareBlock } from './src/lessonInput.js';
 import { needsReview } from './src/gradingMode.js';
-import { transformBlockWithAI, runAiPipeline, sanitizeBlockStructure } from './src/api/ai.js';
+import { transformBlockWithAI, runAiPipeline } from './src/api/ai.js';
 
 test('alternative JSON schemas, nested quizzes and reused IDs become an editable copy', () => {
   const lesson=prepareLesson({id:'do-not-overwrite',teacher_id:'other',slides:[{items:[
@@ -199,7 +199,7 @@ test('alternative JSON schemas, nested quizzes and reused IDs become an editable
   assert.throws(()=>prepareLesson({blocks:[{type:'unknown'}]}),/блок 1/);
   assert.throws(()=>prepareLesson({pages:[]}));
   assert.throws(()=>prepareBlock({type:'categorization',categories:['a','b'],items:[{text:'x',categoryIndex:2}]}));
-  assert.equal(sanitizeBlockStructure({type:'quiz',question:'Why?',options:['yes','no']})[0].correct,null);
+  assert.equal(prepareBlock({type:'quiz',question:'Why?',options:['yes','no']}).correct,null);
 });
 
 test('grade every scored type together and leave all manual and practice tools unscored', async()=>{

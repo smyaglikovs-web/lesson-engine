@@ -11,6 +11,7 @@ import { blockPresentation, BLOCK_GROUPS } from './builder/blockPresentation.js'
 import { canGenerate, canRevise, material, createAiTarget, applyBuilderProposal, undoBuilderProposal, updateBuilderBlock } from './builder/builderAi.js';
 import './builder/builder-design.css';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+import { editorIndex, validIndex, reorderEditorItems, removeEditorPage, removeEditorBlock, moveEditorBlock, editorRenderKey } from './builder/editorIdentity.js';
 
 function QuickInsertMenu({onManual,onGenerate,onClose}) {
   const [type,setType]=useState('text');
@@ -58,6 +59,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   const [draggedBlockIdx, setDraggedBlockIdx] = useState(null);
   const [dragOverTarget, setDragOverTarget] = useState(null);
   const [activeInsertMenuIdx, setActiveInsertMenuIdx] = useState(null);
+  const dragSource=useRef(null);
+  const paletteSource=useRef(null);
+  const lessonRef=useRef(lesson);lessonRef.current=lesson;
 
   const onChangeLessonRef = useRef(onChangeLesson);
   onChangeLessonRef.current = onChangeLesson;
@@ -113,11 +117,10 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     if (!page || lesson.pages.length <= 1) return;
     if (page.blocks?.length && !await confirm({ title: 'Удалить страницу?',
       message: `«${page.title || 'Страница'}» и все её блоки будут удалены из черновика.`, confirmText: 'Удалить страницу', danger: true })) return;
-    updateLessonState(prev => ({
-      ...prev,
-      pages: (prev.pages || []).filter(p => p.id !== page.id)
-    }));
-    setActivePageIndex(current => current >= idx ? Math.max(0, current - 1) : current);
+    const currentIndex=editorIndex(lessonRef.current.pages,page);
+    if(currentIndex<0){toast.info('Страница уже изменилась. Выберите её заново.');return;}
+    updateLessonState(prev=>removeEditorPage(prev,page));
+    setActivePageIndex(current => current >= currentIndex ? Math.max(0, current - 1) : current);
   };
 
   const handleUpdatePageTitle = (newTitle) => {
@@ -128,13 +131,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   };
 
   const handleReorderPages = (fromIdx, toIdx) => {
-    if (fromIdx === toIdx) return;
-    updateLessonState(prev => {
-      const pages = [...(prev.pages || [])];
-      const [movedPage] = pages.splice(fromIdx, 1);
-      pages.splice(toIdx, 0, movedPage);
-      return { ...prev, pages };
-    });
+    if (!validIndex(lesson.pages,fromIdx)||!validIndex(lesson.pages,toIdx)||fromIdx===toIdx) return;
+    updateLessonState(prev => {const pages=reorderEditorItems(prev.pages,fromIdx,toIdx);return pages===prev.pages?prev:{...prev,pages};});
 
     if (activePageIndex === fromIdx) setActivePageIndex(toIdx);
     else if (activePageIndex > fromIdx && activePageIndex <= toIdx) setActivePageIndex(activePageIndex - 1);
@@ -172,74 +170,36 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     catch(e){toast.error(e.message);}
   }
 
-  const handleUniversalDrop = (e, targetIdx, dropKind = 'divider') => {
-    e.preventDefault();
-    setDragOverTarget(null);
-
-    const paletteData = e.dataTransfer.getData('new-block-type') || e.dataTransfer.getData('text/plain');
-    if (paletteData && paletteData.startsWith('palette:')) {
-      const [cleanType,style] = paletteData.replace('palette:', '').trim().split(':');
-      if(!BLOCK_GROUPS.some(g=>g.items.some(([type])=>type===cleanType))) return;
-      handleInsertBlockAt(targetIdx, cleanType, null, style==='blank');
-      return;
+  const handleUniversalDrop = (e,targetIdx,dropKind='divider') => {
+    e.preventDefault();e.stopPropagation();setDragOverTarget(null);
+    const palette=paletteSource.current;
+    if(palette){
+      paletteSource.current=null;
+      if(!Number.isInteger(targetIdx)||targetIdx<0||targetIdx>activePage.blocks.length)return;
+      if(!BLOCK_GROUPS.some(g=>g.items.some(([type])=>type===palette.type)))return;
+      handleInsertBlockAt(targetIdx,palette.type,null,palette.blank);return;
     }
-
-    if (draggedBlockIdx !== null) {
-      updateLessonState(prev => {
-        const pages = [...(prev.pages || [])];
-        const blocks = [...(pages[activePageIndex]?.blocks || [])];
-        if (draggedBlockIdx < 0 || draggedBlockIdx >= blocks.length) return prev;
-
-        const [draggedItem] = blocks.splice(draggedBlockIdx, 1);
-        let insertAt = targetIdx;
-        if (dropKind === 'divider' && targetIdx > draggedBlockIdx) {
-          insertAt = targetIdx - 1;
-        }
-        insertAt = Math.max(0, Math.min(blocks.length, insertAt));
-        blocks.splice(insertAt, 0, draggedItem);
-
-        pages[activePageIndex] = { ...pages[activePageIndex], blocks };
-        return { ...prev, pages };
-      });
-      setDraggedBlockIdx(null);
-      setDraggableCardIdx(null);
+    const source=dragSource.current;dragSource.current=null;
+    if(source&&editorIndex(lesson.pages,source.page)===activePageIndex){
+      updateLessonState(prev=>moveEditorBlock(prev,source.page,source.block,targetIdx,dropKind));
     }
+    setDraggedBlockIdx(null);setDraggableCardIdx(null);
+  };
+  const handleUpdateBlock=(page,block,updated)=>updateLessonState(prev=>updateBuilderBlock(prev,page.id,block.id,block,updated,page));
+  const handleMoveBlock=(blockIdx,direction)=>{
+    const block=activePage.blocks[blockIdx];
+    if(block)updateLessonState(prev=>moveEditorBlock(prev,activePage,block,blockIdx+direction));
+  };
+  const handleDeleteBlock=async blockIdx=>{
+    const page=activePage,block=page.blocks?.[blockIdx];if(!block)return;
+    if(!await confirm({title:'Удалить блок?',message:'Упражнение исчезнет со страницы.',confirmText:'Удалить',danger:true}))return;
+    updateLessonState(prev=>removeEditorBlock(prev,page,block));
   };
 
-  const handleUpdateBlock=(pageId,block,updated)=>updateLessonState(prev=>updateBuilderBlock(prev,pageId,block.id,block,updated));
-
-  const handleMoveBlock = (blockIdx, direction) => {
-    updateLessonState(prev => {
-      const blocks = [...(prev.pages?.[activePageIndex]?.blocks || [])];
-      const targetIdx = blockIdx + direction;
-      if (targetIdx < 0 || targetIdx >= blocks.length) return prev;
-
-      const temp = blocks[blockIdx];
-      blocks[blockIdx] = blocks[targetIdx];
-      blocks[targetIdx] = temp;
-
-      return {
-        ...prev,
-        pages: (prev.pages || []).map((p, pIdx) => pIdx === activePageIndex ? { ...p, blocks } : p)
-      };
-    });
-  };
-
-  const handleDeleteBlock = async (blockIdx) => {
-    const pageId = activePage.id, blockId = activePage.blocks?.[blockIdx]?.id;
-    if (!blockId) return;
-    if (!await confirm({ title: 'Удалить блок?', message: 'Упражнение исчезнет со страницы.', confirmText: 'Удалить', danger: true })) return;
-    updateLessonState(prev => ({
-      ...prev,
-      pages: (prev.pages || []).map(p =>
-        p.id === pageId ? { ...p, blocks: (p.blocks || []).filter(b => b.id !== blockId) } : p
-      )
-    }));
-  };
-
-  const allCollapsed = Boolean(activePage.blocks?.length) && activePage.blocks.every(b => collapsed[b.id]);
+  const uiBlockKey=i=>activePage.blocks[i]?.id!=null&&activePage.blocks.filter(b=>b.id===activePage.blocks[i].id).length===1?String(activePage.blocks[i].id):'duplicate-'+editorRenderKey(activePage.blocks,i);
+  const allCollapsed = Boolean(activePage.blocks?.length) && activePage.blocks.every((_,i) => collapsed[uiBlockKey(i)]);
   function togglePageBlocks() {
-    setCollapsed(previous => ({...previous, ...Object.fromEntries((activePage.blocks || []).map(b => [b.id, !allCollapsed]))}));
+    setCollapsed(previous => ({...previous, ...Object.fromEntries((activePage.blocks || []).map((_,i) => [uiBlockKey(i), !allCollapsed]))}));
   }
   function jumpToBlock(id) {
     if (!id) return;
@@ -338,7 +298,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
             <LayoutPanelLeft size={18}/> {toolsOpen ? 'Свернуть инструменты' : '+ Добавить блок'}
           </button>
           <div className={toolsOpen ? '' : 'hidden lg:block'}>
-            <BuilderPalette onAddTemplate={addTemplate} onAddBlock={(type,blank)=>{handleAddBlock(type,blank); setToolsOpen(false);}} onGenerateBlock={type=>openAi(activePage.blocks?.length||0,'generate',type)}/>
+            <BuilderPalette onDragPaletteStart={(type,blank)=>{paletteSource.current={type,blank};dragSource.current=null;}} onDragPaletteEnd={()=>{paletteSource.current=null;setDragOverTarget(null);}} onAddTemplate={addTemplate} onAddBlock={(type,blank)=>{handleAddBlock(type,blank); setToolsOpen(false);}} onGenerateBlock={type=>openAi(activePage.blocks?.length||0,'generate',type)}/>
           </div>
         </aside>
 
@@ -353,7 +313,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
             <div className="studio-page-tools">
               <select aria-label="Перейти к блоку" value="" disabled={!activePage.blocks?.length} onChange={event => jumpToBlock(event.target.value)}>
                 <option value="" disabled>Перейти к блоку…</option>
-                {(activePage.blocks || []).map((b,i) => <option key={b.id} value={b.id}>{i+1}. {blockPresentation(b.type).label}{b.title ? ' · '+b.title : ''}</option>)}
+                {(activePage.blocks || []).map((b,i) => <option key={uiBlockKey(i)} value={uiBlockKey(i)}>{i+1}. {blockPresentation(b.type).label}{b.title ? ' · '+b.title : ''}</option>)}
               </select>
               <button type="button" className="studio-page-tool" disabled={!activePage.blocks?.length} onClick={togglePageBlocks}>
                 {allCollapsed ? <ChevronDown size={16}/> : <ChevronUp size={16}/>} <span>{allCollapsed ? 'Развернуть все' : 'Свернуть все'}</span>
@@ -364,7 +324,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
           </div>
           {(activePage.blocks || []).length === 0 ? (
             <div
-              onDragOver={(e) => { e.preventDefault(); setDragOverTarget('empty-canvas'); }}
+              onDragEnter={e=>{if(dragSource.current||paletteSource.current)e.preventDefault();}} onDragOver={(e) => { e.preventDefault(); setDragOverTarget('empty-canvas'); }}
               onDragLeave={() => setDragOverTarget(null)}
               onDrop={(e) => handleUniversalDrop(e, 0, 'divider')}
               className={`studio-empty p-10 rounded-3xl border-2 border-dashed transition-all text-center space-y-3 ${
@@ -382,9 +342,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
           ) : (
             <>
               {(activePage.blocks || []).map((block, idx) => (
-                <React.Fragment key={block.id || idx}>
+                <React.Fragment key={editorRenderKey(lesson.pages,activePageIndex)+':'+uiBlockKey(idx)}>
                   <div
-                    onDragOver={(e) => { e.preventDefault(); setDragOverTarget(`divider-${idx}`); }}
+                    onDragEnter={e=>{if(dragSource.current||paletteSource.current)e.preventDefault();}} onDragOver={(e) => { e.preventDefault(); setDragOverTarget(`divider-${idx}`); }}
                     onDragLeave={() => { if (dragOverTarget === `divider-${idx}`) setDragOverTarget(null); }}
                     onDrop={(e) => handleUniversalDrop(e, idx, 'divider')}
                     className={`relative group/divider py-1 flex flex-col items-center justify-center transition-all ${
@@ -414,17 +374,17 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                   </div>
 
                   <div
-                    id={'editor-' + block.id}
+                    id={'editor-' + uiBlockKey(idx)}
                     tabIndex={-1}
                     style={{ scrollMarginTop: '7rem' }}
                     draggable={draggableCardIdx === idx}
-                    onDragStart={() => setDraggedBlockIdx(idx)}
+                    onDragStart={e => {if(draggableCardIdx!==idx)return;dragSource.current={page:activePage,block};paletteSource.current=null;e.dataTransfer.setData('text/plain','lesson-block');e.dataTransfer.effectAllowed='move';setDraggedBlockIdx(idx);}}
                     onDragEnd={() => {
-                      setDraggableCardIdx(null);
+                      dragSource.current=null;setDraggableCardIdx(null);
                       setDraggedBlockIdx(null);
                       setDragOverTarget(null);
                     }}
-                    onDragOver={(e) => {
+                    onDragEnter={e=>{if(dragSource.current||paletteSource.current)e.preventDefault();}} onDragOver={(e) => {
                       e.preventDefault();
                       setDragOverTarget(`card-${idx}`);
                     }}
@@ -440,8 +400,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                     <div className="studio-module-header flex justify-between items-center pb-3 mb-3 flex-wrap gap-2">
                       <div className="flex items-center gap-2">
                         <span
-                          onMouseDown={() => setDraggableCardIdx(idx)}
-                          onMouseUp={() => setDraggableCardIdx(null)}
+                          onPointerDown={() => setDraggableCardIdx(idx)}
+                          onPointerUp={() => setDraggableCardIdx(null)}
+                          onPointerCancel={()=>{if(!dragSource.current)setDraggableCardIdx(null);}}
                           className="studio-grip"
                           title="Потяните для изменения порядка"
                         >
@@ -456,9 +417,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button type="button" title="Дублировать блок" className="studio-icon-action" onClick={() => handleInsertBlockAt(idx+1, block.type, block)}><Copy size={16}/></button>
-                        <button type="button" title={collapsed[block.id] ? 'Развернуть блок' : 'Свернуть блок'} className="studio-icon-action" aria-expanded={!collapsed[block.id]}
-                          onClick={() => setCollapsed(c => ({ ...c, [block.id]: !c[block.id] }))}>
-                          {collapsed[block.id] ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}
+                        <button type="button" title={collapsed[uiBlockKey(idx)] ? 'Развернуть блок' : 'Свернуть блок'} className="studio-icon-action" aria-expanded={!collapsed[uiBlockKey(idx)]}
+                          onClick={() => setCollapsed(c => ({ ...c, [uiBlockKey(idx)]: !c[uiBlockKey(idx)] }))}>
+                          {collapsed[uiBlockKey(idx)] ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}
                         </button>
                         <button
                           type="button"
@@ -480,10 +441,10 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                       </>}
                       <button type="button" className="lego-block-action lego-block-append" onClick={()=>openAi(idx,'append','multiple_choice')}><Sparkles size={15}/> Добавить ИИ-задание</button>
                     </div>
-                    <div className="studio-module-body" hidden={!!collapsed[block.id]}>
+                    <div className="studio-module-body" hidden={!!collapsed[uiBlockKey(idx)]}>
                     <EditableBlockCard
                       block={block}
-                      onChange={updated => handleUpdateBlock(activePage.id,block,updated)}
+                      onChange={updated => handleUpdateBlock(activePage,block,updated)}
                       lesson={lesson}
                       pages={lesson.pages || []}
                       availableSourceBlocks={availableSourceBlocks}
@@ -498,7 +459,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
               ))}
 
               <div
-                onDragOver={(e) => { e.preventDefault(); setDragOverTarget('bottom-zone'); }}
+                onDragEnter={e=>{if(dragSource.current||paletteSource.current)e.preventDefault();}} onDragOver={(e) => { e.preventDefault(); setDragOverTarget('bottom-zone'); }}
                 onDragLeave={() => { if (dragOverTarget === 'bottom-zone') setDragOverTarget(null); }}
                 onDrop={(e) => handleUniversalDrop(e, activePage.blocks.length, 'divider')}
                 className={`relative group/bottom py-2 flex flex-col items-center justify-center transition-all ${

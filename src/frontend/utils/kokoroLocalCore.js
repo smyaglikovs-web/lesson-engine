@@ -1,3 +1,4 @@
+import {LONG_WAV_SECONDS,LONG_WAV_BYTES,LOCAL_SCRIPT_MAX_CHARS,SHORT_WAV_BYTES,LONG_AUDIO_TRANSPORT} from '../../audioWavPlan.js';
 export const KOKORO_MODEL='onnx-community/Kokoro-82M-v1.0-ONNX';
 export const KOKORO_REVISION='1939ad2a8e416c0acfeecc08a694d14ef25f2231';
 export const KOKORO_MODEL_BYTES=92361116;
@@ -5,14 +6,15 @@ export const KOKORO_MODEL_SHA256='fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b
 export const KOKORO_MODEL_URL=`https://huggingface.co/${KOKORO_MODEL}/resolve/${KOKORO_REVISION}/onnx/model_quantized.onnx`;
 export const KOKORO_VOICE='af_heart';
 export const KOKORO_VOICE_LABEL='Heart · American English';
-export const KOKORO_UPLOAD_MAX_SECONDS=24;
-export const KOKORO_UPLOAD_MAX_BYTES=44+24000*2*KOKORO_UPLOAD_MAX_SECONDS;
+export const KOKORO_UPLOAD_MAX_SECONDS=LONG_WAV_SECONDS;
+export const KOKORO_UPLOAD_MAX_BYTES=LONG_WAV_BYTES;
 export const KOKORO_LOCAL_MAX_TRACKS=12;
+export const KOKORO_LOCAL_MAX_CHUNKS=20;
 export function isKokoroVoice(voice){return voice===KOKORO_VOICE;}
 // Sentence-aware grouping preserves all words and punctuation; never silently truncate.
 export function splitKokoroParts(parts,maxChars=350){
- if(!Array.isArray(parts)||!parts.length||parts.some(t=>typeof t!=='string'||!t.trim()||t.length>1800))throw Error('Заполните все части сценария (до 1800 символов в каждой).');
- if(![180,350].includes(maxChars))throw Error('Неверный размер фрагмента.');
+ if(!Array.isArray(parts)||!parts.length||parts.some(t=>typeof t!=='string'||!t.trim()||t.length>LOCAL_SCRIPT_MAX_CHARS))throw Error('Заполните все части сценария (до 3600 символов в каждой).');
+ if(![180,350,1200].includes(maxChars))throw Error('Неверный размер фрагмента.');
  const result=[];
  for(const source of parts){
   const text=source.trim();const sentences=typeof Intl.Segmenter==='function'?[...new Intl.Segmenter('en',{granularity:'sentence'}).segment(text)].map(x=>x.segment.trim()).filter(Boolean):[text];
@@ -27,16 +29,16 @@ export function splitKokoroParts(parts,maxChars=350){
  }
  const normalize=t=>t.replace(/\s+/g,' ').trim();
  if(normalize(result.join(' '))!==normalize(parts.join(' ')))throw Error('Не удалось разделить сценарий без потери текста.');
- if(result.length>KOKORO_LOCAL_MAX_TRACKS)throw Error('Сценарий слишком длинный для одной локальной сессии. Создайте несколько блоков аудио.');
+ if(result.length>KOKORO_LOCAL_MAX_CHUNKS)throw Error('Сценарий слишком длинный для одной локальной сессии. Создайте несколько блоков аудио.');
  return result;
 }
 // Internal model chunks are not native player tracks. Preserve one complete authored part by default.
 // A teacher may explicitly create separate short tracks only if a full WAV exceeds the upload limit.
 export function planKokoroTracks(parts,splitForUpload=false){
- // Validate global bounds before individual chunks; at most 12 internal computations per local request.
- const all=splitKokoroParts(parts,splitForUpload?180:350);
- const groups=splitForUpload?all.map(text=>({text,chunks:[text]})):parts.map(text=>({text,chunks:splitKokoroParts([text],350)}));
- if(groups.length>KOKORO_LOCAL_MAX_TRACKS||groups.reduce((n,g)=>n+g.chunks.length,0)>KOKORO_LOCAL_MAX_TRACKS)throw Error('Сценарий слишком длинный для одной локальной сессии. Создайте несколько блоков аудио.');
+ // Validate global bounds before individual chunks; at most 20 internal computations per local request.
+ const all=splitKokoroParts(parts,splitForUpload?1200:350);
+ const groups=splitForUpload?all.map(text=>({text,chunks:splitKokoroParts([text],350)})):parts.map(text=>({text,chunks:splitKokoroParts([text],350)}));
+ if(groups.length>KOKORO_LOCAL_MAX_TRACKS||groups.reduce((n,g)=>n+g.chunks.length,0)>KOKORO_LOCAL_MAX_CHUNKS)throw Error('Сценарий слишком длинный для одной локальной сессии. Создайте несколько блоков аудио.');
  return groups;
 }
 export function joinKokoroSamples(buffers){
@@ -54,5 +56,6 @@ export function pcm16Wav(samples,sampleRate=24000){
 export function canUploadKokoroClip(clip){return Number.isFinite(clip?.seconds)&&clip.seconds>0&&clip.seconds<=KOKORO_UPLOAD_MAX_SECONDS&&Number.isInteger(clip?.bytes)&&clip.bytes>44&&clip.bytes<=KOKORO_UPLOAD_MAX_BYTES&&clip.bytes===44+Math.round(clip.seconds*48000);}
 export function kokoroTrack(clip,response,index,voice){
  if(response?.success!==true||response?.visibility!=='public-by-id'||response?.engine!=='kokoro-local'||response?.bytes!==clip.bytes||Math.abs(Number(response?.durationSeconds)-clip.seconds)>.01||!Number.isFinite(response?.durationSeconds)||!/^\/api\/audio\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(response?.audioUrl||''))throw Error('Сервер не подтвердил сохранение записи.');
- return {id:index+1,title:'Часть '+(index+1),text:clip.text,audioUrl:response.audioUrl,speaker:voice,engine:'kokoro-local',durationSeconds:clip.seconds};
+ if(clip.bytes>SHORT_WAV_BYTES&&response.transport!==LONG_AUDIO_TRANSPORT)throw Error('Сервер не подтвердил полную запись.');
+ return {id:index+1,title:'Часть '+(index+1),text:clip.text,audioUrl:response.audioUrl,speaker:voice,engine:'kokoro-local',durationSeconds:clip.seconds,...(response.transport===LONG_AUDIO_TRANSPORT?{audioTransport:LONG_AUDIO_TRANSPORT}:{})};
 }

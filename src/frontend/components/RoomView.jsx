@@ -1,5 +1,6 @@
 import { normalizePageIndex, reconcileSharedAnswers, isNewTeacherBroadcast } from '../utils/classroomUx.js';
 import { resolveRoomMode, roomDraftKey } from '../utils/classroomMode.js';
+import { createRoomStorage } from '../utils/roomStorage.js';
 import { createAnswerQueue } from '../utils/answerQueue.js';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
@@ -49,6 +50,9 @@ const LessonPaperArt = () => (
 
 export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) => {
   const { toast, confirm } = useFeedback();
+  const [storageLimited,setStorageLimited]=useState(false);
+  const roomStorage=useMemo(()=>createRoomStorage(()=>localStorage,()=>setStorageLimited(true)),[]);
+  const finishPending=useRef(false);
 
   // Navigation Indices
   const [currentSlideIdx, setCurrentSlideIdx] = useState(0);
@@ -241,14 +245,14 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
 
   // Student Identity & Local Cache
   useEffect(() => {
-    let sId = localStorage.getItem('ls_student_id');
+    let sId = roomStorage.getItem('ls_student_id');
     if (!sId) {
       sId = 'stu_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
-      localStorage.setItem('ls_student_id', sId);
+      roomStorage.setItem('ls_student_id', sId);
     }
     setStudentId(sId);
 
-    const savedName = localStorage.getItem(`ls_name_${roomId}`) || localStorage.getItem('ls_student_name');
+    const savedName = roomStorage.getItem(`ls_name_${roomId}`) || roomStorage.getItem('ls_student_name');
     if (savedName) {
       setStudentName(savedName);
       setHasStarted(true);
@@ -264,7 +268,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
     setRoomStateReady(false);
     notepadDirtyRef.current = false;
     setRoomAnswers({});
-    const savedAnswers = localStorage.getItem(roomDraftKey(roomMode, roomId, sId));
+    const savedAnswers = roomStorage.getItem(roomDraftKey(roomMode, roomId, sId));
     if (savedAnswers) {
       try {
         setRoomAnswers(JSON.parse(savedAnswers));
@@ -291,7 +295,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
 
   // Live Co-Op Polling
   useEffect(() => {
-    if (!roomId || isHomeworkMode) return;
+    if (!roomId || !studentId || isHomeworkMode) return;
 
     let active = true;
     let loading = false;
@@ -332,9 +336,9 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
 
         const epoch = data.resetEpoch || 0;
         const epochKey = 'ls_reset_' + roomId;
-        const previous = lastResetEpochRef.current ?? Number(localStorage.getItem(epochKey) || 0);
+        const previous = lastResetEpochRef.current ?? Number(roomStorage.getItem(epochKey) || 0);
         lastResetEpochRef.current = epoch;
-        if (epoch !== previous) localStorage.setItem(epochKey, String(epoch));
+        if (epoch !== previous) roomStorage.setItem(epochKey, String(epoch));
         if (epoch > previous) {
           queue.clear();
           setSync('saved');
@@ -343,14 +347,14 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
           setIsCompleted(false);
           setFinalScore(null);
           setCurrentSlideIdx(0);
-          localStorage.removeItem(draftKey);
+          roomStorage.removeItem(draftKey);
           if (!isTeacher) toast.info('Преподаватель сбросил ответы урока.');
         } else if (data.sharedAnswers) {
           const beforeKeys = lastSharedKeysRef.current;
           lastSharedKeysRef.current = Object.keys(data.sharedAnswers);
           setRoomAnswers(prev => {
             const next = reconcileSharedAnswers(prev, beforeKeys, data.sharedAnswers, queue.has);
-            try { localStorage.setItem(draftKey, JSON.stringify(next)); } catch {}
+            try { roomStorage.setItem(draftKey, JSON.stringify(next)); } catch {}
             return next;
           });
         }
@@ -421,9 +425,10 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
     fetchState();
     const interval = setInterval(fetchState, showWhiteboard ? 800 : 1200);
     return () => { active = false; clearInterval(interval); };
-  }, [roomId, isTeacher, isHomeworkMode, toast, queue, draftKey, totalSlides, showWhiteboard]);
+  }, [roomId, studentId, isTeacher, isHomeworkMode, toast, queue, draftKey, totalSlides, showWhiteboard]);
 
   const handleAnswerChange = (blockId, newVal) => {
+    if(finishPending.current)return;
     setRoomAnswers(prev => {
       const updated = { ...prev };
       if (newVal === null || newVal === undefined) {
@@ -432,7 +437,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
         updated[blockId] = newVal;
       }
       try {
-        localStorage.setItem(draftKey, JSON.stringify(updated));
+        roomStorage.setItem(draftKey, JSON.stringify(updated));
       } catch {}
       return updated;
     });
@@ -556,8 +561,8 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
     if (e) e.preventDefault();
     if (!studentName.trim()) return;
     setHasStarted(true);
-    localStorage.setItem(`ls_name_${roomId}`, studentName.trim());
-    localStorage.setItem('ls_student_name', studentName.trim());
+    roomStorage.setItem(`ls_name_${roomId}`, studentName.trim());
+    roomStorage.setItem('ls_student_name', studentName.trim());
   };
 
   const handleCopyStudentLink = async () => {
@@ -618,16 +623,18 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
     setBroadcastSlideIdx(0);
     setIsCompleted(false);
     setFinalScore(null);
-    localStorage.removeItem(draftKey);
+    roomStorage.removeItem(draftKey);
 
   };
 
   const handleFinish = async () => {
+    if(finishPending.current)return;
     if (isTeacher) {
       exitRoomSafely();
       return;
     }
 
+    finishPending.current=true;
     const ok = await confirm({
       title: isPractice ? 'Завершить тренировку?' : 'Сдать работу?',
       message: isPractice
@@ -635,11 +642,12 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
         : 'Ваши ответы будут проверены и отправлены преподавателю.',
       confirmText: isPractice ? 'Завершить' : 'Сдать ➔'
     });
-    if (!ok) return;
+    if (!ok){finishPending.current=false;return;}
     if (isPractice) {
       // Dictionary trainers exist only on this device. Replays are personal too.
       setIsCompleted(true);
-      localStorage.removeItem(draftKey);
+      roomStorage.removeItem(draftKey);
+      finishPending.current=false;
       playVictorySound();
       triggerConfetti();
       return;
@@ -656,16 +664,17 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
           answers: roomAnswers
         })
       });
+      if(data?.success!==true)throw Error(data?.error||'Сервер не подтвердил сдачу. Ответы остались в уроке.');
       playVictorySound();
       triggerConfetti();
       if (data.score !== undefined) setFinalScore(data);
       setIsCompleted(true);
-      localStorage.removeItem(draftKey);
+      roomStorage.removeItem(draftKey);
       toast.success('Работа успешно сдана!');
     } catch (e) {
       toast.error(e.message || 'Ошибка при отправке работы');
     } finally {
-      setSubmitting(false);
+      finishPending.current=false;setSubmitting(false);
     }
   };
 
@@ -761,7 +770,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
         <div className="scrap-rail-sheet scrap-xp pt-4 border-t border-slate-100 flex items-center justify-between px-1">
           <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
             <Star className="w-4 h-4 text-amber-500" />
-            <span>Бонус XP</span>
+            <span title="Локальные метки; не записываются в журнал и не начисляются ученику">XP · заметка<br/><small>только здесь</small></span>
           </span>
           <div className="flex items-center gap-1.5">
             <button type="button" aria-label="Уменьшить бонус XP" onClick={() => setXpAward(Math.max(0, xpAward - 1))} className="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center cursor-pointer transition">
@@ -1116,12 +1125,13 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
                     <h1 id="scrap-slide-heading">{activeSlide.title}</h1>
                     {activeLesson.topic && activeLesson.topic !== activeSlide.title && <p className="scrap-topic">{activeLesson.topic}</p>}
                     <div className="scrap-step-track" aria-hidden="true">
-                      {slides.slice(0, 12).map((_, i) => <span key={i} data-step={i<safeSlideIdx ? 'past' : i===safeSlideIdx ? 'current' : 'future'}/>)}
+                      {totalSlides<=12?slides.map((_,i)=><span key={i} data-step={i<safeSlideIdx?'past':i===safeSlideIdx?'current':'future'}/>):<div className="scrap-long-progress"><i style={{width:`${progressPct}%`}}/></div>}
                     </div>
                   </div>
                   <LessonPaperArt/>
                 </section>
 
+                {storageLimited&&<p className="scrap-storage-warning" role="status">Локальное сохранение ответов недоступно. Не перезагружайте страницу; ответы остаются в открытом уроке.{!isHomeworkMode?' Синхронизация класса работает отдельно.':''}</p>}
                 {isTeacher && isSyncNeeded && (
                   <div className="scrap-sync-callout" role="status">
                     <div><strong>Вы открыли страницу {safeSlideIdx + 1}</strong><p>Ученик пока видит страницу {broadcastSlideIdx + 1}.</p></div>
@@ -1180,7 +1190,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
                 )}
 
                 {/* OPEN CALM LESSON CANVAS (NO DOUBLE-NESTED WHITE BOX!) */}
-                <div className="scrap-lessons space-y-5 min-h-[360px] w-full min-w-0">
+                <fieldset disabled={submitting} aria-busy={submitting} className="scrap-lessons space-y-5 min-h-[360px] w-full min-w-0">
                   {activeSlide.blocks.length === 0 ? (
                     <div className="bg-white rounded-3xl border border-slate-200/80 text-center py-20 text-slate-400">
                       <p className="font-bold text-sm">На этом слайде пока нет заданий.</p>
@@ -1191,7 +1201,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
                       const nativeType = normalizeBlockType(b.type);
                       if (nativeType === 'teacher_notes' && !isTeacher) return null;
                       return (
-                        <div className="scrap-lesson-block" data-block={nativeType} key={blockId}>
+                        <div className="scrap-lesson-block" data-block={nativeType} key={safeSlideIdx+':'+idx+':'+blockId}>
                           <NumberedBlock pages={slides} index={safeSlideIdx} position={idx}
                             block={{ ...b, id: blockId }}
                             value={roomAnswers[blockId]}
@@ -1202,7 +1212,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
                       );
                     })
                   )}
-                </div>
+                </fieldset>
               </div>
 
               {/* Personal browsing is always possible; a teacher broadcast re-syncs the class. */}

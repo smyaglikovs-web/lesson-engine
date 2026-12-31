@@ -1,8 +1,21 @@
+import { parseWordBankText } from '../../wordBank.js';
 import { bankLabel } from '../utils/grading.js';
 import { lessonOrder } from '../utils/lessonOrder.js';
-import React, { useState, useEffect, useMemo } from 'react';
-import { normalizeBlockType } from './BlockRenderer.jsx';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { normalizeBlockType } from '../../lessonInput.js';
 import { getAuthHeaders } from '../utils/api.js';
+import { makePrintQr } from '../utils/printQr.js';
+
+function PrintQrCode({ value, minSize }) {
+  const code = useMemo(() => makePrintQr(value, window.location.origin), [value]);
+  if (!code) return <span className="text-[10px] text-slate-500 break-words">QR-код недоступен для этой ссылки</span>;
+  return <svg className="mx-auto" style={{width: `${Math.max(minSize, code.size * 2)}px`, height: 'auto', maxWidth: '100%'}} viewBox={`0 0 ${code.size} ${code.size}`} role="img" aria-label="QR-код ссылки" shapeRendering="crispEdges">
+    <rect width={code.size} height={code.size} fill="#fff"/>
+    <path d={code.path} fill="#000"/>
+  </svg>;
+}
+
 
 function seededShuffle(arr) {
   const res = [...arr];
@@ -18,6 +31,31 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
   const [loading, setLoading] = useState(!lesson?.pages);
   const [includeQrCodes, setIncludeQrCodes] = useState(true);
   const [includeTeacherNotes, setIncludeTeacherNotes] = useState(false);
+  const dialogRef = useRef(null);
+  const closeRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const root = dialogRef.current;
+    const previousFocus = document.activeElement;
+    closeRef.current?.focus();
+    const keydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCloseRef.current(); return; }
+      if (event.key !== 'Tab' || !root) return;
+      const items = [...root.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href]')].filter(el => el.getClientRects().length);
+      if (!items.length) return;
+      const first=items[0], last=items[items.length-1];
+      if (!root.contains(document.activeElement) || (event.shiftKey && document.activeElement===first) || (!event.shiftKey && document.activeElement===last)) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener('keydown', keydown, true);
+    return () => {
+      document.removeEventListener('keydown', keydown, true);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected && previousFocus.getClientRects().length) previousFocus.focus({preventScroll:true});
+    };
+  }, []);
 
   useEffect(() => {
     if (!lesson?.pages && lesson?.id) {
@@ -159,28 +197,23 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
     }
 
     if (type === 'gap_fill_bank') {
-      const rawParts = (block.text || '').split(/\[(.*?)\]/);
-      const answers = rawParts.filter((_, i) => i % 2 === 1).map(w => w.trim()).filter(Boolean);
-      const distractors = Array.isArray(block.distractors) ? block.distractors : [];
-      const allWordPool = lessonOrder([...answers.map(bankLabel), ...distractors], block.id);
+      const {segments,keys,manualCount}=parseWordBankText(block.text||'');
+      const distractors=Array.isArray(block.distractors)?block.distractors.map(String).map(s=>s.trim()).filter(s=>s&&!/^[-_.?\s]+$/.test(s)):[];
+      const allWordPool=lessonOrder([...keys.map(k=>bankLabel(k.answer)),...distractors],block.id);
 
       return (
         <div key={idx} className="print-card my-5 p-4 border border-slate-300 rounded-xl space-y-3">
           <p className="font-extrabold text-xs text-slate-900 uppercase">
             🧩 {block.instruction || 'Fill the gaps using words from the bank:'}
           </p>
-          <div className="p-2.5 bg-slate-100 border border-slate-300 rounded-lg flex flex-wrap gap-2 text-xs font-bold font-mono">
+          {keys.length>0&&<div className="p-2.5 bg-slate-100 border border-slate-300 rounded-lg flex flex-wrap gap-2 text-xs font-bold font-mono">
             {allWordPool.map((w, wi) => (
               <span key={wi} className="px-2.5 py-0.5 bg-white border border-slate-300 rounded-md">{w}</span>
             ))}
-          </div>
+          </div>}
           <div className="text-xs sm:text-sm font-serif leading-loose pt-1">
-            {rawParts.map((seg, si) => {
-              if (si % 2 === 1) {
-                return <span key={si} className="inline-block border-b-2 border-slate-900 min-w-[110px] mx-1 text-center text-transparent select-none">&nbsp;</span>;
-              }
-              return <span key={si}>{seg}</span>;
-            })}
+            {manualCount>0&&<p>Некоторые пропуски без ключей: заполните их самостоятельно для проверки учителем.</p>}
+            {segments.map((seg,si)=>seg.kind==='text'?<span key={si}>{seg.text}</span>:<span key={si} className="inline-block border-b-2 border-slate-900 min-w-[110px] mx-1 text-center text-transparent select-none">&nbsp;</span>)}
           </div>
         </div>
       );
@@ -250,12 +283,10 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
 
     if (type === 'video' || type === 'audio') {
       const mediaUrl = block.url || '';
-      const qrCodeUrl = mediaUrl && includeQrCodes
-        ? `https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(mediaUrl)}`
-        : null;
+      const showQr = Boolean(mediaUrl && includeQrCodes);
 
       return (
-        <div key={idx} className="print-card my-5 p-4 border-2 border-dashed border-slate-300 rounded-2xl flex flex-col sm:flex-row justify-between items-start gap-4">
+        <div key={idx} className="print-card my-5 p-4 border-2 border-dashed border-slate-300 rounded-2xl flex flex-col sm:flex-row sm:flex-wrap justify-between items-start gap-4">
           <div className="flex-1 space-y-1.5">
             <span className="text-[10px] font-extrabold uppercase text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
               {type === 'video' ? '🎥 Video Transcript' : '🎙️ Audio / Podcast Script'}
@@ -266,13 +297,13 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
                 "{block.transcript}"
               </p>
             ) : (
-              <p className="text-xs italic text-slate-400">Scan QR code on your phone to play the media.</p>
+              <p className="text-xs italic text-slate-400">{showQr ? 'Scan the QR code on your phone to play the media.' : 'Media link not included in this worksheet.'}</p>
             )}
           </div>
 
-          {qrCodeUrl && (
-            <div className="text-center p-2 bg-white border border-slate-300 rounded-xl shrink-0 self-center sm:self-start">
-              <img src={qrCodeUrl} alt="QR Code" className="w-24 h-24 mx-auto" />
+          {showQr && (
+            <div className="text-center p-2 bg-white border border-slate-300 rounded-xl shrink-0 max-w-full self-center sm:self-start">
+              <PrintQrCode value={mediaUrl} minSize={96}/>
               <span className="text-[9px] font-bold text-slate-500 uppercase block mt-1">📱 Сканировать</span>
             </div>
           )}
@@ -281,20 +312,18 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
     }
 
     if (type === 'link') {
-      const qrCodeUrl = block.url && includeQrCodes
-        ? `https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(block.url)}`
-        : null;
+      const showQr = Boolean(block.url && includeQrCodes);
 
       return (
-        <div key={idx} className="print-card my-4 p-3.5 border border-slate-300 rounded-xl flex justify-between items-center gap-3">
+        <div key={idx} className="print-card my-4 p-3.5 border border-slate-300 rounded-xl flex flex-wrap justify-between items-center gap-3">
           <div>
             <span className="text-[10px] font-bold uppercase text-slate-500">🔗 Reference Material:</span>
             <h5 className="font-bold text-xs text-slate-900">{block.title || 'Online Article'}</h5>
             <p className="text-[11px] text-slate-600">{block.description || ''}</p>
           </div>
-          {qrCodeUrl && (
-            <div className="text-center p-1.5 bg-white border border-slate-200 rounded-lg shrink-0">
-              <img src={qrCodeUrl} alt="QR Code" className="w-16 h-16" />
+          {showQr && (
+            <div className="text-center p-1.5 bg-white border border-slate-200 rounded-lg shrink-0 max-w-full">
+              <PrintQrCode value={block.url} minSize={64}/>
             </div>
           )}
         </div>
@@ -344,7 +373,10 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
     return null;
   };
 
-  return (
+  // Put the worksheet beside, rather than inside, the application root.
+  // During printing we can then remove the hidden library from document flow
+  // altogether instead of producing blank sheets for its off-screen height.
+  return createPortal(
     <>
       <style>{`
         @media print {
@@ -354,21 +386,17 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
           }
           html, body {
             height: auto !important;
-            min-height: 100% !important;
+            min-height: 0 !important;
             overflow: visible !important;
             background: #ffffff !important;
             color: #000000 !important;
           }
-          body * {
-            visibility: hidden;
-          }
-          #print-worksheet-wrapper, #print-worksheet-wrapper * {
-            visibility: visible;
+          body > :not(#print-worksheet-wrapper) {
+            display: none !important;
           }
           #print-worksheet-wrapper {
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
+            position: static !important;
+            inset: auto !important;
             width: 100% !important;
             margin: 0 !important;
             padding: 0 !important;
@@ -380,12 +408,19 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             max-height: none !important;
           }
           .print-modal-container {
+            display: block !important;
+            max-width: none !important;
             max-height: none !important;
             height: auto !important;
             overflow: visible !important;
             border: none !important;
             box-shadow: none !important;
             padding: 0 !important;
+          }
+          .print-worksheet-content {
+            display: block !important;
+            height: auto !important;
+            overflow: visible !important;
           }
           .print-hide {
             display: none !important;
@@ -394,21 +429,38 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             break-inside: avoid !important;
             page-break-inside: avoid !important;
           }
+          .print-worksheet-blocks {
+            display: contents !important;
+          }
+          .print-worksheet-blocks > .print-card:last-child {
+            break-after: avoid-page !important;
+            page-break-after: avoid !important;
+          }
+          .print-worksheet-footer {
+            margin-top: 6px !important;
+            padding-top: 4px !important;
+            break-before: avoid-page !important;
+            page-break-before: avoid !important;
+          }
         }
       `}</style>
 
       <div
         id="print-worksheet-wrapper"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="print-worksheet-title"
         className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
       >
         <div className="print-modal-container bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
           <div className="print-hide bg-slate-50 px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div>
-              <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+              <h3 id="print-worksheet-title" className="text-base sm:text-lg font-extrabold text-slate-900">
                 🖨️ Печать / Сохранить рабочий лист (PDF)
               </h3>
               <p className="text-xs text-slate-500">
-                Автоматическая адаптация для печати на бумаге A4 с QR-кодами
+                Автоматическая адаптация для печати на бумаге A4. QR-коды создаются на устройстве.
               </p>
             </div>
 
@@ -444,6 +496,8 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
 
               <button
                 type="button"
+                ref={closeRef}
+                aria-label="Закрыть рабочий лист"
                 onClick={onClose}
                 className="w-8 h-8 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold flex items-center justify-center text-xs cursor-pointer transition"
               >
@@ -452,7 +506,7 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             </div>
           </div>
 
-          <div className="p-6 sm:p-10 overflow-y-auto flex-1 bg-white text-slate-900">
+          <div className="print-worksheet-content p-6 sm:p-10 overflow-y-auto flex-1 bg-white text-slate-900">
             <div className="print-card border-b-2 border-slate-900 pb-4 mb-6">
               <div className="flex justify-between items-start mb-4">
                 <div>
@@ -485,17 +539,17 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
             {loading ? (
               <div className="text-center py-12 text-slate-400 font-bold">Подготовка рабочего листа...</div>
             ) : (
-              <div className="space-y-4">
+              <div className="print-worksheet-blocks space-y-4">
                 {allBlocks.map((b, idx) => renderPrintBlock(b, idx))}
               </div>
             )}
 
-            <div className="print-card mt-10 pt-4 border-t border-slate-300 text-center text-[10px] text-slate-400 font-mono">
+            <div className="print-card print-worksheet-footer mt-10 pt-4 border-t border-slate-300 text-center text-[10px] text-slate-400 font-mono">
               {activeLesson.title} &bull; Generated with Lesson Engine
             </div>
           </div>
         </div>
       </div>
-    </>
+    </>, document.body
   );
 };

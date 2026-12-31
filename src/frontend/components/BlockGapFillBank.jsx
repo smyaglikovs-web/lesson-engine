@@ -1,3 +1,4 @@
+import { parseWordBankText } from '../../wordBank.js';
 import { areAnswersEquivalent, bankLabel } from '../utils/grading.js';
 import { lessonOrder } from '../utils/lessonOrder.js';
 import {Inline} from './LessonText.jsx';
@@ -10,37 +11,24 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
   const instruction = block.instruction || 'Fill the gaps using the correct words from the bank:';
   const distractors = Array.isArray(block.distractors) ? block.distractors : [];
 
-  const { segments, correctAnswers } = useMemo(() => {
-    if (!text) return { segments: [], correctAnswers: [] };
-    const parts = text.split(/\[(.*?)\]/);
-    const segs = [];
-    const ans = [];
-
-    for (let i = 0; i < parts.length; i++) {
-      if (i % 2 === 0) {
-        segs.push(parts[i]);
-      } else {
-        const word = parts[i].trim();
-        if (word && !/^[-_.\s]+$/.test(word)) {
-          ans.push(word);
-        } else {
-          segs[segs.length - 1] = (segs[segs.length - 1] || '') + ' ' + word;
-        }
-      }
-    }
-    return { segments: segs, correctAnswers: ans };
-  }, [text]);
+  const {segments,keys,manualCount}=useMemo(()=>parseWordBankText(text),[text]);
 
   const wordBank = useMemo(() => {
     const cleanDistractors = distractors
       .map(d => String(d).trim())
       .filter(d => Boolean(d) && !/^[-_.\s]+$/.test(d));
-    const allWords = [...correctAnswers.map(bankLabel), ...cleanDistractors];
-    return lessonOrder(allWords.map((w, idx) => ({ id: `w-${idx}-${w}`, text: w })), block.id);
-  }, [block.id, correctAnswers, JSON.stringify(distractors)]);
+    // Old tile IDs include original keyed ordinals including '?' placeholders.
+    // Keep them stable; even removed fake tiles cannot shift a following ID.
+    const keyed=keys.map(({answer,slotIndex})=>({id:`w-${slotIndex}-${bankLabel(answer)}`,text:bankLabel(answer)}));
+    const offset=segments.filter(s=>s.kind==='key'||(s.kind==='manual'&&s.legacyIndex!==null)).length;
+    const extra=cleanDistractors.map((w,idx)=>({id:`w-${offset+idx}-${w}`,text:w})).filter(w=>!/^[-_.?\s]+$/.test(w.text));
+    return lessonOrder([...keyed,...extra],block.id);
+  },[block.id,keys,segments,JSON.stringify(distractors)]);
 
   const placedSlots = value?.placedSlots || {};
   const submitted = Boolean(value?.submitted);
+  const manualAnswers=value?.manualAnswers||{};
+  const update=(placed,checked=false,manual=manualAnswers)=>onChange?.({placedSlots:placed,submitted:checked,...manualCount?{manualAnswers:manual}:{}});
   const [draggedWord, setDraggedWord] = useState(null);
   const [targetSlot, setTargetSlot] = useState(null);
 
@@ -54,22 +42,22 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
     });
     updated[gapIdx] = wordObj;
     setTargetSlot(null);
-    onChange({ placedSlots: updated, submitted: false });
+    update(updated);
   };
 
   const handleRemoveFromSlot = (gapIdx) => {
     if (submitted || !onChange) return;
     const updated = { ...placedSlots };
     delete updated[gapIdx];
-    onChange({ placedSlots: updated, submitted: false });
+    update(updated);
   };
 
   const handleBankWordClick = (wordObj) => {
     if (submitted) return;
-    if (targetSlot !== null && targetSlot < correctAnswers.length && !placedSlots[targetSlot]) { handlePlaceWordInSlot(targetSlot, wordObj); return; }
-    for (let i = 0; i < correctAnswers.length; i++) {
-      if (!placedSlots[i]) {
-        handlePlaceWordInSlot(i, wordObj);
+    if (targetSlot!==null&&keys.some(g=>g.slotIndex===targetSlot)&&!placedSlots[targetSlot]){handlePlaceWordInSlot(targetSlot,wordObj);return;}
+    for (const {slotIndex} of keys) {
+      if (!placedSlots[slotIndex]) {
+        handlePlaceWordInSlot(slotIndex, wordObj);
         break;
       }
     }
@@ -78,25 +66,19 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
   const handleSubmit = () => {
     if (!onChange) return;
     let correctCount = 0;
-    correctAnswers.forEach((ans, idx) => {
-      if (areAnswersEquivalent(placedSlots[idx]?.text, ans)) correctCount++;
-    });
+    keys.forEach(({answer,slotIndex})=>{if(areAnswersEquivalent(placedSlots[slotIndex]?.text,answer))correctCount++;});
 
-    if (correctCount === correctAnswers.length && correctAnswers.length > 0) playCorrectSound();
+    if (correctCount === keys.length && keys.length > 0) playCorrectSound();
     else playWrongSound();
-    onChange({ placedSlots, submitted: true });
+    update(placedSlots,true);
   };
 
   const handleReset = () => {
-    if (onChange) onChange({ placedSlots: {}, submitted: false });
+    if (onChange){setTargetSlot(null);update({});}
   };
 
   let correctCount = 0;
-  correctAnswers.forEach((ans, idx) => {
-    if (areAnswersEquivalent(placedSlots[idx]?.text, ans)) correctCount++;
-  });
-
-  if (correctAnswers.length === 0) return null;
+  keys.forEach(({answer,slotIndex})=>{if(areAnswersEquivalent(placedSlots[slotIndex]?.text,answer))correctCount++;});
 
   return (
     <div className="pe-task pe-bank bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 w-full min-w-0">
@@ -108,7 +90,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
         <h4 className="font-bold text-base sm:text-[17px] text-slate-900 leading-snug"><Inline text={instruction}/></h4>
       </div>
 
-      <div className="pe-banktray p-3.5 bg-slate-50 border border-slate-200/90 rounded-xl space-y-2">
+      {keys.length>0&&<div className="pe-banktray p-3.5 bg-slate-50 border border-slate-200/90 rounded-xl space-y-2">
         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
           Перетащите слово в пропуск или нажмите: сначала пропуск, затем слово.
         </span>
@@ -136,22 +118,21 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
             );
           })}
         </div>
-      </div>
+      </div>}
+      {manualCount>0&&<p className="pe-hint">Пропуски без ключа можно заполнить вручную. Их проверяет преподаватель; автоматическая оценка учитывает только известные ключи.</p>}
 
       <div className="pe-lined p-4 sm:p-5 bg-slate-50/50 rounded-xl border border-slate-200/80 text-sm sm:text-base leading-loose font-medium text-slate-800">
-        {segments.map((seg, idx) => {
-          const gapIdx = idx;
-          const hasGap = idx < correctAnswers.length;
-          const placedWord = placedSlots[gapIdx];
-          const isSlotCorrect = areAnswersEquivalent(placedWord?.text, correctAnswers[gapIdx]);
-
+        {segments.map((seg,idx)=>{
+          if(seg.kind==='text')return <span key={idx} className="whitespace-pre-line"><Inline text={seg.text.replace(/\s*•\s*(?=\d+[.)]|Example:)/g,'\n').replace(/(\S+) (\/[^/\n]+\/)/g,'$1 *$2*')}/></span>;
+          if(seg.kind==='manual')return <input key={idx} type="text" className="inline-block max-w-full w-32 mx-1 px-2 py-1 border rounded-lg" data-pe-field="" aria-label={'Пропуск без ключа '+(seg.manualIndex+1)} placeholder="…" value={manualAnswers[seg.manualIndex]||''} onChange={e=>update(placedSlots,submitted,{...manualAnswers,[seg.manualIndex]:e.target.value})}/>;
+          const gapIdx=seg.slotIndex;
+          const placedWord=placedSlots[gapIdx];
+          const isSlotCorrect=areAnswersEquivalent(placedWord?.text,seg.answer);
+          const displayNumber=keys.findIndex(g=>g.slotIndex===gapIdx)+1;
           return (
-            <React.Fragment key={idx}>
-              <span className="whitespace-pre-line"><Inline text={seg.replace(/\s*•\s*(?=\d+[.)]|Example:)/g,'\n').replace(/(\S+) (\/[^/\n]+\/)/g,'$1 *$2*')}/></span>
-              {hasGap && (
-                <button
+                <button key={idx}
                   type="button"
-                  onDragOver={e => e.preventDefault()}
+                  onDragEnter={e=>{if(draggedWord&&!submitted)e.preventDefault();}} onDragOver={e=>{if(draggedWord&&!submitted)e.preventDefault();}}
                   onDrop={e => {
                     e.preventDefault();
                     if (draggedWord) {
@@ -161,7 +142,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
                   }}
                   disabled={submitted} data-pe-slot={placedWord ? "filled" : "empty"}
                   data-target={!submitted && !placedWord && targetSlot === gapIdx} data-result={submitted ? (isSlotCorrect ? "correct" : "wrong") : undefined}
-                  aria-label={'Пропуск '+(gapIdx+1)+(placedWord ? ': '+placedWord.text : ': выбрать для вставки')}
+                  aria-label={'Пропуск '+displayNumber+(placedWord ? ': '+placedWord.text : ': выбрать для вставки')}
                   onClick={() => {if(placedWord)handleRemoveFromSlot(gapIdx);setTargetSlot(gapIdx);}}
                   className={`inline-flex max-w-full break-words items-center justify-center gap-1 min-w-24 px-3 py-0.5 mx-1 rounded-full text-xs sm:text-sm font-bold border transition cursor-pointer ${
                     submitted
@@ -179,16 +160,14 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
                       {!submitted && <X className="w-3 h-3 opacity-80" />}
                     </>
                   ) : (
-                    <span>{String(gapIdx+1).padStart(2,'0')} · ___</span>
+                    <span>{String(displayNumber).padStart(2,'0')} · ___</span>
                   )}
                 </button>
-              )}
-            </React.Fragment>
           );
         })}
       </div>
 
-      {!submitted ? (
+      {keys.length>0&&(!submitted ? (
         <div className="flex gap-2">
           <button
             type="button"
@@ -210,12 +189,12 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
         </div>
       ) : (
         <div role="status" className={`pe-feedback p-3.5 rounded-xl text-xs font-bold flex justify-between items-center border ${
-          correctCount === correctAnswers.length ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'
+          correctCount === keys.length ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'
         }`}>
           <span>
-            {correctCount === correctAnswers.length
-              ? '🎉 Perfect! All gaps completed correctly.'
-              : `Result: ${correctCount} of ${correctAnswers.length} correct.`}
+            {correctCount === keys.length
+              ? manualCount?'🎉 All graded gaps completed correctly. Other gaps are for teacher review.':'🎉 Perfect! All gaps completed correctly.'
+              : `Result: ${correctCount} of ${keys.length} correct.`}
           </span>
           <button
             type="button"
@@ -226,7 +205,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
             <span>Try Again</span>
           </button>
         </div>
-      )}
+      ))}
     </div>
   );
 };

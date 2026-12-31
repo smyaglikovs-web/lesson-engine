@@ -70,3 +70,18 @@ export function areAnswersEquivalent(userVal, expectedVal) {
 export function bankLabel(key) {
   return String(key).split('|').map(s => s.trim()).find(Boolean) || '';
 }
+
+// Keep valid legacy numeric strings, but never turn null, '', booleans or
+// arrays into integer zero. Used identically by answer UI and homework grade.
+export function numericChoiceIndex(value){
+  const n=typeof value==='number'?value:typeof value==='string'&&/^\d+$/.test(value.trim())?Number(value.trim()):NaN;
+  return Number.isSafeInteger(n)&&n>=0?n:null;
+}
+export function categoryExpectedIndex(item,categories){
+  const index=numericChoiceIndex(item?.categoryIndex);
+  return index===null||Array.isArray(categories)&&index>=categories.length?null:index;
+}
+export function categoryPlacementIndex(placements,id,categoryCount){
+  const index=placements&&Object.hasOwn(placements,id)?numericChoiceIndex(placements[id]):null;
+  return index!==null&&index<categoryCount?index:null;
+}

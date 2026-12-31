@@ -147,7 +147,7 @@ function providerDiagnostic(provider,error) {
 }
 export function safeDiagnosticMessage(d) {
   if(!d)return '';
-  const name=d.provider==='cloudflare'?'Cloudflare':'Groq';
+  const name=({cloudflare:'Cloudflare',groq:'Groq',openrouter:'OpenRouter',private:'Приватная модель'})[d.provider]||'ИИ';
   const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',redirect_rejected:'сервис вернул недопустимое перенаправление',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
   return `${name}: ${descriptions[d.kind]||descriptions.provider_error}${d.httpStatus?` (HTTP ${d.httpStatus})`:''}.`;
 }
@@ -212,7 +212,7 @@ export async function inferFree(env,{systemPrompt,userContent,maxTokens=2600,exp
       // Also preflight a conservative UTF-8 upper estimate for compact input;
       // it is not a tokenizer or a live minute-remaining quota check.
       const compact=groqCompact===true&&!multimodal&&model==='qwen/qwen3.8-27b'&&cap>=750&&maxOutput>cap&&
-        utf8Bytes(systemPrompt)+utf8Bytes(userContent)+GROQ_DEFAULT_COMPLETION_CAP<=6000;
+        utf8Bytes(systemPrompt)+utf8Bytes(userContent)+GROQ_DEFAULT_COMPLETION_CAP+100<=7900;
       const budget=compact?Math.min(cap,GROQ_DEFAULT_COMPLETION_CAP):maxOutput;
       if(!cap||budget>cap)groqBudgetSkipped=true;
       else candidates.push({provider:'groq',model,ms:10000,invoke:async ms=>{
@@ -250,7 +250,7 @@ export async function inferFree(env,{systemPrompt,userContent,maxTokens=2600,exp
     return failed('Нет настроенного бесплатного провайдера с жёстким ограничением стоимости. Проверьте настройки ИИ.','provider_not_configured');
   }
   const deadline=Date.now()+48000, skipped=new Set(), attemptedProviders=new Set();
-  let attempts=0,quota=false,retryAfterSeconds,lastCloudflareDiagnostic;
+  let attempts=0,quota=false,retryAfterSeconds,lastCloudflareDiagnostic,lastDiagnostic,quotaDiagnostic;
   for(const candidate of candidates) {
     const remaining=deadline-Date.now();
     if(remaining<1500||attempts>=5)break;
@@ -260,18 +260,21 @@ export async function inferFree(env,{systemPrompt,userContent,maxTokens=2600,exp
       const raw=await candidate.invoke(Math.min(candidate.ms,remaining));
       const data=acceptRaw(raw);
       if(data)return {data,provider:candidate.provider,model:candidate.model,isFallback:attempts>1};
+      lastDiagnostic={provider:candidate.provider,kind:'invalid_response'};
+      if(candidate.provider==='cloudflare')lastCloudflareDiagnostic=lastDiagnostic;
     } catch (error) {
-      if(candidate.provider==='cloudflare')lastCloudflareDiagnostic=providerDiagnostic('cloudflare',error);
+      lastDiagnostic=providerDiagnostic(candidate.provider,error);
+      if(candidate.provider==='cloudflare')lastCloudflareDiagnostic=lastDiagnostic;
       if ([402,429].includes(error?.status)||quotaError(error)) {
-        skipped.add(candidate.provider);quota=true;
+        skipped.add(candidate.provider);quota=true;quotaDiagnostic=lastDiagnostic;
         if(error?.retryAfterSeconds)retryAfterSeconds=retryAfterSeconds?Math.min(retryAfterSeconds,error.retryAfterSeconds):error.retryAfterSeconds;
       }
     }
   }
-  if(quota)return failed('Бесплатный лимит исчерпан или провайдер недоступен. Платные модели не вызывались. Черновик сохраните и повторите позже.'+(retryAfterSeconds?` Один из провайдеров рекомендует подождать ${retryAfterSeconds} сек.`:''),'free_quota',attempts>1,retryAfterSeconds);
+  if(quota)return failed('Бесплатный лимит исчерпан или провайдер недоступен. Платные модели не вызывались. Черновик сохраните и повторите позже.'+(retryAfterSeconds?` Один из провайдеров рекомендует подождать ${retryAfterSeconds} сек.`:''),'free_quota',attempts>1,retryAfterSeconds,quotaDiagnostic);
   if(groqBudgetSkipped&&attemptedProviders.has('cloudflare'))return failed('Лимит Groq слишком мал для полного урока. Бесплатный резерв Cloudflare был вызван, но не вернул полный корректный урок. '+safeDiagnosticMessage(lastCloudflareDiagnostic)+' Платные модели не вызывались. Попробуйте стартовый план или ручной LEGO.','provider_unavailable',attempts>1,undefined,lastCloudflareDiagnostic);
   if(groqBudgetSkipped)return failed(budgetMessage,'provider_unavailable',attempts>1);
-  return failed(mode==='private'||!allowCloud?'Локальная модель недоступна или вернула неполный результат. Внешние сервисы не вызывались.':'Бесплатные модели недоступны или вернули неполный результат. Платные модели не вызывались. Попробуйте меньший запрос.','provider_unavailable',attempts>1);
+  return failed((mode==='private'||!allowCloud?'Локальная модель недоступна или вернула неполный результат. Внешние сервисы не вызывались.':'Бесплатные модели недоступны или вернули неполный результат. Платные модели не вызывались. Попробуйте меньший запрос.')+(lastDiagnostic?' '+safeDiagnosticMessage(lastDiagnostic):''),'provider_unavailable',attempts>1,undefined,lastDiagnostic);
 }
 
 // User explicitly selected the slow progressive Groq path. It makes exactly

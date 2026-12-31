@@ -53,11 +53,14 @@ export function normalizeLessonPages(parsed, fallbackTopic = 'General', assignRa
 
 export async function getLessons(env, filters = {}) {
   await ensureTables(env);
-  const { level = '', folder = '', search = '' } = filters;
+  const { level = '', folder = '', search = '', ownerId = null, includeLegacyNull = false } = filters;
 
   let query = 'SELECT id, title, level, topic, description, folder_name, teacher_id, created_at FROM lessons WHERE 1=1';
   const params = [];
 
+  // Filter owner in D1 before reading rows: the result was previously
+  // fetched across all teachers then filtered by a second full ID query.
+  if(ownerId!==null){query+=includeLegacyNull?' AND (teacher_id = ? OR teacher_id IS NULL)':' AND teacher_id = ?';params.push(ownerId);}
   if (level) {
     query += ' AND level = ?';
     params.push(level);
@@ -102,8 +105,8 @@ export async function createFolder(env, name) {
   try {
     await env.DB.prepare('INSERT INTO folders (id, name) VALUES (?, ?)').bind(id, cleanName).run();
     return { success: true, id, name: cleanName };
-  } catch {
-    return { error: 'Папка с таким названием уже существует' };
+  } catch(error) {
+    return {error:/unique constraint|unique violation/i.test(String(error?.message||''))?'Папка с таким названием уже существует':'Не удалось создать папку. Повторите позже.'};
   }
 }
 
@@ -114,18 +117,23 @@ export async function deleteFolder(env, folderId) {
     const stmts = [env.DB.prepare('DELETE FROM folders WHERE id = ?').bind(folderId)];
     if (folder?.name) {
       stmts.unshift(
-        env.DB.prepare("UPDATE lessons SET folder_name = '' WHERE folder_name = ?").bind(folder.name)
+        env.DB.prepare("UPDATE lessons SET folder_name = '', data=CASE WHEN json_valid(data) THEN json_set(data,'$.folder_name','') ELSE data END WHERE folder_name = ?").bind(folder.name)
       );
     }
     await env.DB.batch(stmts);
     return { success: true };
   } catch (e) {
-    return { error: e.message };
+    return {error:'Не удалось удалить папку. Изменения не подтверждены.'};
   }
 }
 
-export async function saveLesson(env, lesson) {
+const LESSON_DATA_TARGET=1800000;
+const D1_ROW_MAX_BYTES=2000000;
+const byteLength=value=>new TextEncoder().encode(value).length;
+export async function saveLesson(env, lesson,{restrictOwner=false}={}) {
   await ensureTables(env);
+  if(!lesson||typeof lesson!=='object'||Array.isArray(lesson))return {error:'Некорректный формат урока. Черновик не удалён.'};
+  if(['id','title','level','topic','description','folder_name','teacher_id'].some(k=>lesson[k]!=null&&typeof lesson[k]!=='string'))return {error:'Проверьте текстовые поля урока. Черновик не удалён.'};
   const id = lesson.id || `lesson-${crypto.randomUUID().slice(0, 12)}`;
   const teacherId = lesson.teacher_id || 'master_owner';
 
@@ -142,9 +150,24 @@ export async function saveLesson(env, lesson) {
     pages: normalizeLessonPages(lesson, lesson.topic || 'General', true)
   };
 
+  // A legacy top-level blocks-only import is already completely represented
+  // in normalized pages. Don't store the same long reading/images twice.
+  // If both were supplied, keep both for old/custom data compatibility.
+  if(Array.isArray(lesson.blocks)&&(!Array.isArray(lesson.pages)||!lesson.pages.length))delete normalizedLesson.blocks;
   const jsonString = JSON.stringify(normalizedLesson);
+  const size=byteLength(jsonString),metadataBytes=[id,teacherId,normalizedLesson.folder_name,normalizedLesson.title,normalizedLesson.level,normalizedLesson.topic,normalizedLesson.description].reduce((n,v)=>n+byteLength(v),0);
+  // D1's row ceiling is 2,000,000 bytes, not JS character count. Align
+  // with editor preflight, while allowing pre-existing large legacy records
+  // to be saved without growing. Do not normalize/validate old blocks anew.
+  const existing=size>LESSON_DATA_TARGET&&lesson.id?await env.DB.prepare('SELECT length(CAST(data AS BLOB)) AS bytes FROM lessons WHERE id=?').bind(id).first():null;
+  const legacyNonGrowing=!!existing&&size<=Number(existing.bytes);
+  // Size+metadata above the real ceiling cannot fit at all. The extra margin
+  // protects NEW writes only; do not reject an unchanged saved near-limit
+  // record just because it falls inside our conservative safety headroom.
+  if(size+metadataBytes>D1_ROW_MAX_BYTES||!legacyNonGrowing&&size+metadataBytes+1024>D1_ROW_MAX_BYTES)return {error:'Урок слишком большой для базы данных. Уменьшите изображения или разделите материал. Черновик не удалён.'};
+  if(size>LESSON_DATA_TARGET&&!legacyNonGrowing)return {error:'Урок превышает безопасный размер 1,8 МБ. Уменьшите изображения или разделите материал. Черновик не удалён.'};
 
-  await env.DB.prepare(`
+  const result=await env.DB.prepare(`
     INSERT INTO lessons (id, author_id, teacher_id, folder_name, title, level, topic, description, data)
     VALUES (?, 'teacher', ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -155,6 +178,7 @@ export async function saveLesson(env, lesson) {
       topic = excluded.topic,
       description = excluded.description,
       data = excluded.data
+      WHERE ? = 0 OR lessons.teacher_id = excluded.teacher_id OR lessons.teacher_id IS NULL OR lessons.teacher_id = ''
   `).bind(
     id,
     teacherId,
@@ -163,9 +187,9 @@ export async function saveLesson(env, lesson) {
     normalizedLesson.level,
     normalizedLesson.topic,
     normalizedLesson.description,
-    jsonString
+    jsonString,Number(restrictOwner)
   ).run();
-
+  if(restrictOwner&&(result.meta?.changes??result.changes)===0)return {error:'Нельзя перезаписывать чужой урок',code:'owner_mismatch'};
   return { success: true, id };
 }
 
@@ -204,7 +228,9 @@ export async function getSingleLesson(env, lessonId) {
     title: parsed.title || row.title || 'Untitled Lesson',
     level: parsed.level || row.level || 'B1',
     topic: parsed.topic || row.topic || 'General',
-    folder_name: parsed.folder_name || row.folder_name || '',
+    // The indexed folder column is authoritative after moving/deleting a
+    // folder. An empty value is intentional; don't revive stale JSON metadata.
+    folder_name: row.folder_name ?? parsed.folder_name ?? '',
     description: parsed.description || row.description || '',
     pages
   };

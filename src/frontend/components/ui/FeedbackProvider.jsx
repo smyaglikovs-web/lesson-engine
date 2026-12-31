@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 
 const FeedbackContext = createContext(null);
 
@@ -22,6 +22,7 @@ export const FeedbackProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [promptInput, setPromptInput] = useState('');
+  const dialogRef = useRef(null);
 
   const removeToast = useCallback((id) => {
     setToasts(prev => prev.filter(t => t.id !== id));
@@ -89,14 +90,36 @@ export const FeedbackProvider = ({ children }) => {
   };
 
   useEffect(() => {
-    if (!dialog) return;
+    if (!dialog || !dialogRef.current) return;
+    const root = dialogRef.current;
+    const previousFocus = document.activeElement;
+    const tabbable = () => [...root.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
+      .filter(el => el.getClientRects().length > 0);
+    // In a destructive confirmation, the safe/cancel action is the default.
+    // Enter after opening a delete dialog must not accidentally confirm it.
+    const initial = root.querySelector('[data-dialog-initial]') || tabbable()[0] || root;
+    initial.focus();
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         closeDialog(dialog.kind === 'confirm' ? false : null);
+      } else if (e.key === 'Tab') {
+        const items = tabbable();
+        if (!items.length) {
+          e.preventDefault(); root.focus(); return;
+        }
+        const first = items[0], last = items[items.length - 1];
+        if (!root.contains(document.activeElement) || (e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
+          e.preventDefault(); (e.shiftKey ? last : first).focus();
+        }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected && previousFocus.getClientRects().length) previousFocus.focus({ preventScroll: true });
+    };
   }, [dialog]);
 
   const contextValue = useMemo(() => ({ toast, confirm, prompt }), [toast, confirm, prompt]);
@@ -119,6 +142,7 @@ export const FeedbackProvider = ({ children }) => {
           return (
             <div
               key={t.id}
+              role={t.type === 'error' ? 'alert' : 'status'}
               className={`pointer-events-auto animate-slide-up rounded-2xl border px-4 py-3 shadow-xl flex items-center justify-between gap-3 text-xs font-bold ${styles}`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
@@ -132,6 +156,7 @@ export const FeedbackProvider = ({ children }) => {
               </div>
               <button
                 type="button"
+                aria-label="Закрыть уведомление"
                 onClick={() => removeToast(t.id)}
                 className="opacity-60 hover:opacity-100 text-xs px-1 cursor-pointer shrink-0"
               >
@@ -149,13 +174,19 @@ export const FeedbackProvider = ({ children }) => {
           className="fixed inset-0 z-[100] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="feedback-dialog-title"
+            aria-describedby={dialog.message ? 'feedback-dialog-message' : undefined}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-slate-200/80 space-y-4 animate-slide-up"
           >
             <div className="space-y-1.5">
-              <h3 className="text-lg font-extrabold text-slate-900">{dialog.title}</h3>
+              <h3 id="feedback-dialog-title" className="text-lg font-extrabold text-slate-900">{dialog.title}</h3>
               {dialog.message && (
-                <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">{dialog.message}</p>
+                <p id="feedback-dialog-message" className="text-xs sm:text-sm text-slate-500 leading-relaxed">{dialog.message}</p>
               )}
             </div>
 
@@ -168,7 +199,8 @@ export const FeedbackProvider = ({ children }) => {
                 className="space-y-4"
               >
                 <input
-                  autoFocus
+                  data-dialog-initial="true"
+                  aria-label={dialog.title}
                   type="text"
                   value={promptInput}
                   onChange={(e) => setPromptInput(e.target.value)}
@@ -198,13 +230,14 @@ export const FeedbackProvider = ({ children }) => {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  data-dialog-initial={dialog.danger ? 'true' : undefined}
                   onClick={() => closeDialog(false)}
                   className="px-4 py-2.5 rounded-2xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 cursor-pointer"
                 >
                   {dialog.cancelText}
                 </button>
                 <button
-                  autoFocus
+                  data-dialog-initial={!dialog.danger ? 'true' : undefined}
                   type="button"
                   onClick={() => closeDialog(true)}
                   className={`px-5 py-2.5 rounded-2xl text-white text-xs font-extrabold shadow-xs cursor-pointer transition ${

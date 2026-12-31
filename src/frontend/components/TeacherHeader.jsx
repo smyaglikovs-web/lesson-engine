@@ -42,6 +42,17 @@ export const TeacherHeader = ({ view, setView, user, onLogout }) => {
     window.history.pushState({}, '', '/teacher');
     setView(targetView);
     setMobileMenuOpen(false);
+    // The mobile disclosure disappears on navigation. Don't strand keyboard
+    // focus on its hidden button or leave the next page scrolled below its heading.
+    if (targetView !== view) {
+      requestAnimationFrame(() => {
+        const main = document.getElementById('lesson-content');
+        main?.focus({ preventScroll: true });
+        main?.scrollIntoView({ block: 'start', behavior: 'instant' });
+      });
+    } else if (mobileMenuOpen) {
+      trigger.current?.focus();
+    }
   };
 
   const brand = <button type="button" className="rail-brand" onClick={() => handleNavigate('library')} aria-label="Lesson Engine, библиотека">

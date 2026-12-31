@@ -71,5 +71,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // Several shared Paper Studio selectors intentionally participate in one
+    // cascade. Keep CSS order deterministic across lazy view transitions.
+    cssCodeSplit: false,
   },
 });

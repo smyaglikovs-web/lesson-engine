@@ -184,18 +184,16 @@ try:
         expect(page.get_by_placeholder('Введите текст истории или статьи...')).to_have_value(original)
         print('PASS: all four native pages; preview and explicit review gate, cancel preserves prior draft; apply never saves, undo restores prior draft')
 
-        # Original full-generation route still works for the same teacher.
+        # Current mock has no private/full-capable provider and the teacher
+        # has not opted into a fallback. The full route is intentionally gated;
+        # switching modes must never bypass this free-provider restriction.
         page.get_by_role('button',name='Быстрая AI тема',exact=True).click()
         page.get_by_role('button',name=re.compile('Обычная генерация')).click()
         page.locator('#creation-topic').fill('Ordinary route')
-        page.get_by_role('button',name='Сгенерировать урок').click()
-        page.get_by_role('button',name='Создать новый вариант').click()
-        expect(page.locator('.lesson-studio')).to_be_visible()
-        assert len(whole)==1 and whole[0]['topic']=='Ordinary route'
-        assert whole[0]['allowHosted'] is False
-        assert len(seen)==6 and status()=={'saved':0,'providerCalls':0}
+        expect(page.get_by_role('button',name='Сгенерировать урок')).to_be_disabled()
+        assert len(whole)==0 and len(seen)==6 and status()=={'saved':0,'providerCalls':0}
         assert not errors,errors
-        print('PASS: original one-request generation remains functional and does not invoke staged endpoint')
+        print('PASS: full one-request mode remains intentionally gated without an eligible provider and consent')
         browser.close()
 finally:
     server.terminate()

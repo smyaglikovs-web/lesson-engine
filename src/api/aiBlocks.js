@@ -105,34 +105,41 @@ const SCHEMA = {
 // Compact Groq eligibility is decided by the server, not a request flag.
 // This is a conservative sizing heuristic, not a guarantee of semantic quality.
 // Uncertain or explicitly large work goes to the normal full-budget route.
-function compactGroqEligible(payload,source,target,content) {
+// These are workload guards, not a grade or a hidden truncation rule. The
+// deployed compact starter has actually produced >370-word readings in an
+// 850-completion-token request. Treat named titles such as "Twenty One" as
+// ordinary topic content, not an instruction to create twenty exercises.
+const EN_COUNTS={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+function englishCount(phrase){let total=0,part=0;for(const word of phrase.toLowerCase().split(/[ -]+/)){if(word==='and')continue;if(word==='hundred')part=(part||1)*100;else if(word==='thousand'){total+=(part||1)*1000;part=0;}else part+=EN_COUNTS[word]||0;}return total+part;}
+const countUnits='words?|pages?|paragraphs?|questions?|sentences?|examples?|items?|cards?|pairs?|rows?|columns?|exercises?|options?|flashcards?|слов\\p{L}*|страниц\\p{L}*|абзац\\p{L}*|вопрос\\p{L}*|предложени\\p{L}*|пример\\p{L}*|элемент\\p{L}*|карточ\\p{L}*|пар(?:а|ы)?|строк\\p{L}*|столбц\\p{L}*|задани\\p{L}*|вариант\\p{L}*|упражнени\\p{L}*';
+function countLimit(unit,target){const u=unit.toLowerCase();return /^(?:word|слов)/u.test(u)?target==='text'?400:160:/^(?:page|страниц)/u.test(u)?0:/^(?:paragraph|абзац)/u.test(u)?target==='text'?5:3:
+  /^(?:sentence|предложени)/u.test(u)?target==='text'?25:8:/^(?:column|столбц|option|вариант)/u.test(u)?4:
+  /^(?:exercise|задани|упражнени)/u.test(u)?1:/^(?:question|вопрос)/u.test(u)&&target==='multiple_choice'?1:6;}
+function compactGroqEligible(payload,source,target,content,context) {
   const bytes=value=>new TextEncoder().encode(value).length;
   const instruction=typeof payload.instruction==='string'?payload.instruction.trim():'';
-  const context=typeof payload.sourceText==='string'?payload.sourceText.trim():'';
-  if(bytes(instruction)>400||bytes(context)>2200||bytes(content)>3200)return false;
-  // The ordinary source sanitizer intentionally strips links/unsafe or very
-  // large fields. Never admit such a partially represented source into the
-  // compact lane; normal routing retains its existing safety behavior.
+  // A real advanced scaffold is ~2.6KB; accept its complete text as input for
+  // a small question/card operation. The router independently preflights the
+  // entire request against its conservative input + completion budget.
+  if(bytes(instruction)>600||bytes(context)>4600||bytes(content)>5500)return false;
   if(payload.sourceBlock&&sourceFields.some(field=>payload.sourceBlock[field]!=null&&!Object.hasOwn(source,field)))return false;
-  if(/\b(?:comprehensive|long.form|full.length|full lesson|full article|entire|long passage|complete article|essay|chapter|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|dozens|all exercises|every exercise)\b|(?:подробн|разв[её]рнут|исчерпывающ|целый урок|целую книг|все задан|вс[её] упражнен|двадцать|тридцать|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто|десятк|сотн|тысяч)/iu.test(instruction))return false;
-  // Avoid shrinking explicitly requested quantities. Numbers in dates or
-  // source material are not quantities of generated content.
-  const counts=/(\d[\d,.\u00a0 ]{0,12})(?:\s*[-–—]\s*(\d[\d,.\u00a0 ]{0,12}))?\s*-?\s*(words?|pages?|paragraphs?|questions?|sentences?|examples?|items?|cards?|pairs?|rows?|columns?|exercises?|options?|flashcards?|слов\p{L}*|страниц\p{L}*|абзац\p{L}*|вопрос\p{L}*|предложени\p{L}*|пример\p{L}*|элемент\p{L}*|карточ\p{L}*|пар(?:а|ы)?|строк\p{L}*|столбц\p{L}*|задани\p{L}*|вариант\p{L}*|упражнени\p{L}*)/giu;
+  if(/\b(?:full lesson|whole lesson|complete lesson|entire lesson|whole book|entire book|all exercises|every exercise)\b|(?:целый урок|целую книг|все задан|вс[её] упражнен)/iu.test(instruction))return false;
+  const counts=new RegExp(`(\\d[\\d,.\\u00a0 ]{0,12})(?:\\s*[-–—]\\s*(\\d[\\d,.\\u00a0 ]{0,12}))?\\s*-?\\s*(${countUnits})`,'giu');
   for(const [,first,second,unit] of instruction.matchAll(counts)){
     const amount=v=>Number((v||'').replace(/[, .\u00a0]/g,''));
-    const n=Math.max(amount(first),amount(second)),u=unit.toLowerCase();
-    const limit=/^(?:word|слов)/u.test(u)?160:/^(?:page|страниц)/u.test(u)?0:/^(?:paragraph|абзац)/u.test(u)?3:
-      /^(?:sentence|предложени)/u.test(u)?8:/^(?:column|столбц|option|вариант)/u.test(u)?4:
-      /^(?:exercise|задани|упражнени)/u.test(u)?1:/^(?:question|вопрос)/u.test(u)&&target==='multiple_choice'?1:6;
-    if(n>limit)return false;
+    if(Math.max(amount(first),amount(second))>countLimit(unit,target))return false;
   }
+  const english=new RegExp(`\\b((?:(?:${Object.keys(EN_COUNTS).join('|')}|hundred|thousand|and)[ -]+){1,7})(${countUnits})\\b`,'giu');
+  for(const [,phrase,unit] of instruction.matchAll(english))if(englishCount(phrase.trim())>countLimit(unit,target))return false;
+  // Long spelled-out Russian quantities are conservatively routed at full
+  // budget only when explicitly followed by an output unit, not in titles.
+  if(new RegExp(`(?<![\\p{L}\\p{N}])(?:двадцать|тридцать|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто|сто|двести|триста|четыреста|тысяч\\p{L}*)(?:[ -]+(?:один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять))?[ -]+(?:${countUnits})`,'iu').test(instruction))return false;
   if(['revise','expand','shorten'].includes(payload.operation)) {
-    // Only bounded prose edits get a reduced completion budget. A complex
-    // existing exercise may contain many required keys, rows or items.
     if(!['heading','text','open_input','teacher_notes'].includes(target))return false;
     const sourceBytes=bytes(JSON.stringify(source));
-    if(sourceBytes>(payload.operation==='expand'?650:payload.operation==='shorten'?1600:1100))return false;
-    if(typeof payload.sourceBlock?.text==='string'&&bytes(payload.sourceBlock.text)>1600)return false;
+    // Expanding already-long text can exceed the free completion cap; a
+    // revision/shortening of the same original can still fit. No source cut.
+    if(sourceBytes>(payload.operation==='expand'?1850:payload.operation==='shorten'?4700:4000))return false;
   }
   return true;
 }
@@ -142,8 +149,13 @@ export async function explicitAiOperation(env,payload,runPipeline,cefrMatrix) {
   const source=safeSource(payload.sourceBlock), edit=['revise','expand','shorten'].includes(operation);
   const target=nativeAiType(edit?payload.sourceBlock?.type:payload.targetType);
   if((!edit&&!payload.targetType)||!typeSet.has(target) || edit&&payload.targetType&&nativeAiType(payload.targetType)!==target)return {error:'ИИ изменяет только текстовые и учебные блоки этого типа. Медиа добавьте вручную.'};
-  const instruction=typeof payload.instruction==='string'?payload.instruction.trim().slice(0,1600):'';
-  const context=typeof payload.sourceText==='string'?payload.sourceText.trim().slice(0,12000):'';
+  const instruction=typeof payload.instruction==='string'?payload.instruction.trim():'';
+  const selectedContext=typeof payload.sourceText==='string'?payload.sourceText.trim():'';
+  if(instruction.length>1800||selectedContext.length>12000)return {error:'Материал или инструкция слишком длинные. Выберите отдельный фрагмент; исходник не был обрезан.',code:'invalid_input'};
+  // A block selection is sent by the editor both as sourceBlock and as
+  // sourceText. Omit only the EXACT duplicate, retaining the entire original
+  // source block. Differing context remains untouched.
+  const context=selectedContext&&(selectedContext===source.text||selectedContext===JSON.stringify(source))?'':selectedContext;
   if(edit&&!payload.sourceBlock?.type)return {error:'Выберите блок для изменения.'};
   if(operation==='revise'&&!instruction)return {error:'Укажите, что изменить в этом блоке.'};
   if(!edit&&!instruction&&!context&&Object.keys(source).length<=1)return {error:'Укажите тему или материал для нового задания.'};
@@ -170,7 +182,7 @@ For graded tasks include an accurate unambiguous key, except preserve existing u
   };
   const content=JSON.stringify({teacherInstruction:instruction,sourceText:context,sourceBlock:source});
   const result=await runPipeline(env,prompt,content,2400,true,parse,
-    {allowHosted:payload.allowHosted===true,groqCompact:compactGroqEligible(payload,source,target,content)});
-  if(!result.data||!prepared)return {error:result.error||'ИИ не вернул подходящий блок.',code:result.code,...(result.retryAfterSeconds?{retryAfterSeconds:result.retryAfterSeconds}:{})};
+    {allowHosted:payload.allowHosted===true,groqCompact:compactGroqEligible(payload,source,target,content,context)});
+  if(!result.data||!prepared)return {error:result.error||'ИИ не вернул подходящий блок.',code:result.code,...(result.retryAfterSeconds?{retryAfterSeconds:result.retryAfterSeconds}:{}),...(result.diagnostic?{diagnostic:result.diagnostic}:{})};
   return {success:true,newBlocks:[prepared],requiresTeacherReview:true,provider:result.provider,model:result.model,isFallback:result.isFallback};
 }

@@ -86,9 +86,10 @@ export function makeBuilderRequest({operation,targetType,original,sourceText,ins
   if(!edit&&!source&&!custom)throw Error('Укажите тему, инструкцию или материал для нового блока.');
   if(operation==='revise'&&!custom)throw Error('Напишите, что нужно изменить.');
   const limit=provider==='browser'?LOCAL_SOURCE_LIMIT:SOURCE_LIMIT;
+  if(source.length>limit)throw Error('Выберите меньший исходный материал. Текст не будет обрезан автоматически.');
   const sourceBlock=original&&(edit||operation==='append')?safeSourceBlock(original):undefined;
   if(sourceBlock&&JSON.stringify(sourceBlock).length>limit)throw Error('Исходный блок слишком большой. Разделите его или выберите другой материал.');
-  return {operation,targetType:targetCanonical(targetType),sourceText:source.slice(0,limit),
+  return {operation,targetType:targetCanonical(targetType),sourceText:source,
     instruction:[AI_OPERATIONS[operation].instruction, targetType==='true_false'?'Use exactly the options True and False.':'',custom].filter(Boolean).join('\n').slice(0,1800),
     level,allowHosted:Boolean(allowHosted),...(sourceBlock?{sourceBlock}:{})};
 }
@@ -186,11 +187,14 @@ Input: ${JSON.stringify({instruction:request.instruction,source:request.sourceTe
 }
 
 // Stable identity and field-level conflict detection for late media callbacks.
-export function updateBuilderBlock(lesson,pageId,blockId,base,updated){
-  if(lesson.pages.filter(p=>p.id===pageId).length!==1)return lesson;
+export function updateBuilderBlock(lesson,pageId,blockId,base,updated,pageRef){
+  const matches=lesson.pages.filter(p=>p.id===pageId);
+  const containing=matches.filter(p=>p.blocks?.includes(base));
+  const page=matches.length===1?matches[0]:matches.includes(pageRef)?pageRef:containing.length===1?containing[0]:null;
+  if(!page)return lesson;
   let changed=false;
-  const pages=lesson.pages.map(page=>{
-    if(page.id!==pageId)return page;
+  const pages=lesson.pages.map(currentPage=>{
+    if(currentPage!==page)return currentPage;
     const indices=page.blocks.flatMap((b,i)=>b.id===blockId?[i]:[]);
     const exact=indices.filter(i=>page.blocks[i]===base);
     const index=indices.length===1?indices[0]:exact.length===1?exact[0]:-1;
