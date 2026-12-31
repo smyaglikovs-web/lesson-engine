@@ -2,11 +2,11 @@
 // An invalid explicit mode fails closed, instead of silently routing to hosted models.
 export function inferenceMode(env) {
   const mode = env.AI_PROVIDER_MODE;
-  return mode == null || mode === '' || mode === 'hosted' ? 'hosted'
+  return mode == null || mode === '' || ['hosted','free','free-first'].includes(mode) ? 'free'
     : mode === 'private' ? 'private' : 'disabled';
 }
 
-export async function privateRequest(env, target, payload, consume) {
+export async function privateRequest(env, target, payload, consume, timeoutMs = 45000) {
   const chat = target === 'chat';
   const base = chat ? env.PRIVATE_TEXT_BASE_URL : env.PRIVATE_TTS_BASE_URL;
   const token = chat ? env.PRIVATE_TEXT_TOKEN : env.PRIVATE_TTS_TOKEN;
@@ -18,7 +18,7 @@ export async function privateRequest(env, target, payload, consume) {
   url.pathname = url.pathname.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/audio/speech');
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45000);
+  const timer = setTimeout(() => controller.abort(), Math.min(45000, timeoutMs));
   try {
     const response = await fetch(url, {
       method: 'POST', redirect: 'error', signal: controller.signal,
