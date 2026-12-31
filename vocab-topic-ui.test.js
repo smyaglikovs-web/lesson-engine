@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { vocabProvidersFromStatus, vocabAttemptLimit, readVocabProviderTrace } from './src/frontend/utils/vocabProviders.js';
 import { topicRequestCount, validateTopicBatch, generateTopicBatches, planTopicAppend } from './src/frontend/utils/vocabTopic.js';
 const word = n => ({ word: `word ${n}`, translation: `перевод ${n}`, example: `Use word ${n} today.` });
-const reply = (words,requestedCount=words.length) => { const withoutContextCount=words.filter(w=>!w.example?.trim()).length; return {success:true,mode:'vocab_generated',provider:'groq',requiresTeacherReview:true,words,requestedCount,acceptedCount:words.length,rejectedCount:requestedCount-words.length,withoutContextCount,partial:words.length<requestedCount||withoutContextCount>0}; };
+const reply = (words,requestedCount=words.length,trace={}) => { const withoutContextCount=words.filter(w=>!w.example?.trim()).length; return {success:true,mode:'vocab_generated',provider:'groq',requiresTeacherReview:true,words,requestedCount,acceptedCount:words.length,rejectedCount:requestedCount-words.length,withoutContextCount,partial:words.length<requestedCount||withoutContextCount>0,providerAttempts:1,attemptedProviders:['groq'],exhaustedProviders:[],...trace}; };
 test('Topic request budget is bounded for 10/20/30/40', () => {
   assert.deepEqual([10,20,30,40].map(n=>topicRequestCount(n)),[2,4,6,8]);
   assert.equal(topicRequestCount(40,8),7); assert.equal(topicRequestCount(20,20),0);
@@ -11,7 +12,7 @@ test('Topic batches send just the topic, level, target batch, previous proposed 
   const requests=[],progress=[];let n=0;
   const words=await generateTopicBatches({topic:'Work',level:'A2',target:20,requestBatch:async body=>{requests.push(body);return reply(Array.from({length:body.count},()=>word(++n)));},onBatch:items=>progress.push(items.length)});
   assert.deepEqual(requests.map(r=>r.count),[5,5,5,5]); assert.deepEqual(progress,[5,10,15,20]); assert.equal(words.length,20);
-  assert.deepEqual(requests[0],{topic:'Work',level:'A2',count:5,avoidWords:[],allowHosted:true});
+  assert.deepEqual(requests[0],{topic:'Work',level:'A2',count:5,avoidWords:[],allowHosted:true,allowedProviders:['groq'],skipProviders:[],attemptBudget:1});
   assert.deepEqual(requests[2].avoidWords,words.slice(0,10).map(w=>w.word));
 });
 test('429 stops without retry; verified partial remains and explicit resume starts remaining counts only',async()=>{
@@ -57,4 +58,46 @@ test('Append preserves original, explicitly counts overlap and capacity instead 
   const existing=[word(1),word(2)];const generated=[{...word(1),word:' WORD 1 '},word(3),word(4)];
   const plan=planTopicAppend(existing,generated,3); assert.deepEqual(plan.words,[word(3),word(4)]);assert.equal(plan.duplicateCount,1);assert.equal(plan.fits,false);assert.equal(existing.length,2);
   assert.equal(planTopicAppend(existing,generated,4).fits,true);
+});
+
+
+test('Only the explicit ordered configured Word Lab list authorizes free routing',()=>{
+  assert.deepEqual(vocabProvidersFromStatus({providers:[{provider:'groq',scaffold:true},{provider:'cloudflare',text:true}]}),[]);
+  assert.deepEqual(vocabProvidersFromStatus({vocabProviders:['cloudflare','unknown','groq','groq']}),['groq','cloudflare']);
+  assert.equal(vocabAttemptLimit(4,2),5);assert.equal(vocabAttemptLimit(8,3),10);assert.equal(vocabAttemptLimit(4,0),0);
+});
+test('20 words switch once on Groq quota, then skip it in later batches with exact 5-attempt consent',async()=>{
+  const requests=[],traces=[],batches=[];let n=0;
+  const result=await generateTopicBatches({topic:'Work',level:'B2',target:20,allowedProviders:['groq','cloudflare'],requestBatch:async body=>{
+    requests.push(body);const terms=Array.from({length:body.count},()=>word(++n));
+    if(requests.length===1)return reply(terms);
+    if(requests.length===2)return reply(terms,body.count,{provider:'cloudflare',providerAttempts:2,attemptedProviders:['groq','cloudflare'],exhaustedProviders:['groq']});
+    return reply(terms,body.count,{provider:'cloudflare',attemptedProviders:['cloudflare'],exhaustedProviders:['groq']});
+  },onTrace:t=>traces.push(t),onBatch:(words,b)=>batches.push(b.provider)});
+  assert.equal(result.length,20);assert.equal(requests.length,4);assert.deepEqual(requests.map(r=>r.attemptBudget),[2,2,1,1]);assert.deepEqual(requests.map(r=>r.skipProviders),[[],[],['groq'],['groq']]);
+  assert.deepEqual(batches,['groq','cloudflare','cloudflare','cloudflare']);assert.deepEqual(traces.map(t=>t.providerAttempts),[1,3,4,5]);assert.ok(traces.every(t=>t.providerAttempts<=t.maxProviderAttempts));
+});
+test('Pinned OpenRouter precedes Cloudflare and each failure consumes the one-time reserve',async()=>{
+  const requests=[],traces=[];let n=0;
+  const result=await generateTopicBatches({topic:'Work',level:'B2',target:10,allowedProviders:['cloudflare','openrouter','groq'],requestBatch:async body=>{
+    requests.push(body);const terms=Array.from({length:body.count},()=>word(++n));
+    return reply(terms,body.count,{provider:'cloudflare',providerAttempts:requests.length===1?3:1,attemptedProviders:requests.length===1?['groq','openrouter','cloudflare']:['cloudflare'],exhaustedProviders:['groq','openrouter']});
+  },onTrace:t=>traces.push(t)});
+  assert.equal(result.length,10);assert.equal(requests.length,2);assert.deepEqual(requests[0].allowedProviders,['groq','openrouter','cloudflare']);assert.deepEqual(requests[1].skipProviders,['groq','openrouter']);assert.equal(traces.at(-1).providerAttempts,4);
+});
+test('All allowed providers fail after first valid batch; no additional calls or loss of accepted rows',async()=>{
+  let calls=0,partial=[],trace;
+  await assert.rejects(generateTopicBatches({topic:'Work',level:'B2',target:20,allowedProviders:['groq','cloudflare'],requestBatch:async body=>{
+    calls++;if(calls===1)return reply(Array.from({length:body.count},(_,i)=>word(i+1)));
+    throw Object.assign(Error('quota'),{status:429,data:{providerAttempts:2,attemptedProviders:['groq','cloudflare'],exhaustedProviders:['groq','cloudflare']}});
+  },onBatch:w=>partial=w,onTrace:t=>trace=t}),/quota/);assert.equal(calls,2);assert.equal(partial.length,5);assert.equal(trace.providerAttempts,3);assert.deepEqual(trace.exhaustedProviders,['groq','cloudflare']);
+});
+test('Unauthorized, skipped, duplicate and excessive provider traces fail closed',async()=>{
+  const allowedProviders=['groq','cloudflare'];const opts={allowedProviders,attemptBudget:1,success:true};
+  assert.throws(()=>readVocabProviderTrace({providerAttempts:1,attemptedProviders:['openrouter'],exhaustedProviders:[],provider:'openrouter'},opts),/маршрут/);
+  assert.throws(()=>readVocabProviderTrace({providerAttempts:2,attemptedProviders:['groq','cloudflare'],exhaustedProviders:['groq'],provider:'cloudflare'},opts),/маршрут/);
+  assert.throws(()=>readVocabProviderTrace({providerAttempts:1,attemptedProviders:['groq'],exhaustedProviders:[],provider:'groq'},{...opts,skipProviders:['groq']}),/маршрут/);
+  let calls=0,batches=0;
+  await assert.rejects(generateTopicBatches({topic:'Work',level:'B2',target:20,allowedProviders,requestBatch:async body=>{calls++;return reply(Array.from({length:body.count},(_,i)=>word(i+1)),body.count,{provider:'openrouter',attemptedProviders:['openrouter']});},onBatch:()=>batches++}),/маршрут/);
+  assert.equal(calls,1);assert.equal(batches,0);
 });

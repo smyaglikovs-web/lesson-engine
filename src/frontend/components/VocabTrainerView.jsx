@@ -6,6 +6,7 @@ import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import { VocabTopicGenerator } from './VocabTopicGenerator.jsx';
 import { planTopicAppend } from '../utils/vocabTopic.js';
+import { vocabProvidersFromStatus, vocabProviderChain, vocabProviderLabel, readVocabProviderTrace } from '../utils/vocabProviders.js';
 import './vocabulary-paper.css';
 import './vocab-practice-studio.css';
 
@@ -49,6 +50,8 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
   const [saveError, setSaveError] = useState('');
   const [selected, setSelected] = useState([]);
   const [aiStatus, setAiStatus] = useState('loading');
+  const [aiProviders, setAiProviders] = useState([]);
+  const [suggestionTrace, setSuggestionTrace] = useState(null);
   const [allowHosted, setAllowHosted] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -67,7 +70,7 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
   useEffect(() => {
     let live = true;
     apiFetch('/api/ai/status', { timeoutMs: 10000, cache: 'no-store' }).then(data => {
-      if (live) setAiStatus(data?.providers?.some(p => p.provider === 'groq' && p.scaffold === true) ? 'ready' : 'unavailable');
+      if (live) { const providers = vocabProvidersFromStatus(data); setAiProviders(providers); setAiStatus(providers.length ? 'ready' : 'unavailable'); }
     }).catch(() => { if (live) setAiStatus('unavailable'); });
     return () => { live = false; };
   }, []);
@@ -88,7 +91,7 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
   const canSave = !locked && !topicPreviewCount && rows !== null && !sourceChanged && reviewRows.length > 0 && reviewRows.length <= MAX_VOCAB_PACK_WORDS && validRows && !duplicateRows && (!reviewedInvalid || acceptSkipped) && Boolean(topicTitle.trim());
 
   function resetSuggestions() {
-    setSelected([]); setAllowHosted(false); setProposals([]); setChosenFields([]); setAiError('');
+    setSelected([]); setAllowHosted(false); setProposals([]); setChosenFields([]); setAiError(''); setSuggestionTrace(null);
   }
   function changeInput(value) {
     setInputText(value); setFileError(''); setSaveError('');
@@ -163,11 +166,14 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
     setSelected(active.includes(id) ? active.filter(item => item !== id) : active.length < MAX_BATCH ? [...active, id] : active); setAllowHosted(false); setAiError('');
   }
   async function suggestRows() {
-    if (actionBusy.current || locked || aiStatus !== 'ready' || !allowHosted || !selectedRows.length || selectedRows.length > MAX_BATCH || !selectedRows.every(isValidAiRow)) return;
+    if (actionBusy.current || locked || aiStatus !== 'ready' || !aiProviders.length || !allowHosted || !selectedRows.length || selectedRows.length > MAX_BATCH || !selectedRows.every(isValidAiRow)) return;
     const snapshot = selectedRows.map(row => ({ ...row }));
-    actionBusy.current = true; setRequesting(true); setAllowHosted(false); setAiError(''); setProposals([]); setChosenFields([]);
+    const allowedProviders = [...aiProviders], attemptBudget = allowedProviders.length;
+    actionBusy.current = true; setRequesting(true); setAllowHosted(false); setAiError(''); setProposals([]); setChosenFields([]); setSuggestionTrace(null);
     try {
-      const data = await apiFetch('/api/ai/vocab-suggest', { method: 'POST', body: JSON.stringify({ level, words: plainRows(snapshot), allowHosted: true }) });
+      const data = await apiFetch('/api/ai/vocab-suggest', { method: 'POST', body: JSON.stringify({ level, words: plainRows(snapshot), allowHosted: true, allowedProviders, skipProviders: [], attemptBudget }) });
+      const trace = readVocabProviderTrace(data, { allowedProviders, attemptBudget, success:true });
+      if (mounted.current) setSuggestionTrace({...trace,attemptBudget});
       if (!data?.success || data.requiresTeacherReview !== true || !Array.isArray(data.suggestions) || data.suggestions.length !== snapshot.length) throw Error('Сервис не подтвердил корректные предложения. Заполните поля вручную.');
       const found = new Set();
       const proposals = [];
@@ -185,7 +191,10 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
       setProposals(proposals);
       if (!proposals.length) setAiError('Для выбранных полей не найдено однозначных вариантов. Можно добавить их вручную.');
     } catch (error) {
-      if (mounted.current) setAiError(error.status === 429 ? 'Бесплатный лимит Groq исчерпан. Подождите и повторите только при необходимости или заполните поля вручную.' : (error.message || 'Не удалось получить предложения. Список не изменён.'));
+      if (mounted.current) {
+        if(error.data?.providerAttempts !== undefined) { try { setSuggestionTrace({...readVocabProviderTrace(error.data,{allowedProviders,attemptBudget}),attemptBudget}); } catch { /* unconfirmed route; never retry */ } }
+        setAiError(error.status === 429 ? 'Доступные бесплатные лимиты исчерпаны. Подождите и разрешите новый запрос только при необходимости или заполните поля вручную.' : (error.message || 'Не удалось получить предложения. Список не изменён.'));
+      }
     } finally { actionBusy.current = false; if (mounted.current) setRequesting(false); }
   }
   function applyProposals() {
@@ -248,7 +257,7 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
       <div className="vs-hero-art" aria-hidden="true"><div className="vs-art-sheet vs-art-sheet--back"><span>01</span><i/></div><div className="vs-art-sheet vs-art-sheet--front"><small>THE WORD FILE</small><strong>Aa.</strong><i/><i/><i/></div><span className="vs-art-tab">/ recall</span></div>
     </header>
 
-    <VocabTopicGenerator aiStatus={aiStatus} disabled={Boolean(saved) || reading || saving || requesting} currentLevel={level} draftExists={draftExists} reviewedRows={reviewRows} canAppend={rows !== null && !sourceChanged && validRows && !duplicateRows && (!reviewedInvalid || acceptSkipped)} onReplace={replaceWithTopic} onAppend={appendTopic} onBusyChange={setGenerating} onPreviewChange={setTopicPreviewCount}/>
+    <VocabTopicGenerator aiStatus={aiStatus} providers={aiProviders} disabled={Boolean(saved) || reading || saving || requesting} currentLevel={level} draftExists={draftExists} reviewedRows={reviewRows} canAppend={rows !== null && !sourceChanged && validRows && !duplicateRows && (!reviewedInvalid || acceptSkipped)} onReplace={replaceWithTopic} onAppend={appendTopic} onBusyChange={setGenerating} onPreviewChange={setTopicPreviewCount}/>
     <form onSubmit={handleCreateAndSave} className="vs-teacher-form">
       <div className="vs-teacher-top">
         <fieldset className="vs-sheet vs-import" disabled={locked}>
@@ -306,10 +315,11 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
         <div className="vs-ai-box">
           <div className="vs-ai-title"><span className="vs-mode-icon"><WandSparkles size={22} aria-hidden="true"/></span><div><h3>Дополнить текущий материал</h3><p>Необязательно: выбирайте до {MAX_BATCH} неполных строк за один запрос. ИИ предлагает только пустые поля. Для ИИ: слово до 120, перевод до 240, пример до 500 знаков.</p></div></div>
           <p className="vs-ai-eligibility" role="status">{sourceChanged ? 'Сначала разберите изменённый исходник.' : eligibleRows.length ? `Подходят для дополнения: ${eligibleRows.length}. Выберите строки, где нет перевода или примера.` : reviewRows.length && reviewRows.every(row => row.word.trim() && !isIncomplete(row)) ? 'Все строки уже заполнены — дополнение не требуется. Чтобы получить новые слова, используйте «Создать набор по теме» выше.' : 'Нет подходящих неполных строк. Укажите слово и оставьте пустым перевод или пример; проверьте ограничения длины полей.'}</p>
-          {aiStatus !== 'ready' && <p className="vs-help">{aiStatus === 'loading' ? 'Проверяем доступность бесплатного Groq…' : 'Бесплатный Groq недоступен. Все поля можно заполнить вручную.'}</p>}
+          {aiStatus !== 'ready' && <p className="vs-help">{aiStatus === 'loading' ? 'Проверяем настройки бесплатных сервисов…' : 'Подтверждённые бесплатные сервисы недоступны. Все поля можно заполнить вручную.'}</p>}
           <div className="vs-ai-actions"><button type="button" className="vp-secondary" disabled={locked || sourceChanged || !eligibleRows.length} onClick={() => { setSelected(eligibleRows.slice(0, MAX_BATCH).map(row => row.id)); setAllowHosted(false); }}>Выбрать первые 6 неполных</button><span role="status">Выбрано {selectedRows.length} из {MAX_BATCH}</span></div>
-          <label className="vs-consent"><input type="checkbox" checked={allowHosted} disabled={locked || sourceChanged || aiStatus !== 'ready' || !selectedRows.length} onChange={e => setAllowHosted(e.target.checked)}/><span>Разрешаю один бесплатный запрос Groq для выбранных слов: отправляются слова и уже указанные переводы, только для предложений. Не включаю личные данные ученика.</span></label>
-          <button type="button" className="vp-secondary" disabled={locked || sourceChanged || aiStatus !== 'ready' || !selectedRows.length || !allowHosted || !selectedRows.every(isValidAiRow)} onClick={suggestRows}><Sparkles size={18}/>{requesting ? 'Готовим предложения…' : 'Получить предложения'}</button>
+          {aiProviders.length > 0 && <label className="vs-consent"><input type="checkbox" checked={allowHosted} disabled={locked || sourceChanged || aiStatus !== 'ready' || !selectedRows.length} onChange={e => setAllowHosted(e.target.checked)}/><span>Разрешаю {aiProviders.length === 1 ? `один бесплатный запрос ${vocabProviderChain(aiProviders)}` : `до ${aiProviders.length} бесплатных запросов: ${vocabProviderChain(aiProviders) || "нет доступных сервисов"}`} для выбранных слов. Отправляются слова и уже указанные переводы; не включайте личные данные ученика.{aiProviders.length > 1 ? " Резерв используется автоматически при сбое, платные модели не вызываются." : ""}</span></label>}
+          <button type="button" className="vp-secondary" disabled={locked || sourceChanged || aiStatus !== 'ready' || !selectedRows.length || !allowHosted || !selectedRows.every(isValidAiRow)} onClick={suggestRows}><Sparkles size={18}/>{requesting ? `Проверяем ${vocabProviderChain(aiProviders)}…` : 'Получить предложения'}</button>
+          {suggestionTrace && <div className="vs-provider-trace" role="status"><span>Бесплатных обращений: <strong>{suggestionTrace.providerAttempts} / {suggestionTrace.attemptBudget}</strong></span>{suggestionTrace.provider && <span>Ответ: <strong>{vocabProviderLabel(suggestionTrace.provider)}</strong></span>}{suggestionTrace.exhaustedProviders.length > 0 && <span>Пропущены: <strong>{vocabProviderChain(suggestionTrace.exhaustedProviders)}</strong></span>}</div>}
           {aiError && <p role="alert" className="vs-alert vs-alert--error">{aiError}</p>}
           {proposals.length > 0 && <div className="vs-ai-review"><h3>Предложения не применены</h3><p>Выберите только те варианты, которые подходят вашим словам.</p>{proposals.map(proposal => <article key={proposal.id}><strong>{proposal.word}</strong>{Object.entries(proposal.fields).map(([field, value]) => { const key = `${proposal.id}:${field}`; const row = reviewRows.find(item => item.id === proposal.id); const canApply = row && row.word === proposal.word && !row[field].trim(); return <label className="vs-consent" key={field}><input type="checkbox" checked={canApply && chosenFields.includes(key)} disabled={locked || !canApply} onChange={() => setChosenFields(prev => prev.includes(key) ? prev.filter(item => item !== key) : [...prev, key])}/><span><small>{field === 'translation' ? 'Перевод' : 'Пример'}</small>{value}</span></label>; })}</article>)}<div className="vs-ai-actions"><button type="button" className="vp-primary" disabled={locked || !chosenFields.length} onClick={applyProposals}>Применить выбранные</button><button type="button" className="vp-plain" onClick={resetSuggestions}>Не применять</button></div></div>}
         </div>
