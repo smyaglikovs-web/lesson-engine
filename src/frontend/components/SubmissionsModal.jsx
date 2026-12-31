@@ -184,7 +184,7 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
 
     const isFullyCorrect = blockBreakdown ? Boolean(blockBreakdown.isFullyCorrect) : false;
     const earnedPts = blockBreakdown ? blockBreakdown.earned : 0;
-    const maxPts = blockBreakdown ? blockBreakdown.max : 1;
+    const maxPts=blockBreakdown?.max??0;
 
     let summaryText = '';
     if (val?.userAnswers) {
@@ -215,13 +215,14 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
           <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold shrink-0 ${
             isFullyCorrect ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
           }`}>
-            {earnedPts} / {maxPts} pts
+            {maxPts>0?`${earnedPts} / ${maxPts} pts`:val?.manualAnswers?'Без оценивания':'Нет детализации'}
           </span>
         </div>
 
         <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800">
           <span className="text-slate-400 font-bold block mb-1 text-[10px] uppercase tracking-wider">Ответы ученика:</span>
           <p className="font-semibold text-slate-900">{summaryText || 'Пусто'}</p>
+          {val?.manualAnswers&&Object.keys(val.manualAnswers).length>0&&<div className="mt-2 border-t border-slate-200 pt-2"><strong>Пропуски без ключей · проверяет преподаватель</strong><ul className="list-disc pl-5">{Object.entries(val.manualAnswers).map(([key,text])=><li key={key}>{Number(key)+1}. {String(text||'Пусто')}</li>)}</ul></div>}
         </div>
       </div>
     );

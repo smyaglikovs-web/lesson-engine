@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { KeyRound, Eye, EyeOff, ArrowLeft, User, BookOpen } from 'lucide-react';
 
+import { apiFetch } from '../utils/api.js';
 import { StudioMark } from './TeacherHeader.jsx';
 
 export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSuccess, loginError, onCancel }) => {
@@ -12,9 +13,12 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const flight=useRef(null);
+  useEffect(()=>()=>flight.current?.abort(),[]);
 
   const handleAccountSubmit = async (e) => {
     e.preventDefault();
+    if(flight.current)return;
     setErrorMsg('');
 
     if (!email.trim() || !password.trim()) {
@@ -30,21 +34,12 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
     setLoading(true);
     const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
 
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          password: password.trim(),
-          name: name.trim(),
-          role
-        })
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success && data.token) {
-        localStorage.setItem('auth_jwt', data.token);
+    const controller=new AbortController();flight.current=controller;
+    try{
+      const data=await apiFetch(endpoint,{method:'POST',auth:false,timeoutMs:15000,signal:controller.signal,body:JSON.stringify({email:email.trim(),password:password.trim(),name:name.trim(),role})});
+      if(controller.signal.aborted)return;
+      if(data?.success&&data.token&&data.user){
+        try{localStorage.setItem('auth_jwt',data.token);}catch{throw Error('В браузере недоступно хранилище для входа. Разрешите локальное сохранение в настройках сайта.');}
 
         if (data.user.role === 'teacher' || data.user.role === 'admin' || data.user.isMaster) {
           localStorage.setItem('teacher_jwt', data.token);
@@ -60,13 +55,10 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
           onLogin(password.trim());
         }
       } else {
-        setErrorMsg(data.error || 'Ошибка входа');
+        setErrorMsg(data?.error||'Ошибка входа');
       }
-    } catch {
-      setErrorMsg('Ошибка соединения с сервером');
-    } finally {
-      setLoading(false);
-    }
+    }catch(e){if(!controller.signal.aborted)setErrorMsg(e.message||'Ошибка соединения с сервером');}
+    finally{if(flight.current===controller)flight.current=null;if(!controller.signal.aborted)setLoading(false);}
   };
 
   const handleLegacySubmit = async (e) => {
@@ -75,7 +67,7 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
     setErrorMsg('');
     setLoading(true);
     try { await onLogin(password.trim()); }
-    catch { setErrorMsg('Ошибка соединения с сервером'); }
+    catch(e){setErrorMsg(e.message||'Ошибка соединения с сервером');}
     finally { setLoading(false); }
   };
 
@@ -92,14 +84,14 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
       {!legacy ? (
         <form onSubmit={handleAccountSubmit} className="paper-auth-form" aria-busy={loading}>
           <div className="paper-auth-switcher" role="group" aria-label="Способ входа">
-            <button type="button" aria-pressed={!register} onClick={() => {setAuthMode('login');setErrorMsg('');}}>Вход</button>
-            <button type="button" aria-pressed={register} onClick={() => {setAuthMode('register');setErrorMsg('');}}>Регистрация</button>
+            <button type="button" aria-pressed={!register} disabled={loading} onClick={() => {setAuthMode('login');setErrorMsg('');}}>Вход</button>
+            <button type="button" aria-pressed={register} disabled={loading} onClick={() => {setAuthMode('register');setErrorMsg('');}}>Регистрация</button>
           </div>
           {register && <>
             <fieldset className="paper-auth-roles">
               <legend>Ваш кабинет</legend>
-              <button type="button" aria-pressed={role==='student'} onClick={()=>setRole('student')}><User size={18}/>Я ученик</button>
-              <button type="button" aria-pressed={role==='teacher'} onClick={()=>setRole('teacher')}><BookOpen size={18}/>Я учитель</button>
+              <button type="button" aria-pressed={role==='student'} disabled={loading} onClick={()=>setRole('student')}><User size={18}/>Я ученик</button>
+              <button type="button" aria-pressed={role==='teacher'} disabled={loading} onClick={()=>setRole('teacher')}><BookOpen size={18}/>Я учитель</button>
             </fieldset>
             <label htmlFor="paper-auth-name">Ваше имя</label>
             <input id="paper-auth-name" name="name" type="text" autoComplete="name" required value={name} onChange={e=>setName(e.target.value)} placeholder="Анна Смирнова"/>
@@ -123,9 +115,9 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
         </form>
       )}
       <footer className="paper-auth-footer">
-        {onCancel && <button type="button" onClick={onCancel}><ArrowLeft size={17}/>Назад</button>}
-        {legacy ? <button type="button" onClick={()=>{setAuthMode('login');setErrorMsg('');}}>Войти по Email</button>
-          : onLogin && <button type="button" onClick={()=>{setAuthMode('legacy_password');setErrorMsg('');}}><KeyRound size={16}/>Пароль школы</button>}
+        {onCancel && <button type="button" disabled={legacy&&loading} onClick={onCancel}><ArrowLeft size={17}/>Назад</button>}
+        {legacy ? <button type="button" disabled={loading} onClick={()=>{setAuthMode('login');setErrorMsg('');}}>Войти по Email</button>
+          : onLogin && <button type="button" disabled={loading} onClick={()=>{setAuthMode('legacy_password');setErrorMsg('');}}><KeyRound size={16}/>Пароль школы</button>}
       </footer>
     </section>
   );
