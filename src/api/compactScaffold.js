@@ -1,6 +1,6 @@
 import { prepareLesson } from '../lessonInput.js';
 import { validateAiBlock } from './aiBlocks.js';
-import { inferProgressiveGroq } from './freeInference.js';
+import { inferCompactFree, safeDiagnosticMessage } from './freeInference.js';
 
 // Starter, not a finished multi-stage lesson: one reading, one example MC,
 // three page headings, and an audio SCRIPT derived server-side. No TTS call.
@@ -9,7 +9,7 @@ import { inferProgressiveGroq } from './freeInference.js';
 const RANGES={A1:[30,120,80],A2:[55,135,90],B1:[60,150,105],B2:[70,160,115],C1:[75,165,125],C2:[75,170,125]};
 const bytes=v=>new TextEncoder().encode(v).length;
 const norm=v=>v.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
-const fail=(error,code='invalid_input',retryAfterSeconds)=>({error,code,...(retryAfterSeconds?{retryAfterSeconds}:{})});
+const fail=(error,code='invalid_input',retryAfterSeconds,diagnostic)=>({error,code,...(retryAfterSeconds?{retryAfterSeconds}:{}),...(diagnostic?{diagnostic}:{})});
 function requireThat(value,message='Неполный каркас урока.') {if(!value)throw Error(message);}
 function text(v,max=1800) {
   requireThat(typeof v==='string'&&v.trim()&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v)&&!/(?:https?:\/\/|data:[^\s]+;base64,|javascript:|<\/?script\b)/i.test(v),'Проверьте текстовые поля каркаса.');
@@ -67,12 +67,14 @@ function validate(raw,input) {
 export async function generateCompactScaffold(env,payload) {
   let input;try{input=cleanInput(payload);}catch(error){return fail(error.message);}
   let reason='';
-  const result=await inferProgressiveGroq(env,{systemPrompt:prompt(input),userContent:JSON.stringify(input),allowHosted:payload.allowHosted===true,
-    acceptRaw:raw=>{let data;try{data=typeof raw==='string'?JSON.parse(raw):null;}catch{reason='Нужен корректный JSON-объект.';return null;}
+  const result=await inferCompactFree(env,{systemPrompt:prompt(input),userContent:JSON.stringify(input),allowHosted:payload.allowHosted===true,
+    allowCloudflareFallback:payload.allowCloudflareFallback===true,sourceProvided:!!input.sourceText,
+    acceptRaw:raw=>{let data;try{if(typeof raw==='string'){let value=raw.trim();const fence=value.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);if(fence)value=fence[1];data=JSON.parse(value);}else data=raw;}catch{reason='Нужен корректный JSON-объект.';return null;}
       try{return validate(data,input);}catch(error){reason=error.message;return null;}}});
   if(!result.data){
     const messages={hosted_consent_required:'Подтвердите обработку учебного материала настроенным бесплатным Groq.',provider_not_configured:'Компактный Groq Free с включённым ZDR не настроен.',free_quota:'Бесплатный лимит Groq исчерпан; повторите позже. Платные модели не вызывались.',invalid_stage:'ИИ не подготовил корректный компактный черновик. Содержание и ключ не выдумываются при ошибке.',invalid_input:'Материал слишком велик для компактного режима Groq.',provider_unavailable:'Бесплатный Groq недоступен. Черновик не создан; другие сервисы и платные модели не вызывались.'};
-    return fail((messages[result.code]||'Не удалось создать компактный черновик.')+(result.code==='invalid_stage'&&reason?' '+reason:''),result.code==='invalid_stage'?'invalid_scaffold':result.code,result.retryAfterSeconds);
+    const error=result.fallbackAttempted?result.error:(messages[result.code]||'Не удалось создать компактный черновик.');
+    return fail(error+(result.code==='invalid_stage'&&reason?' '+reason:'')+(result.diagnostic?' '+safeDiagnosticMessage(result.diagnostic):''),result.code==='invalid_stage'?'invalid_scaffold':result.code,result.retryAfterSeconds,result.diagnostic);
   }
   try {
     const {headings,reading,example}=result.data;
@@ -86,8 +88,8 @@ export async function generateCompactScaffold(env,payload) {
     // block is separate editor draft metadata; native saved audio requires a
     // real URL/recording. Teacher may add, edit, complete or remove it.
     const audioDraft={pageId:assembled.pages[0].id,block:{id:'audio_'+crypto.randomUUID(),type:'audio',mode:'device_voice',title:'Listen to the reading',transcript:reading,script:reading,scriptDraft:[reading],url:''}};
-    return {success:true,mode:'scaffold',outline:true,provider:result.provider,model:result.model,requiresTeacherReview:true,
+    return {success:true,mode:'scaffold',outline:true,provider:result.provider,model:result.model,isFallback:result.isFallback===true,requiresTeacherReview:true,
       jsonText:JSON.stringify({...assembled,id:'lesson_'+crypto.randomUUID()},null,2),audioDraft,
-      note:(input.sourceText?'Исходный текст сохранён без изменений. ':'')+'Готов каркас урока: чтение, один пример задания, предложенный раздел. Сценарий аудио совпадает с чтением; аудиозапись не создавалась. Проверьте текст и ключ, добавьте нужные LEGO-блоки и сохраните урок вручную.'};
+      note:(result.isFallback?'Использован отдельно разрешённый бесплатный резерв Cloudflare. ':'')+(input.sourceText?'Исходный текст сохранён без изменений. ':'')+'Готов каркас урока: чтение, один пример задания, предложенный раздел. Сценарий аудио совпадает с чтением; аудиозапись не создавалась. Проверьте текст и ключ, добавьте нужные LEGO-блоки и сохраните урок вручную.'};
   }catch{return fail('Каркас не прошёл проверку редактора. Черновик не изменён.','invalid_scaffold');}
 }
