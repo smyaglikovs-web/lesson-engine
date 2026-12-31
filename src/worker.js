@@ -3,6 +3,7 @@ import { generateAudioWithAI } from './api/audio.js';
 import { freeAiStatus } from './api/freeInference.js';
 import { generateProgressiveLessonStage } from './api/progressiveLesson.js';
 import { generateCompactScaffold } from './api/compactScaffold.js';
+import { buildPdfStarter } from './api/pdfStarter.js';
 import { ensureTables } from './db/schema.js';
 import {
   getLessons,
@@ -369,19 +370,19 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
             } finally {reader.releaseLock();}
           } catch {return jsonResponse({error:'Некорректный или слишком большой запрос этапа.',code:'invalid_input'},422);}
           const res=await generateProgressiveLessonStage(env,payload,String(userContext?.id||''));
-          return res.error?jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:['provider_not_configured','hosted_consent_required','provider_unavailable'].includes(res.code)?503:422):jsonResponse(res);
+          return res.error?jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{}),...(res.diagnostic?{diagnostic:res.diagnostic}:{})},res.code==='free_quota'?429:['provider_not_configured','hosted_consent_required','provider_unavailable'].includes(res.code)?503:422):jsonResponse(res);
         }
 
         if (path === '/api/ai/generate' && method === 'POST') {
           const payload = await request.json();
           const res = await (payload?.mode==='scaffold'?generateCompactScaffold(env,payload):generateFullLessonWithAI(env,payload));
-          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{}),...(res.diagnostic?{diagnostic:res.diagnostic}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
 
         if (path === '/api/ai/transform-block' && method === 'POST') {
           const payload = await request.json();
           const res = await transformBlockWithAI(env, payload);
-          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{}),...(res.diagnostic?{diagnostic:res.diagnostic}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
 
         if (path === '/api/ai/speak' && method === 'POST') {
@@ -392,13 +393,13 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
         if (path === '/api/ai/generate-podcast' && method === 'POST') {
           const payload = await request.json();
           const res = await generatePodcastScript(env, payload);
-          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{}),...(res.diagnostic?{diagnostic:res.diagnostic}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
 
         if (path === '/api/ai/scan-doc' && method === 'POST') {
           const payload = await request.json();
-          const res = await scanDocumentAndBuildLesson(env, payload);
-          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
+          const res = await (['pdf_starter','pdf_source_only'].includes(payload?.mode)?buildPdfStarter(env,payload):scanDocumentAndBuildLesson(env,payload));
+          return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{}),...(res.diagnostic?{diagnostic:res.diagnostic}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
         }
       }
 
