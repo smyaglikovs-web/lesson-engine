@@ -14,6 +14,7 @@ export function ScaffoldReviewPanel({proposal,onAccept,onDiscard}) {
   return <section className="progressive-review" data-testid="scaffold-review" aria-label="Проверка основы урока">
     <h3><Layers3 size={19} className="inline-block mr-1"/> Основа урока готова</h3>
     <strong>{proposal.lesson.title||"Урок по теме"}</strong>
+    {proposal.provider&&<p className="creation-help">Провайдер: {proposal.provider==='cloudflare'?'Cloudflare Workers Free · отдельно разрешённый резерв':'Groq Free'}.</p>}
     <p>План, текст, сценарий аудио и одно пробное задание. Остальные блоки добавите сами. Ничего не сохранено на сервере и прежний урок не заменён.</p>
     <ul>{proposal.lesson.pages.map((p,i)=><li key={p.id}>{i+1}. {p.title}<span>{p.blocks.length} блок.</span></li>)}</ul>
     <details open><summary className="font-bold text-sm">Основной текст</summary><p className="whitespace-pre-wrap max-h-56 overflow-auto">{proposal.reading}</p></details>
