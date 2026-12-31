@@ -1,11 +1,14 @@
 import { LessonPreview } from './LessonPreview.jsx';
-import { Copy, Eye, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { Copy, Eye, ChevronDown, ChevronUp, Trash2, Puzzle, Layers3, MessageCircle, Plus, Save, Sparkles, GripVertical, LayoutPanelLeft } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { BuilderPagesBar } from './builder/BuilderPagesBar.jsx';
+import { createLessonTemplate, createDefaultBlock, insertBuilderBlocks, seedBuilderLesson } from './builder/lessonBuilder.js';
 import { BuilderPalette } from './builder/BuilderPalette.jsx';
 import { EditableBlockCard } from './builder/EditableBlockCard.jsx';
 import { BuilderAiModal } from './builder/BuilderAiModal.jsx';
 import { normalizeBlockType } from './BlockRenderer.jsx';
+import { blockPresentation } from './builder/blockPresentation.js';
+import './builder/builder-design.css';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 const DEFAULT_LESSON = {
@@ -30,7 +33,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   const [toolsOpen,setToolsOpen] = useState(false);
   const [preview, setPreview] = useState(false);
   const [collapsed, setCollapsed] = useState({});
-  const [lesson, setLesson] = useState(initialLesson || DEFAULT_LESSON);
+  const [lesson, setLesson] = useState(() => seedBuilderLesson(initialLesson || DEFAULT_LESSON));
   const [activePageIndex, setActivePageIndex] = useState(0);
 
   const [aiModalTarget, setAiModalTarget] = useState(null);
@@ -58,15 +61,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   useEffect(() => {
     if (initialLesson && initialLesson !== lastSeedRef.current) {
       lastSeedRef.current = initialLesson;
-      const normalized = { ...initialLesson };
-      if (!normalized.pages || !Array.isArray(normalized.pages) || normalized.pages.length === 0) {
-        if (normalized.blocks && Array.isArray(normalized.blocks)) {
-          normalized.pages = [{ id: 'p1', title: 'Часть 1', blocks: normalized.blocks }];
-        } else {
-          normalized.pages = [{ id: 'p1', title: 'Часть 1', blocks: [] }];
-        }
-      }
-      setLesson(normalized);
+      setLesson(seedBuilderLesson(initialLesson));
       setUndoAi(null);
       setActivePageIndex(0);
     }
@@ -128,13 +123,16 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     setActivePageIndex(lesson.pages?.length || 0);
   };
 
-  const handleDeletePage = (idx) => {
-    if ((lesson.pages?.length || 0) <= 1) return;
+  const handleDeletePage = async (idx) => {
+    const page = lesson.pages?.[idx];
+    if (!page || lesson.pages.length <= 1) return;
+    if (page.blocks?.length && !await confirm({ title: 'Удалить страницу?',
+      message: `«${page.title || 'Страница'}» и все её блоки будут удалены из черновика.`, confirmText: 'Удалить страницу', danger: true })) return;
     updateLessonState(prev => ({
       ...prev,
-      pages: (prev.pages || []).filter((_, i) => i !== idx)
+      pages: (prev.pages || []).filter(p => p.id !== page.id)
     }));
-    setActivePageIndex(Math.max(0, idx - 1));
+    setActivePageIndex(current => current >= idx ? Math.max(0, current - 1) : current);
   };
 
   const handleUpdatePageTitle = (newTitle) => {
@@ -158,107 +156,6 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     else if (activePageIndex < fromIdx && activePageIndex >= toIdx) setActivePageIndex(activePageIndex + 1);
   };
 
-  const createDefaultBlock = (rawType) => {
-    const type = normalizeBlockType(rawType);
-    const newBlock = { id: `b-${crypto.randomUUID().slice(0, 8)}`, type };
-
-    if (rawType === 'table') {
-      newBlock.type = 'gap_fill';
-      newBlock.instruction = 'Complete the table.';
-      newBlock.text = '| Item | Notes | Year |\n| 1 | [?] | [?] |\n| 2 | [?] | [?] |';
-    } else if (rawType === 'true_false') {
-      newBlock.type = 'multiple_choice';
-      newBlock.question = 'Утверждение по материалу (True / False):';
-      newBlock.options = ['True', 'False'];
-      newBlock.correct = 0;
-    } else if (type === 'heading') {
-      newBlock.level = 2;
-      newBlock.text = 'Новый раздел';
-    } else if (type === 'text') {
-      newBlock.text = 'Введите текст статьи или рассказа здесь...';
-    } else if (type === 'link') {
-      newBlock.title = 'Полезный ресурс';
-      newBlock.url = 'https://en.wikipedia.org';
-      newBlock.description = 'Нажмите для просмотра справочных материалов.';
-      newBlock.displayMode = 'modal';
-    } else if (type === 'video') {
-      newBlock.title = 'Посмотрите видео:';
-      newBlock.url = '';
-      newBlock.transcript = '';
-    } else if (type === 'audio') {
-      newBlock.title = 'Прослушайте аудиозапись:';
-      newBlock.url = '';
-      newBlock.transcript = '';
-    } else if (type === 'image') {
-      newBlock.caption = '';
-      newBlock.images = [];
-    } else if (type === 'grammar_card') {
-      newBlock.title = 'Правило грамматики';
-      newBlock.formula = 'Subject + Verb';
-      newBlock.explanation = 'Объяснение правила...';
-      newBlock.examples = ['Пример предложения в контексте.'];
-    } else if (type === 'teacher_notes') {
-      newBlock.aim = 'To introduce target vocabulary in communicative context...';
-      newBlock.speech = 'Look at these sentences and discuss what you notice.';
-    } else if (type === 'inline_select') {
-      newBlock.instruction = 'Выберите правильный вариант:';
-      newBlock.text = '1. We should [focus on* | ignore] the main goal.\n2. By next year they [will have completed* | completed] the project.';
-    } else if (type === 'spinning_wheel') {
-      newBlock.title = 'Discussion Roulette';
-      newBlock.instruction = 'Крутите колесо и ответьте на выпавший вопрос!';
-      newBlock.items = [
-        'What was the most surprising revelation?',
-        'How does this relate to contemporary events?',
-        'What alternative solution would you propose?'
-      ];
-      newBlock.eliminateMode = true;
-    } else if (type === 'flashcards') {
-      newBlock.title = 'Ключевые слова';
-      newBlock.cards = [
-        { front: 'Key Concept', back: 'Основная идея', example: 'Understanding this key concept will help you grasp the whole lesson.' },
-        { front: 'To engage with', back: 'Взаимодействовать', example: 'Students should engage with the material through interactive discussions.' }
-      ];
-    } else if (type === 'multiple_choice') {
-      newBlock.question = 'Вопрос по материалу?';
-      newBlock.options = ['Правильный вариант', 'Дистрактор 1', 'Дистрактор 2'];
-      newBlock.correct = 0;
-    } else if (type === 'gap_fill') {
-      newBlock.instruction = 'Вставьте пропущенное слово:';
-      newBlock.text = '1. Yesterday she [went] home.\n2. They [have seen] this movie before.';
-      newBlock.answers = ['went', 'have seen'];
-    } else if (type === 'gap_fill_bank') {
-      newBlock.instruction = 'Заполните пропуски словами из банка:';
-      newBlock.text = 'Consistent [practice] is the foundation of mastering any foreign [language].';
-      newBlock.distractors = ['barrier', 'hesitation'];
-    } else if (type === 'matching') {
-      newBlock.instruction = 'Соедините слова и их значения:';
-      newBlock.pairs = [
-        { left: 'Key Concept', right: 'Основное понятие (main idea)' },
-        { left: 'To cultivate', right: 'Развивать (develop over time)' },
-        { left: 'Perspective', right: 'Точка зрения (viewpoint)' }
-      ];
-    } else if (type === 'sentence_reorder') {
-      newBlock.instruction = 'Соберите предложения из слов:';
-      newBlock.sentences = [
-        'Consistent daily practice builds speaking fluency.',
-        'They decided to explore new ideas together.',
-        'Learning languages requires regular practice.'
-      ];
-      newBlock.sentence = newBlock.sentences[0];
-    } else if (type === 'categorization') {
-      newBlock.instruction = 'Распределите слова по категориям:';
-      newBlock.categories = ['Формальный стиль', 'Разговорный стиль'];
-      newBlock.items = [
-        { id: 'it-1', text: 'Furthermore', categoryIndex: 0 },
-        { id: 'it-2', text: 'Catch you later', categoryIndex: 1 }
-      ];
-    } else if (type === 'open_input') {
-      newBlock.prompt = '💬 Вопрос для обсуждения:\n1. Что вы думаете по этой теме?\n2. Приведите пример из своего опыта.';
-    }
-
-    return newBlock;
-  };
-
   const insertedBlock = useRef(null);
   useEffect(() => {
     if (!insertedBlock.current) return;
@@ -268,19 +165,19 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
   const handleInsertBlockAt = (targetIdx, rawType = 'text', copy = null) => {
     const newBlock = copy ? { ...structuredClone(copy), id: crypto.randomUUID() } : createDefaultBlock(rawType);
-    insertedBlock.current = newBlock.id;
-    updateLessonState(prev => {
-      const pages = [...(prev.pages || [])];
-      if (!pages[activePageIndex]) {
-        pages[activePageIndex] = { id: 'p1', title: 'Часть 1', blocks: [newBlock] };
-      } else {
-        const blocks = [...(pages[activePageIndex].blocks || [])];
-        blocks.splice(targetIdx, 0, newBlock);
-        pages[activePageIndex] = { ...pages[activePageIndex], blocks };
-      }
-      return { ...prev, pages };
-    });
+    insertBlocks(targetIdx, [newBlock]);
   };
+
+  function insertBlocks(targetIdx, blocks) {
+    insertedBlock.current = blocks[0].id;
+    updateLessonState(prev => insertBuilderBlocks(prev, activePageIndex, targetIdx, blocks));
+  }
+
+  function addTemplate(templateId) {
+    insertBlocks(activePage.blocks?.length || 0, createLessonTemplate(templateId));
+    setToolsOpen(false);
+    toast.success('Сценарий добавлен в конец страницы. Все блоки можно редактировать.');
+  }
 
   const handleAddBlock = (rawType) => {
     handleInsertBlockAt(activePage.blocks?.length || 0, rawType);
@@ -348,16 +245,33 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   };
 
   const handleDeleteBlock = async (blockIdx) => {
+    const pageId = activePage.id, blockId = activePage.blocks?.[blockIdx]?.id;
+    if (!blockId) return;
     if (!await confirm({ title: 'Удалить блок?', message: 'Упражнение исчезнет со страницы.', confirmText: 'Удалить', danger: true })) return;
     updateLessonState(prev => ({
       ...prev,
-      pages: (prev.pages || []).map((p, pIdx) =>
-        pIdx === activePageIndex
-          ? { ...p, blocks: (p.blocks || []).filter((_, i) => i !== blockIdx) }
-          : p
+      pages: (prev.pages || []).map(p =>
+        p.id === pageId ? { ...p, blocks: (p.blocks || []).filter(b => b.id !== blockId) } : p
       )
     }));
   };
+
+  const allCollapsed = Boolean(activePage.blocks?.length) && activePage.blocks.every(b => collapsed[b.id]);
+  function togglePageBlocks() {
+    setCollapsed(previous => ({...previous, ...Object.fromEntries((activePage.blocks || []).map(b => [b.id, !allCollapsed]))}));
+  }
+  function jumpToBlock(id) {
+    if (!id) return;
+    setCollapsed(previous => ({ ...previous, [id]: false }));
+    requestAnimationFrame(() => {
+      const element = document.getElementById('editor-' + id);
+      element?.focus({ preventScroll: true });
+      element?.scrollIntoView({ block: 'start' });
+    });
+  }
+  function saveCurrentLesson() {
+    onSaveLesson({ ...lesson, id: lesson.id || `lesson-${crypto.randomUUID().slice(0, 10)}` });
+  }
 
   function applyAi(blocks, replace) {
     const index = activePage.blocks.findIndex(b => b.id === aiModalTarget.block.id);
@@ -390,112 +304,108 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
   );
 
   return (
-    <div className="space-y-4 w-full min-w-0">
-      <div className="bg-white p-3 sm:p-4 rounded-3xl border border-slate-200/90 shadow-xs sm:sticky sm:top-16 z-30 transition">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 flex-1 min-w-0">
-            <div className="w-9 h-9 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-center text-base shadow-2xs shrink-0">
-              🧩
-            </div>
-            <input
-              type="text"
-              value={lesson.title || ''}
+    <div className="lesson-studio space-y-4 w-full min-w-0">
+      <header className="studio-header">
+        <div className="studio-hero">
+          <div className="studio-hero-copy">
+            <div className="studio-hero-tag"><Puzzle size={17} aria-hidden="true"/> Студия урока <span>·</span> Визуальный конструктор</div>
+            <label htmlFor="studio-lesson-title" className="studio-title-label">Название урока</label>
+            <input id="studio-lesson-title" type="text" value={lesson.title || ''}
               onChange={e => updateLessonState(prev => ({ ...prev, title: e.target.value }))}
-              placeholder="Название урока (Lesson Title)..."
-              className="w-full font-extrabold text-sm sm:text-base text-slate-900 outline-none bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 px-2.5 py-1.5 rounded-xl transition border border-transparent focus:border-slate-200"
-            />
+              placeholder="Название урока (Lesson Title)..." className="studio-title-input" />
+            <p>Соберите живой урок: добавляйте, меняйте местами и пробуйте задания.</p>
           </div>
-
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
-            <select
-              value={lesson.level || 'B1'}
-              onChange={e => {
-                const newLvl = e.target.value;
-                updateLessonState(prev => ({ ...prev, level: newLvl }));
-
-              }}
-              className="px-2.5 py-2 bg-slate-50 border border-slate-200 hover:border-indigo-400 rounded-xl text-xs font-extrabold text-indigo-700 outline-none transition cursor-pointer"
-              title="Уровень CEFR"
-            >
-              {lesson.level?.includes('–') && <option>{lesson.level}</option>}
-              <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
-            </select>
-
-            <input
-              type="text"
-              value={lesson.folder_name || ''}
-              onChange={e => updateLessonState(prev => ({ ...prev, folder_name: e.target.value }))}
-              placeholder="Папка..."
-              className="w-28 sm:w-32 px-2.5 py-2 bg-slate-50 border border-slate-200 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 outline-none transition"
-            />
-
-            <input
-              type="text"
-              value={lesson.topic || ''}
-              onChange={e => updateLessonState(prev => ({ ...prev, topic: e.target.value }))}
-              placeholder="Тема..."
-              className="w-28 sm:w-32 px-2.5 py-2 bg-slate-50 border border-slate-200 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 outline-none transition"
-            />
-
-            <button type="button" className="flex items-center gap-1 py-2 px-3 rounded-xl text-indigo-700 bg-indigo-50 font-bold text-xs"
-              onClick={() => setPreview(true)}><Eye size={16}/> Просмотр</button>
-            <button
-              type="button"
-              onClick={onCancel}
-              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
-            >
-              Отмена
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSaveLesson({ ...lesson, id: lesson.id || `lesson-${crypto.randomUUID().slice(0, 10)}` })}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <span>💾</span>
-              <span>Сохранить</span>
+          <div className="studio-hero-art" aria-hidden="true">
+            <span className="studio-art-paper art-grid" />
+            <span className="studio-art-tile art-lime"><small>01 / WORDS</small><b>Aa</b></span>
+            <span className="studio-art-tile art-peach"><small>02 / TALK</small><MessageCircle size={30}/></span>
+            <span className="studio-art-tile art-violet"><small>03 / PLAY</small><Puzzle size={30}/></span>
+            <svg className="studio-art-underline" viewBox="0 0 230 105" fill="none" focusable="false">
+              <path d="M189 13l6 12 13 1-10 8 4 13-12-7-10 8 3-13-10-8 13-2 3-12zM24 89c35-13 68-15 93-13m-89 16c20-5 39-7 54-7M213 72c8 2 10 5 9 10" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            <span className="studio-handwritten">make it yours!</span>
+          </div>
+        </div>
+        <div className="studio-command">
+          <div className="studio-meta">
+            <label><span>Уровень CEFR</span>
+              <select value={lesson.level || 'B1'} onChange={e => updateLessonState(prev => ({ ...prev, level: e.target.value }))} title="Уровень CEFR">
+                {lesson.level?.includes('–') && <option>{lesson.level}</option>}
+                <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
+              </select>
+            </label>
+            <label><span>Папка</span><input type="text" value={lesson.folder_name || ''}
+              onChange={e => updateLessonState(prev => ({ ...prev, folder_name: e.target.value }))} placeholder="Папка..." /></label>
+            <label><span>Тема</span><input type="text" value={lesson.topic || ''}
+              onChange={e => updateLessonState(prev => ({ ...prev, topic: e.target.value }))} placeholder="Тема..." /></label>
+          </div>
+          <div className="studio-actions">
+            <button type="button" className="studio-action-secondary" onClick={() => setPreview(true)}><Eye size={18}/> Просмотр</button>
+            <button type="button" className="studio-action-cancel" onClick={onCancel}>Отмена</button>
+            <button type="button" className="studio-action-primary" onClick={saveCurrentLesson}>
+              <Save size={17}/> Сохранить
             </button>
           </div>
         </div>
-      </div>
+      </header>
 
       {undoAi?.after === lesson && <button className="lib-tab" onClick={()=>{setLesson(undoAi.before);setUndoAi(null);}}>Отменить правку ИИ</button>}
-      {preview && <LessonPreview lesson={lesson} onClose={() => setPreview(false)} />}
+      {preview && <LessonPreview lesson={lesson} initialIndex={activePageIndex} allowTeacherView onClose={() => setPreview(false)} />}
       <BuilderPagesBar
         pages={lesson.pages || []}
         activePageIndex={activePageIndex}
-        setActivePageIndex={setActivePageIndex}
+        setActivePageIndex={index => { setActivePageIndex(index); setActiveInsertMenuIdx(null); }}
         onAddPage={handleAddPage}
         onDeletePage={handleDeletePage}
         onUpdatePageTitle={handleUpdatePageTitle}
         onReorderPages={handleReorderPages}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6">
-        <aside>
-          <button type="button" className="lg:hidden w-full p-3 rounded-xl bg-indigo-50 text-indigo-700 font-semibold mb-2" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(!toolsOpen)}>
-            {toolsOpen ? 'Свернуть инструменты' : '+ Добавить блок'}
+      <div className="studio-layout">
+        <aside className="studio-tools">
+          <button type="button" className="studio-mobile-tools lg:hidden" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(!toolsOpen)}>
+            <LayoutPanelLeft size={18}/> {toolsOpen ? 'Свернуть инструменты' : '+ Добавить блок'}
           </button>
           <div className={toolsOpen ? '' : 'hidden lg:block'}>
-            <BuilderPalette onAddBlock={type=>{handleAddBlock(type); setToolsOpen(false);}} />
+            <BuilderPalette onAddTemplate={addTemplate} onAddBlock={type=>{handleAddBlock(type); setToolsOpen(false);}} />
           </div>
         </aside>
 
-        <div className="lg:col-span-3 space-y-2 min-w-0">
+        <div className="studio-canvas min-w-0">
+          <div className="studio-canvas-head">
+            <span className="studio-stage-number">{String(activePageIndex + 1).padStart(2, '0')}</span>
+            <div className="min-w-0">
+              <span className="studio-kicker">Лист / {lesson.pages?.length || 1}</span>
+              <h2>{activePage.title || `Часть ${activePageIndex + 1}`}</h2>
+            </div>
+            <div className="studio-block-count"><Layers3 size={16}/> <span>Блоков: <b>{activePage.blocks?.length || 0}</b></span></div>
+            <div className="studio-page-tools">
+              <select aria-label="Перейти к блоку" value="" disabled={!activePage.blocks?.length} onChange={event => jumpToBlock(event.target.value)}>
+                <option value="" disabled>Перейти к блоку…</option>
+                {(activePage.blocks || []).map((b,i) => <option key={b.id} value={b.id}>{i+1}. {blockPresentation(b.type).label}{b.title ? ' · '+b.title : ''}</option>)}
+              </select>
+              <button type="button" className="studio-page-tool" disabled={!activePage.blocks?.length} onClick={togglePageBlocks}>
+                {allCollapsed ? <ChevronDown size={16}/> : <ChevronUp size={16}/>} <span>{allCollapsed ? 'Развернуть все' : 'Свернуть все'}</span>
+              </button>
+              <button type="button" className="studio-page-tool studio-page-preview" aria-label="Предпросмотр текущей страницы" title="Предпросмотр текущей страницы" onClick={() => setPreview(true)}><Eye size={18}/></button>
+              <button type="button" className="studio-page-tool studio-page-save" aria-label="Сохранить из рабочей области" title="Сохранить урок" onClick={saveCurrentLesson}><Save size={18}/></button>
+            </div>
+          </div>
           {(activePage.blocks || []).length === 0 ? (
             <div
               onDragOver={(e) => { e.preventDefault(); setDragOverTarget('empty-canvas'); }}
               onDragLeave={() => setDragOverTarget(null)}
               onDrop={(e) => handleUniversalDrop(e, 0, 'divider')}
-              className={`bg-white p-10 rounded-3xl border-2 border-dashed transition-all text-center space-y-3 ${
+              className={`studio-empty p-10 rounded-3xl border-2 border-dashed transition-all text-center space-y-3 ${
                 dragOverTarget === 'empty-canvas' ? 'border-indigo-500 bg-indigo-50/50 scale-101' : 'border-slate-200'
               }`}
             >
-              <span className="text-3xl block">🧩</span>
-              <p className="font-bold text-slate-600">На этой странице пока нет блоков.</p>
-              <p className="text-slate-400 text-xs">
-                Кликните любой блок из левой палитры или перетащите его прямо сюда.
+              <span className="studio-empty-icon"><Puzzle size={32}/></span>
+              <p className="font-bold text-slate-900">На этой странице пока нет блоков.</p>
+              <p className="text-slate-600 text-sm">
+                Выберите готовый сценарий или любой блок из библиотеки.
               </p>
+              <button type="button" className="studio-action-primary" onClick={() => handleAddBlock('text')}><Plus size={16}/> Начать с текста</button>
             </div>
           ) : (
             <>
@@ -523,7 +433,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                       <button
                         type="button"
                         onClick={() => setActiveInsertMenuIdx(idx)}
-                        className="relative z-10 opacity-0 group-hover/divider:opacity-100 transition-all px-3 py-1 bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-full text-[10px] font-extrabold shadow-2xs flex items-center gap-1 cursor-pointer"
+                        aria-label={`Вставить блок перед блоком ${idx + 1}`}
+                        className="studio-insert-control relative z-10"
                       >
                         <span>+ Вставить блок сюда</span>
                       </button>
@@ -532,7 +443,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
                   <div
                     id={'editor-' + block.id}
-                    style={{ scrollMarginTop: '14rem' }}
+                    tabIndex={-1}
+                    style={{ scrollMarginTop: '7rem' }}
                     draggable={draggableCardIdx === idx}
                     onDragStart={() => setDraggedBlockIdx(idx)}
                     onDragEnd={() => {
@@ -548,46 +460,48 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                       if (dragOverTarget === `card-${idx}`) setDragOverTarget(null);
                     }}
                     onDrop={(e) => handleUniversalDrop(e, idx, 'card')}
-                    className={`bg-white p-4 sm:p-6 rounded-3xl border transition-all duration-200 shadow-xs hover:shadow-md relative group ${
+                    data-tone={blockPresentation(block?.type).tone}
+                    className={`studio-module p-4 sm:p-5 border transition-all duration-200 relative group ${
                       draggedBlockIdx === idx ? 'opacity-40 border-dashed border-indigo-500 scale-98' : 'border-slate-200/90 hover:border-indigo-300'
                     } ${dragOverTarget === `card-${idx}` ? 'ring-2 ring-indigo-500 ring-offset-2' : ''}`}
                   >
-                    <div className="flex justify-between items-center pb-3 mb-3 border-b border-slate-100 flex-wrap gap-2">
+                    <div className="studio-module-header flex justify-between items-center pb-3 mb-3 flex-wrap gap-2">
                       <div className="flex items-center gap-2">
                         <span
                           onMouseDown={() => setDraggableCardIdx(idx)}
                           onMouseUp={() => setDraggableCardIdx(null)}
-                          className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-indigo-600 font-bold px-1.5 py-0.5 rounded text-base select-none hover:bg-indigo-50 transition"
+                          className="studio-grip"
                           title="Потяните для изменения порядка"
                         >
-                          ⣿
+                          <GripVertical size={18}/>
                         </span>
-                        <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-xs flex items-center justify-center">#{idx + 1}</span>
-                        <span className="font-extrabold text-xs uppercase tracking-wider text-slate-600">
-                          {normalizeBlockType(block?.type).replace(/_/g, ' ')}
+                        <span className="studio-module-number">{String(idx + 1).padStart(2,'0')}</span>
+                        <span className="studio-module-label">
+                          <strong>{blockPresentation(block?.type).label}</strong>
+                          <small>{blockPresentation(block?.type).detail}</small>
                         </span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button type="button" title="Дублировать блок" className="tool" onClick={() => handleInsertBlockAt(idx+1, block.type, block)}><Copy size={16}/></button>
-                        <button type="button" title={collapsed[block.id] ? 'Развернуть блок' : 'Свернуть блок'} className="tool"
+                        <button type="button" title="Дублировать блок" className="studio-icon-action" onClick={() => handleInsertBlockAt(idx+1, block.type, block)}><Copy size={16}/></button>
+                        <button type="button" title={collapsed[block.id] ? 'Развернуть блок' : 'Свернуть блок'} className="studio-icon-action" aria-expanded={!collapsed[block.id]}
                           onClick={() => setCollapsed(c => ({ ...c, [block.id]: !c[block.id] }))}>
                           {collapsed[block.id] ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}
                         </button>
                         <button
                           type="button"
                           onClick={() => setAiModalTarget({block,blockIdx:idx})}
-                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-xl shadow-xs transition text-xs flex items-center gap-1.5 cursor-pointer"
+                          className="studio-ai-action"
                         >
-                          <span>Редактор с ИИ</span>
+                          <Sparkles size={16}/><span>Редактор с ИИ</span>
                         </button>
-                        <button type="button" onClick={() => handleMoveBlock(idx, -1)} disabled={idx === 0} className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer">▲</button>
-                        <button type="button" onClick={() => handleMoveBlock(idx, 1)} disabled={idx === (activePage.blocks?.length || 1) - 1} className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer">▼</button>
-                        <button type="button" onClick={() => handleDeleteBlock(idx)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer" title="Удалить блок"><Trash2 size={16}/></button>
+                        <button type="button" aria-label="Переместить блок вверх" onClick={() => handleMoveBlock(idx, -1)} disabled={idx === 0} className="studio-icon-action disabled:opacity-30 cursor-pointer">▲</button>
+                        <button type="button" aria-label="Переместить блок вниз" onClick={() => handleMoveBlock(idx, 1)} disabled={idx === (activePage.blocks?.length || 1) - 1} className="studio-icon-action disabled:opacity-30 cursor-pointer">▼</button>
+                        <button type="button" onClick={() => handleDeleteBlock(idx)} className="studio-icon-action studio-delete-action" title="Удалить блок"><Trash2 size={16}/></button>
                       </div>
                     </div>
 
-                    <div hidden={!!collapsed[block.id]}>
+                    <div className="studio-module-body" hidden={!!collapsed[block.id]}>
                     <EditableBlockCard
                       block={block}
                       onChange={updated => handleUpdateBlock(idx, updated)}
@@ -626,7 +540,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                   <button
                     type="button"
                     onClick={() => setActiveInsertMenuIdx('bottom')}
-                    className="relative z-10 opacity-0 group-hover/bottom:opacity-100 transition-all px-4 py-1.5 bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-full text-xs font-extrabold shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                    className="studio-insert-control studio-insert-end relative z-10"
                   >
                     <span>+ Добавить блок в конец</span>
                   </button>

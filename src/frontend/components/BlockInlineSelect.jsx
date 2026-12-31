@@ -79,9 +79,9 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
   if (parsedLines.length === 0 || totalGaps === 0) return null;
 
   return (
-    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 w-full min-w-0">
+    <div className="pe-task pe-select bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 w-full min-w-0">
       <div className="space-y-1.5">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+        <span className="pe-kicker inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
           <ListChecks className="w-3 h-3" />
           <span>Inline Select</span>
         </span>
@@ -108,7 +108,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
 
               return (
                 <span key={seg.gapKey} className="inline-flex items-center gap-1.5 mx-1 flex-wrap">
-                  <select aria-label={"Choice " + seg.gapKey}
+                  <select data-pe-field="" data-result={submitted ? (isCorrect ? "correct" : "wrong") : undefined} aria-invalid={submitted && !isCorrect} aria-label={"Choice " + seg.gapKey}
                     disabled={submitted}
                     value={selectedVal}
                     onChange={e => handleSelectChange(seg.gapKey, e.target.value)}
@@ -136,7 +136,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
         <div className="flex gap-2 pt-1">
           <button
             type="button"
-            onClick={handleSubmit}
+            onClick={handleSubmit} data-pe-action="primary"
             className="w-full sm:w-auto px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5"
           >
             <CheckCircle2 className="w-4 h-4" />
@@ -145,7 +145,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
           {Object.keys(selections).length > 0 && (
             <button
               type="button"
-              onClick={handleReset}
+              onClick={handleReset} data-pe-action="reset"
               className="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
             >
               Clear
@@ -153,7 +153,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
           )}
         </div>
       ) : (
-        <div className={`p-3.5 rounded-xl text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+        <div role="status" className={`pe-feedback p-3.5 rounded-xl text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
           correctCount === totalGaps ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'
         }`}>
           <span>
@@ -161,7 +161,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
           </span>
           <button
             type="button"
-            onClick={handleReset}
+            onClick={handleReset} data-pe-action="reset"
             className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 self-start sm:self-center shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />

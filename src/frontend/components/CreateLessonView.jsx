@@ -1,8 +1,9 @@
 import {layoutWarnings} from '../../lessonLayout.js';
-import { prepareLesson } from '../../lessonInput.js';
-import React, { useState, useRef } from 'react';
-import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles, Download, CheckCircle2, ArrowRight, LoaderCircle, RotateCcw } from 'lucide-react';
 import { VisualBuilderView } from './VisualBuilderView.jsx';
+import { restoreEditorDraft, importEditorLesson } from './builder/lessonDraft.js';
+import './builder/create-lesson-design.css';
 import { compressAndUploadImage } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
@@ -81,38 +82,93 @@ const DEFAULT_LESSON = {
 };
 
 export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCancel }) => {
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
+  const mounted = useRef(true);
+  const operation = useRef(false);
+  const authored = useRef(Boolean(initialLesson));
+  const jsonDirty = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const draftKey = draftOwner && 'lesson-draft:' + draftOwner + ':' + (initialLesson?.id || (initialLesson ? 'import:' + initialLesson.title : 'new'));
+  const backupKey = draftKey && draftKey + ':before-json';
   const [draft, setDraft] = useState(() => {
     try { return draftKey && localStorage.getItem(draftKey); } catch { return null; }
   });
   const [draftStatus, setDraftStatus] = useState('');
-  function storeDraft(text) {
-    if (!draftKey || draft) return;
+  const [saving, setSaving] = useState(false);
+  const [jsonError, setJsonError] = useState('');
+  const [previousGenerated, setPreviousGenerated] = useState(null);
+  function storeDraft(text, kind = 'visual') {
+    if (!draftKey || draft || !mounted.current) return;
     try {
+      // Keep the last editable canvas if a JSON edit is unfinished when the
+      // teacher closes or reloads the browser. Do not overwrite that fallback
+      // with invalid text or silently discard it on a quota error.
+      if (kind === 'json' && !localStorage.getItem(backupKey)) {
+        localStorage.setItem(backupKey, JSON.stringify(latestLessonRef.current));
+      }
       localStorage.setItem(draftKey, text);
+      if (kind === 'visual') localStorage.removeItem(backupKey);
       setDraftStatus('Черновик сохранён на устройстве');
     } catch {
       setDraftStatus('Не удалось сохранить черновик. Сохраните урок вручную.');
     }
   }
   function discardDraft() {
-    try { if (draftKey) localStorage.removeItem(draftKey); } catch {}
-    setDraft(null);
+    try {
+      if (draftKey) { localStorage.removeItem(draftKey); localStorage.removeItem(backupKey); }
+    } catch {}
+    if (mounted.current) { setDraft(null); setDraftStatus(''); }
   }
   async function saveLesson(value) {
-    if (await onSaveLesson(value)) discardDraft();
+    if (operation.current) return;
+    operation.current = true;
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      if (await onSaveLesson(value)) discardDraft();
+      else if (mounted.current) setErrorMsg('Урок не сохранён. Материал остаётся в редакторе — попробуйте снова.');
+    } catch (e) {
+      if (mounted.current) setErrorMsg(e.message || 'Ошибка сохранения. Материал остаётся в редакторе.');
+    } finally { operation.current = false; if (mounted.current) setSaving(false); }
   }
-  function parseEditor(text) {
-    const lesson = prepareLesson(JSON.parse(text));
-    return {...lesson,id:initialLesson?.id};
-  }
+  function parseEditor(text) { return importEditorLesson(text, initialLesson?.id); }
   const startingLesson = initialLesson || DEFAULT_LESSON;
   const [mode, setMode] = useState(initialLesson ? 'visual' : 'topic_ai');
   const [builderSeedLesson, setBuilderSeedLesson] = useState(startingLesson);
   const latestLessonRef = useRef(startingLesson);
   const [jsonText, setJsonText] = useState(JSON.stringify(startingLesson, null, 2));
+  function applyVisual(value, persist = true) {
+    latestLessonRef.current = value;
+    setBuilderSeedLesson(value);
+    const text = JSON.stringify(value, null, 2);
+    setJsonText(text);
+    jsonDirty.current = false;
+    setJsonError('');
+    if (persist) { authored.current = true; storeDraft(text); }
+  }
+  function restoreDraft() {
+    setDraft(null);
+    setDraftStatus('Локальный черновик восстановлен');
+    authored.current = true;
+    try {
+      applyVisual(restoreEditorDraft(draft, initialLesson?.id), false);
+      setMode('visual');
+    } catch (e) {
+      try {
+        const backup = backupKey && localStorage.getItem(backupKey);
+        if (backup) {
+          const value = restoreEditorDraft(backup, initialLesson?.id);
+          latestLessonRef.current = value;
+          setBuilderSeedLesson(value);
+        }
+      } catch { /* The raw JSON is still recoverable. */ }
+      setJsonText(draft);
+      jsonDirty.current = true;
+      setJsonError('Черновик открыт в JSON. ' + e.message);
+      setMode('json');
+    }
+  }
 
   const [topicInput, setTopicInput] = useState('');
   const [topicLevel, setTopicLevel] = useState('B1');
@@ -131,22 +187,87 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const [banner, setBanner] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const busy = generating || scanningDoc || readingFile || saving;
+  const busyText = saving ? 'Сохраняем урок…' : generating ? 'Создаём урок по теме…' : scanningDoc ? 'Распознаём материал…' : 'Читаем файл…';
+
   const handleModeSwitch = (nextMode) => {
+    if (operation.current || mode === nextMode) return;
     if (mode === 'visual') setBuilderSeedLesson(latestLessonRef.current);
-    if (mode === 'visual' && nextMode === 'json') {
-      setJsonText(JSON.stringify(latestLessonRef.current, null, 2));
-    } else if (mode === 'json' && nextMode === 'visual') {
+    if (mode === 'json' && jsonDirty.current) {
       try {
-        const parsed = parseEditor(jsonText);
-        latestLessonRef.current = parsed;
-        setBuilderSeedLesson(parsed);
+        applyVisual(restoreEditorDraft(jsonText, initialLesson?.id));
       } catch (e) {
-        toast.error(e.message);
+        setJsonError(e.message);
+        toast.error('Проверьте JSON, прежде чем менять режим.');
         return;
       }
     }
+    if (nextMode === 'json') {
+      setJsonText(JSON.stringify(latestLessonRef.current, null, 2));
+      jsonDirty.current = false;
+      setJsonError('');
+    }
+    setErrorMsg('');
     setMode(nextMode);
   };
+  async function allowReplacement() {
+    return !authored.current || await confirm({
+      title: 'Заменить текущий черновик?',
+      message: 'Новый результат заменит материал конструктора. Пока урок не сохранён, его опубликованная версия не изменится. Предыдущий черновик можно вернуть до выхода из редактора.',
+      confirmText: 'Создать новый вариант'
+    });
+  }
+  function acceptGenerated(data, message) {
+    const value = parseEditor(data.jsonText);
+    if (authored.current) setPreviousGenerated(latestLessonRef.current);
+    applyVisual(value);
+    setMode('visual');
+    setBanner(message);
+  }
+  async function undoGeneration() {
+    if (!previousGenerated || operation.current) return;
+    if (!await confirm({ title: 'Вернуть предыдущий вариант?', message: 'Текущие изменения нового варианта будут заменены предыдущим черновиком.', confirmText: 'Вернуть' })) return;
+    const value = previousGenerated;
+    setPreviousGenerated(null);
+    applyVisual(value);
+    setMode('visual');
+    setBanner('Предыдущий черновик восстановлен.');
+  }
+  function changeJson(text) {
+    setJsonText(text);
+    jsonDirty.current = true;
+    authored.current = true;
+    setJsonError('');
+    storeDraft(text, 'json');
+  }
+  async function readJsonFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || operation.current) return;
+    operation.current = true;
+    try {
+      if (authored.current && !await confirm({ title: 'Загрузить JSON вместо текущего материала?', message: 'Сначала проверим файл. Если в нём ошибки, текущий черновик останется без изменений.', confirmText: 'Загрузить JSON' })) return;
+      if (!mounted.current) return;
+      setReadingFile(true);
+      const text = await file.text();
+      if (!mounted.current) return;
+      parseEditor(text); // Never replace a draft with an invalid imported file.
+      if (authored.current) setPreviousGenerated(latestLessonRef.current);
+      changeJson(text);
+      setBanner('JSON загружен. Проверьте и откройте в конструкторе.');
+    } catch (e) { if (mounted.current) setJsonError('Файл не импортирован. ' + (e.message || 'Не удалось прочитать файл.')); }
+    finally { operation.current = false; if (mounted.current) setReadingFile(false); }
+  }
+  function exportJson() {
+    const url = URL.createObjectURL(new Blob([jsonText], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'lesson-draft.json'; anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function restoreValidJson() {
+    if (!await confirm({ title: 'Вернуть последнюю версию конструктора?', message: 'Текущий текст JSON будет заменён. Можно сначала скачать черновик.', confirmText: 'Вернуть версию' })) return;
+    applyVisual(latestLessonRef.current);
+  }
 
   const handleGenerateFromTopic = async () => {
     if (!topicInput.trim()) {
@@ -154,6 +275,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       return;
     }
 
+    if (operation.current) return;
+    operation.current = true;
+    if (!await allowReplacement()) { operation.current = false; return; }
+    if (!mounted.current) { operation.current = false; return; }
     setGenerating(true);
     setBanner('');
     setErrorMsg('');
@@ -170,90 +295,69 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         })
       });
 
-      if (data.success && data.jsonText) {
-        const parsed = prepareLesson(JSON.parse(data.jsonText));
-        latestLessonRef.current = parsed;
-        setBuilderSeedLesson(parsed);
-        setJsonText(data.jsonText);
-        storeDraft(data.jsonText);
-        setMode('visual');
-        setBanner(`Урок на тему «${topicInput.trim()}» успешно сгенерирован AI!`);
-      } else {
-        setErrorMsg(data.error || 'Ошибка генерации. Попробуйте ещё раз.');
-      }
+      if (!mounted.current) return;
+      if (data?.success && data.jsonText) acceptGenerated(data, `Черновик «${topicInput.trim()}» готов. Проверьте задания перед сохранением.`);
+      else setErrorMsg(data?.error || 'Ошибка генерации. Попробуйте ещё раз.');
     } catch (e) {
-      setErrorMsg(e.message || 'Ошибка соединения с AI сервисом.');
+      if (mounted.current) setErrorMsg(e.message || 'Ошибка соединения с AI сервисом.');
     } finally {
-      setGenerating(false);
+      operation.current = false;
+      if (mounted.current) setGenerating(false);
     }
   };
 
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!docTopic) {
-      setDocTopic(file.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' '));
-    }
-
-    const fileNameLower = file.name.toLowerCase();
-
-    if (file.type.startsWith('image/') || fileNameLower.endsWith('.png') || fileNameLower.endsWith('.jpg') || fileNameLower.endsWith('.jpeg')) {
-      setReadingFile(true);
-      setBanner('Обработка фото страницы...');
-      try {
-        const compressedBase64 = await compressAndUploadImage(file, 1024, 0.75);
-        setDocImages(prev => [...prev, compressedBase64]);
-        setBanner(`Фото страницы ${file.name} прикреплено для Vision AI!`);
-      } catch (err) {
-        setErrorMsg('Ошибка обработки фото: ' + err.message);
-      } finally {
-        setReadingFile(false);
-      }
-      return;
-    }
-
-    if (fileNameLower.endsWith('.pdf') || file.type === 'application/pdf') {
-      setReadingFile(true);
-      setBanner('Анализ структуры PDF...');
-      try {
-        const extractedText = await extractTextFromPdfFile(file);
-        const cleanChars = extractedText.replace(/--- PAGE \d+ ---/g, '').trim();
-
-        if (cleanChars.length > 80) {
-          setDocText(extractedText);
-          setBanner(`Извлечён текстовый слой из файла ${file.name}!`);
-        } else {
-          setBanner('Сканированный PDF без текста. Рендеринг страниц для Vision AI...');
-          const pagePhotos = await renderPdfPagesToImages(file, 6);
-          setDocImages(pagePhotos);
-          setDocText(`[Сканированный PDF: ${file.name} — ${pagePhotos.length} стр.]\nVision AI распознает задания с фотографий страниц.`);
-          setBanner(`${pagePhotos.length} стр. PDF преобразованы для Vision AI!`);
-        }
-      } catch (err) {
-        setErrorMsg('Ошибка чтения PDF: ' + err.message);
-      } finally {
-        setReadingFile(false);
-      }
-      return;
-    }
-
+    e.target.value = '';
+    if (!file || operation.current) return;
+    operation.current = true;
     setReadingFile(true);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setDocText(event.target.result);
-      setBanner(`Файл ${file.name} успешно загружен!`);
-      setReadingFile(false);
-    };
-    reader.onerror = () => {
-      setErrorMsg('Ошибка чтения файла');
-      setReadingFile(false);
-    };
-    reader.readAsText(file);
+    setBanner('');
+    setErrorMsg('');
+
+    const name = file.name.toLowerCase();
+    try {
+      if (file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/.test(name)) {
+        const compressed = await compressAndUploadImage(file, 1024, 0.75);
+        if (!mounted.current) return;
+        setDocImages(prev => [...prev, compressed]);
+        setBanner(`Фото ${file.name} прикреплено для распознавания.`);
+      } else if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+        const extracted = await extractTextFromPdfFile(file);
+        if (!mounted.current) return;
+        const cleanChars = extracted.replace(/--- PAGE \d+ ---/g, '').trim();
+        if (cleanChars.length > 80) {
+          setDocText(extracted);
+          setDocImages([]);
+          setBanner(`Текст из ${file.name} извлечён. Проверьте его перед генерацией.`);
+        } else {
+          const photos = await renderPdfPagesToImages(file, 6);
+          if (!mounted.current) return;
+          setDocImages(photos);
+          setDocText(`[Сканированный PDF: ${file.name} — ${photos.length} стр.]`);
+          setBanner(`Первые ${photos.length} страниц подготовлены как изображения (до 6 страниц за раз).`);
+        }
+      } else if (/\.(txt|json)$/.test(name) || file.type.startsWith('text/')) {
+        const text = await file.text();
+        if (!mounted.current) return;
+        setDocText(text);
+        setDocImages([]);
+        setBanner(`Текст ${file.name} загружен.`);
+      } else {
+        throw new Error('Поддерживаются PDF, PNG, JPG, WEBP, TXT и JSON. Для DOCX вставьте текст или экспортируйте в PDF.');
+      }
+      if (!docTopic) setDocTopic(file.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' '));
+    } catch (err) {
+      if (mounted.current) setErrorMsg('Не удалось прочитать файл: ' + err.message);
+    } finally {
+      operation.current = false;
+      if (mounted.current) setReadingFile(false);
+    }
   };
 
   const handleRemoveImage = (idx) => {
     setDocImages(prev => prev.filter((_, i) => i !== idx));
+    if (docImages.length === 1 && docText.startsWith('[Сканированный PDF:')) setDocText('');
   };
 
   const handleScanDocument = async () => {
@@ -262,6 +366,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       return;
     }
 
+    if (operation.current) return;
+    operation.current = true;
+    if (!await allowReplacement()) { operation.current = false; return; }
+    if (!mounted.current) { operation.current = false; return; }
     setScanningDoc(true);
     setBanner('');
     setErrorMsg('');
@@ -278,69 +386,53 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         })
       });
 
-      if (data.success && data.jsonText) {
-        const parsed = prepareLesson(JSON.parse(data.jsonText));
-        latestLessonRef.current = parsed;
-        setBuilderSeedLesson(parsed);
-        setJsonText(data.jsonText);
-        storeDraft(data.jsonText);
-        setMode('visual');
-        setBanner('Учебник успешно преобразован в интерактивный урок!');
-      } else {
-        setErrorMsg(data.error || 'Ошибка сканирования документа.');
-      }
+      if (!mounted.current) return;
+      if (data?.success && data.jsonText) acceptGenerated(data, 'Материал преобразован в черновик урока. Проверьте распознавание и ответы.');
+      else setErrorMsg(data?.error || 'Ошибка распознавания документа.');
     } catch (e) {
-      setErrorMsg(e.message || 'Ошибка соединения при сканировании.');
+      if (mounted.current) setErrorMsg(e.message || 'Ошибка соединения при распознавании.');
     } finally {
-      setScanningDoc(false);
+      operation.current = false;
+      if (mounted.current) setScanningDoc(false);
     }
   };
 
   const tabs = [
-    { id: 'topic_ai', label: 'Быстрая AI тема', icon: Zap },
-    { id: 'scan_pdf', label: 'PDF / Учебник', icon: FileText },
-    { id: 'visual', label: 'Lego Конструктор', icon: LayoutGrid },
-    { id: 'json', label: 'JSON', icon: Code2 }
+    { id: 'topic_ai', label: 'Быстрая AI тема', icon: Zap, note: 'Тема и уровень', tone: 'violet' },
+    { id: 'scan_pdf', label: 'PDF / Учебник', icon: FileText, note: 'Ваш материал', tone: 'peach' },
+    { id: 'visual', label: 'Lego Конструктор', icon: LayoutGrid, note: 'Соберите из блоков', tone: 'lime' },
+    { id: 'json', label: 'JSON', icon: Code2, note: 'Импорт и экспорт', tone: 'coral' }
   ];
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto w-full min-w-0">
-      {draft && <div className="flex flex-wrap gap-4 rounded-xl bg-amber-50 p-4 text-sm">
-        На этом устройстве есть черновик.
-        <button type="button" className="font-bold text-indigo-700" onClick={() => {
-          setJsonText(draft);
-          setDraft(null);
-          try {
-            const value = parseEditor(draft);
-            latestLessonRef.current = value;
-            setBuilderSeedLesson(value);
-            setMode('visual');
-          } catch { setMode('json'); }
-        }}>Восстановить</button>
-        <button type="button" onClick={discardDraft}>Удалить черновик</button>
-      </div>}
-      {draftStatus && <p role="status" className="text-center text-xs text-slate-600">{draftStatus}</p>}
-      <fieldset disabled={!!draft} className="min-w-0 space-y-6">
-      {/* MODE TABS */}
-      <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap gap-1.5 max-w-2xl mx-auto">
-        {tabs.map(tab => {
-          const Icon = tab.icon;
-          const active = mode === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleModeSwitch(tab.id)}
-              className={`flex-1 min-w-28 py-2.5 px-3 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                active ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+    <div className="lesson-creation max-w-6xl mx-auto w-full min-w-0">
+      <div className="creation-mode-heading">
+        <div><span className="creation-kicker">Paper Studio / Уроки</span><h2>{initialLesson ? 'Редактирование урока' : 'Создание урока'}</h2></div>
+        <span className="creation-mode-note">Выберите способ работы</span>
       </div>
+      {draft && <div className="creation-notice creation-draft" role="status">
+        <div><strong>Есть локальный черновик</strong><p>Восстановите его, чтобы продолжить, или начните заново.</p></div>
+        <button type="button" className="creation-primary" onClick={restoreDraft}>Восстановить</button>
+        <button type="button" className="creation-secondary" onClick={async () => {
+          if (await confirm({ title: 'Удалить локальный черновик?', message: 'Восстановить несохранённые изменения после удаления не получится.', confirmText: 'Удалить', danger: true })) discardDraft();
+        }}>Удалить черновик</button>
+      </div>}
+      {(draftStatus || busy) && <div role="status" aria-live="polite" className="creation-status">
+        {busy ? <><LoaderCircle size={16} className="animate-spin" aria-hidden="true"/>{busyText}</> : <><CheckCircle2 size={16} aria-hidden="true"/>{draftStatus}</>}
+      </div>}
+      <fieldset disabled={!!draft || busy} aria-busy={busy} className="min-w-0 space-y-4">
+        <div className="creation-modes" role="group" aria-label="Способ создания урока">
+          {tabs.map(tab => {
+            const Icon = tab.icon;
+            const active = mode === tab.id;
+            return <button key={tab.id} type="button" data-tone={tab.tone} aria-label={tab.label} aria-pressed={active}
+              onClick={() => handleModeSwitch(tab.id)} className="creation-mode">
+              <span className="creation-mode-icon"><Icon size={20} aria-hidden="true"/></span>
+              <span><strong>{tab.label}</strong><small>{tab.note}</small></span>
+              {active && <CheckCircle2 className="creation-mode-check" size={17} aria-hidden="true"/>}
+            </button>;
+          })}
+        </div>
 
       {builderSeedLesson?.pages && layoutWarnings(builderSeedLesson).length>0 && (
         <p role="status" className="p-3 text-sm text-amber-900 bg-amber-50 rounded-xl">
@@ -348,28 +440,25 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         </p>
       )}
       {banner && (
-        <div className="p-4 bg-emerald-600 text-white font-bold text-xs rounded-2xl flex justify-between items-center shadow-md animate-fade-in">
-          <span>{banner}</span>
-          <button type="button" onClick={() => setBanner('')} className="text-white cursor-pointer p-1">
-            <X className="w-4 h-4" />
-          </button>
+        <div className="creation-notice creation-success" role="status">
+          <CheckCircle2 size={19} aria-hidden="true"/><span>{banner}</span>
+          <button type="button" onClick={() => setBanner('')} aria-label="Закрыть сообщение" className="creation-notice-close"><X size={18}/></button>
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-4 bg-rose-600 text-white font-bold text-xs rounded-2xl flex justify-between items-center shadow-md animate-fade-in">
-          <span>⚠️ {errorMsg}</span>
-          <button type="button" onClick={() => setErrorMsg('')} className="text-white cursor-pointer p-1">
-            <X className="w-4 h-4" />
-          </button>
+        <div className="creation-notice creation-error" role="alert">
+          <span>{errorMsg}</span><button type="button" onClick={() => setErrorMsg('')} aria-label="Закрыть ошибку" className="creation-notice-close"><X size={18}/></button>
         </div>
       )}
 
+      {previousGenerated && <button type="button" className="creation-secondary" onClick={undoGeneration}><RotateCcw size={15}/> Вернуть предыдущий урок</button>}
+
       {mode === 'topic_ai' && (
-        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200/90 shadow-soft max-w-2xl mx-auto space-y-6">
-          <div className="border-b border-slate-100 pb-4">
+        <div className="creation-sheet max-w-3xl mx-auto space-y-6" data-tone="violet">
+          <div className="creation-sheet-heading pb-4">
             <div className="flex items-center gap-2.5 mb-1">
-              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <div className="creation-sheet-icon">
                 <Sparkles className="w-5 h-5" />
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
@@ -377,16 +466,16 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               </h2>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
-              Введите тему — AI создаст текст (230–260 слов), словарь, грамматику и готовые интерактивные задания на все 4 страницы.
+              AI подготовит черновик с текстом, словарём, грамматикой и заданиями. Затем его можно отредактировать в конструкторе.
             </p>
           </div>
 
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+              <label htmlFor="creation-topic" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                 Тема урока (Topic) *
               </label>
-              <input
+              <input id="creation-topic"
                 type="text"
                 value={topicInput}
                 onChange={e => setTopicInput(e.target.value)}
@@ -395,12 +484,12 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+                <label htmlFor="creation-topic-level" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                   Уровень CEFR
                 </label>
-                <select
+                <select id="creation-topic-level"
                   value={topicLevel}
                   onChange={e => setTopicLevel(e.target.value)}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
@@ -410,10 +499,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+                <label htmlFor="creation-format" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                   Формат
                 </label>
-                <select
+                <select id="creation-format"
                   value={topicFormat}
                   onChange={e => setTopicFormat(e.target.value)}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
@@ -425,10 +514,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </div>
 
             <div>
-              <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+              <label htmlFor="creation-source" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                 Дополнительный текст или статья (Необязательно)
               </label>
-              <textarea
+              <textarea id="creation-source"
                 rows="4"
                 value={optionalSourceText}
                 onChange={e => setOptionalSourceText(e.target.value)}
@@ -438,11 +527,11 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </div>
           </div>
 
-          <div className="pt-2 flex justify-end gap-3">
+          <div className="creation-actions">
             <button
               type="button"
               onClick={onCancel}
-              className="px-5 py-3 border border-slate-200 rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              className="creation-secondary"
             >
               Отмена
             </button>
@@ -450,7 +539,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               type="button"
               disabled={generating || !topicInput.trim()}
               onClick={handleGenerateFromTopic}
-              className="px-7 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs shadow-sm transition disabled:opacity-40 cursor-pointer flex items-center gap-2"
+              className="creation-primary"
             >
               <Sparkles className="w-4 h-4" />
               <span>{generating ? 'AI создаёт урок...' : 'Сгенерировать урок'}</span>
@@ -460,10 +549,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       )}
 
       {mode === 'scan_pdf' && (
-        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200/90 shadow-soft max-w-2xl mx-auto space-y-6 animate-fade-in">
-          <div className="border-b border-slate-100 pb-4">
+        <div className="creation-sheet max-w-3xl mx-auto space-y-6" data-tone="peach">
+          <div className="creation-sheet-heading pb-4">
             <div className="flex items-center gap-2.5 mb-1">
-              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <div className="creation-sheet-icon">
                 <FileText className="w-5 h-5" />
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
@@ -471,17 +560,17 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               </h2>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
-              Загрузите PDF или фото страниц (.jpg/.png). Vision AI распознает задания, решит ответы и создаст интерактивный урок.
+              Загрузите текстовый PDF, фото страниц или вставьте текст. Распознавание сканов зависит от доступной Vision модели; проверяйте распознанные задания и ключи.
             </p>
           </div>
 
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+                <label htmlFor="creation-doc-topic" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                   Название учебника / Теста
                 </label>
-                <input
+                <input id="creation-doc-topic"
                   type="text"
                   value={docTopic}
                   onChange={e => setDocTopic(e.target.value)}
@@ -491,10 +580,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               </div>
 
               <div>
-                <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
+                <label htmlFor="creation-doc-level" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                   Уровень
                 </label>
-                <select
+                <select id="creation-doc-level"
                   value={docLevel}
                   onChange={e => setDocLevel(e.target.value)}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
@@ -512,10 +601,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 <div className="flex flex-wrap gap-2">
                   {docImages.map((imgB64, imgIdx) => (
                     <div key={imgIdx} className="relative group w-16 h-20 rounded-xl overflow-hidden border border-indigo-200 shadow-2xs">
-                      <img src={imgB64} alt="Page scan" className="w-full h-full object-cover" />
+                      <img src={imgB64} alt={`Скан страницы ${imgIdx+1}`} className="w-full h-full object-cover" />
                       <button
                         type="button"
-                        onClick={() => handleRemoveImage(imgIdx)}
+                        onClick={() => handleRemoveImage(imgIdx)} aria-label={`Удалить скан ${imgIdx+1}`}
                         className="absolute top-0.5 right-0.5 bg-rose-600 text-white w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center cursor-pointer shadow"
                       >
                         ✕
@@ -528,24 +617,25 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
 
             <div className="space-y-2">
               <div className="flex justify-between items-center flex-wrap gap-2">
-                <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">
+                <label htmlFor="creation-doc-text" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">
                   Содержимое учебника / Текст теста *
                 </label>
-                <label className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold rounded-xl text-xs cursor-pointer transition inline-flex items-center gap-1.5 shadow-2xs">
+                <label className="creation-upload">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{readingFile ? 'Рендеринг PDF...' : 'Загрузить PDF / Фото'}</span>
+                  <span>{readingFile ? 'Читаем файл…' : 'Загрузить PDF / фото / текст'}</span>
                   <input
                     type="file"
                     ref={pdfInputRef}
                     onChange={handleFileUpload}
-                    accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.json,.docx"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.json" aria-label="Загрузить PDF, изображение или текстовый файл"
                     disabled={readingFile}
-                    className="hidden"
+                    className="sr-only"
                   />
                 </label>
               </div>
 
-              <textarea
+              <p className="creation-help">Сканированный PDF: до 6 страниц за загрузку. Для DOCX вставьте текст или сохраните документ как PDF.</p>
+              <textarea id="creation-doc-text"
                 rows="10"
                 value={docText}
                 onChange={e => setDocText(e.target.value)}
@@ -555,11 +645,11 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </div>
           </div>
 
-          <div className="pt-2 flex justify-end gap-3">
+          <div className="creation-actions">
             <button
               type="button"
               onClick={onCancel}
-              className="px-5 py-3 border border-slate-200 rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              className="creation-secondary"
             >
               Отмена
             </button>
@@ -567,7 +657,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               type="button"
               disabled={scanningDoc || readingFile || (!docText.trim() && docImages.length === 0)}
               onClick={handleScanDocument}
-              className="px-7 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-xs shadow-sm transition disabled:opacity-40 cursor-pointer flex items-center gap-2"
+              className="creation-primary"
             >
               <Sparkles className="w-4 h-4" />
               <span>{scanningDoc ? 'AI решает и создаёт урок...' : 'Сканировать и создать урок'}</span>
@@ -581,7 +671,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           initialLesson={builderSeedLesson}
           onSaveLesson={saveLesson}
           onChangeLesson={l => {
-            if (l !== latestLessonRef.current) storeDraft(JSON.stringify(l));
+            if (l !== latestLessonRef.current) {
+              authored.current = true;
+              storeDraft(JSON.stringify(l));
+            }
             latestLessonRef.current = l;
           }}
           onCancel={onCancel}
@@ -589,37 +682,27 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       )}
 
       {mode === 'json' && (
-        <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white p-4 rounded-2xl border border-slate-200">
-            <h2 className="text-base sm:text-xl font-bold text-slate-900">Прямое редактирование JSON</h2>
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  saveLesson(parseEditor(jsonText));
-                } catch (e) {
-                  toast.error(e.message);
-                }
-              }}
-              className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs cursor-pointer shadow-xs transition"
-            >
-              Сохранить урок
-            </button>
+        <div className="creation-sheet space-y-4" data-tone="coral">
+          <div className="creation-sheet-heading">
+            <div className="flex items-center gap-2.5"><span className="creation-sheet-icon"><Code2 size={20}/></span><h2 className="text-xl font-extrabold">JSON · редактор урока</h2></div>
+            <p className="creation-help">Загрузите JSON, внесите изменения или скачайте локальный черновик. Урок проверяется перед импортом и сохранением.</p>
           </div>
-          <textarea
-            rows="24"
-            value={jsonText}
-            onChange={e => {
-              setJsonText(e.target.value);
-              storeDraft(e.target.value);
-              try {
-                const parsed = parseEditor(e.target.value);
-                latestLessonRef.current = parsed;
-                setBuilderSeedLesson(parsed);
-              } catch {}
-            }}
-            className="w-full p-4 font-mono text-xs bg-slate-900 text-emerald-400 rounded-2xl outline-none shadow-inner leading-relaxed"
-          />
+          <div className="creation-actions creation-json-actions">
+            <label className="creation-upload"><Upload size={16}/> Загрузить JSON<input type="file" accept=".json,application/json" aria-label="Загрузить JSON" className="sr-only" onChange={readJsonFile}/></label>
+            <button type="button" className="creation-secondary" onClick={exportJson}><Download size={16}/> Скачать черновик</button>
+            <button type="button" className="creation-secondary" onClick={() => handleModeSwitch('visual')}><LayoutGrid size={16}/> Открыть в конструкторе <ArrowRight size={14}/></button>
+            <button type="button" className="creation-primary" onClick={() => {
+              try { setJsonError(''); saveLesson(parseEditor(jsonText)); }
+              catch (e) { setJsonError(e.message); }
+            }}>Сохранить урок</button>
+          </div>
+          {jsonError && <div className="creation-notice creation-error" role="alert"><span>{jsonError}</span>
+            <button className="creation-secondary" type="button" onClick={restoreValidJson}><RotateCcw size={15}/> Вернуть версию конструктора</button>
+          </div>}
+          <textarea rows="22" aria-label="JSON урока" spellCheck={false} value={jsonText}
+            onChange={e => changeJson(e.target.value)}
+            className="creation-json-editor w-full p-4 font-mono rounded-lg outline-none leading-relaxed" />
+          <div className="creation-actions"><button type="button" className="creation-secondary" onClick={onCancel}>Отмена</button></div>
         </div>
       )}
       </fieldset>

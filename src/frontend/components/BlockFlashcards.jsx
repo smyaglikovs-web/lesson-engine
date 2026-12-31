@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Layers, Grid2X2, RotateCw, Star, Volume2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 
@@ -6,6 +7,8 @@ export const BlockFlashcards = ({ block = {} }) => {
   const { toast } = useFeedback();
   const [flippedMap, setFlippedMap] = useState({});
   const [savedWords, setSavedWords] = useState({});
+  const [deckMode, setDeckMode] = useState(false);
+  const [cursor, setCursor] = useState(0);
   const cards = Array.isArray(block.cards) ? block.cards : [];
 
   const handleCardToggle = (idx) => {
@@ -58,118 +61,43 @@ export const BlockFlashcards = ({ block = {} }) => {
 
   if (cards.length === 0) return null;
 
-  return (
-    <div className="bg-white p-4 sm:p-8 rounded-3xl border border-slate-200/90 shadow-2xs mb-6 space-y-4 w-full min-w-0 overflow-hidden">
-      <div>
-        <div className="mb-2">
-          <span className="px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 font-extrabold text-[11px] uppercase tracking-wider">
-            Vocabulary Cards
-          </span>
-        </div>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-l-4 border-indigo-600 pl-3">
-          <h4 className="font-extrabold text-base sm:text-lg text-slate-900 leading-snug">
-            {block.title || '🎴 Key Target Vocabulary'}
-          </h4>
-          <span className="text-slate-400 text-xs font-medium">
-            {cards.length} {cards.length === 1 ? 'card' : 'cards'}
-          </span>
-        </div>
-        <p className="text-slate-500 text-xs mt-1 pl-3.5 leading-relaxed">
-          Нажмите на карточку, чтобы перевернуть. Нажмите ⭐, чтобы сохранить слово в личный словарь.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-4 pt-1">
-        {cards.map((card, idx) => {
-          const isFlipped = Boolean(flippedMap[idx]);
-          const frontText = card.front || card.word || 'Word';
-          const backText = card.back || card.translation || '';
-          const exampleText = card.example || card.sentence || '';
-
-          const targetText = isFlipped ? (backText || 'Обсудите значение с преподавателем') : frontText;
-          const words = targetText.split(/\s+/);
-          const hasLongWord = words.some(w => w.length > 13);
-          const textLength = targetText.length;
-          const isSaved = savedWords[frontText];
-
-          const fontSizeClass = (textLength > 24 || hasLongWord)
-            ? 'text-sm sm:text-base font-bold'
-            : textLength > 15
-            ? 'text-base sm:text-lg font-bold'
-            : 'text-lg sm:text-xl font-extrabold';
-
-          return (
-            <div
-              key={idx}
-              tabIndex={0}
-              role="button"
-              aria-label={`Flashcard ${idx + 1}: ${isFlipped ? backText : frontText}`}
-              onClick={() => handleCardToggle(idx)}
-              onKeyDown={(e) => {
-                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault();
-                  handleCardToggle(idx);
-                }
-              }}
-              className="min-h-[170px] sm:min-h-[190px] rounded-2xl sm:rounded-3xl p-4 sm:p-5 flex flex-col justify-between transition-all duration-300 cursor-pointer select-none focus:outline-none focus:ring-2 focus:ring-indigo-500/40 shadow-xs hover:shadow-md hover:-translate-y-0.5 border relative"
-              style={{
-                backgroundColor: isFlipped ? '#4f46e5' : '#f8fafc',
-                borderColor: isFlipped ? '#4338ca' : isSaved ? '#fcd34d' : '#e2e8f0',
-                color: isFlipped ? '#ffffff' : '#0f172a'
-              }}
-            >
-              <div className="w-full flex justify-between items-center text-xs">
-                <button
-                  type="button"
-                  title={isSaved ? 'Сохранено в словарь' : 'Сохранить в словарь'}
-                  onClick={(e) => handleSaveWord(e, card)}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer text-sm shadow-2xs border ${
-                    isFlipped
-                      ? isSaved ? 'bg-amber-400 border-amber-400 text-white' : 'bg-indigo-700/80 border-transparent hover:bg-indigo-600 text-indigo-200'
-                      : isSaved ? 'bg-amber-400 border-amber-400 text-white' : 'bg-white border-slate-200 hover:bg-amber-50 text-slate-300 hover:text-amber-400'
-                  }`}
-                >
-                  {isSaved ? '⭐' : '☆'}
-                </button>
-
-                <button
-                  type="button"
-                  title="Прослушать произношение"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    speakText(frontText, block.lang || 'en-US');
-                  }}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer text-sm ${
-                    isFlipped
-                      ? 'bg-indigo-700/80 hover:bg-indigo-600 text-white'
-                      : 'bg-white hover:bg-slate-200/80 text-slate-700 shadow-2xs border border-slate-200'
-                  }`}
-                >
-                  🔊
-                </button>
-              </div>
-
-              <div className="my-auto py-2.5 text-center px-1">
-                <p className={`${fontSizeClass} leading-snug tracking-tight break-words hyphens-auto`}>
-                  {targetText}
-                </p>
-              </div>
-
-              {exampleText ? (
-                <div className={`text-[11px] sm:text-xs leading-relaxed pt-2 border-t ${
-                  isFlipped ? 'border-indigo-400/40 text-indigo-100' : 'border-slate-200/70 text-slate-600'
-                }`}>
-                  <p className="italic font-medium line-clamp-3 break-words">
-                    "{exampleText}"
-                  </p>
-                </div>
-              ) : (
-                <div className="h-1" />
-              )}
-            </div>
-          );
-        })}
-      </div>
+  const at = Math.min(cursor,cards.length-1);
+  function step(next) {
+    setCursor(next);setFlippedMap(prev=>({...prev,[next]:false}));
+  }
+  return <div className="pe-task pe-deck">
+    <div className="pe-deck-head"><div>
+      <span className="pe-kicker"><Layers size={14} aria-hidden="true"/> Vocabulary cards</span>
+      <h4>{block.title || 'Словарная колода'}</h4>
+    </div><div className="pe-mode" aria-label="Вид колоды">
+      <button type="button" aria-pressed={!deckMode} onClick={()=>setDeckMode(false)}><Grid2X2 size={15}/>Все</button>
+      <button type="button" aria-pressed={deckMode} onClick={()=>setDeckMode(true)}><Layers size={15}/>По одной</button>
+    </div></div>
+    <p className="pe-hint">Вспомните значение, затем переверните карточку. Звезда добавит слово в словарь.</p>
+    <div className={'pe-cardgrid'+(deckMode?' pe-cardgrid-solo':'')}>
+      {cards.map((card,idx)=>{
+        if(deckMode && idx!==at)return null;
+        const flipped=Boolean(flippedMap[idx]);
+        const front=String(card.front||card.word||'Word'),back=String(card.back||card.translation||'Обсудите значение с преподавателем');
+        const example=card.example||card.sentence||'';
+        return <article className="pe-vocab-card" key={idx} data-variant={idx%4} data-flipped={flipped}>
+          <div className="pe-cardtools"><span className="pe-cardno">{String(idx+1).padStart(2,'0')} / {String(cards.length).padStart(2,'0')}</span>
+            <button type="button" className="pe-tool" title={savedWords[front]?'Сохранено в словарь':'Сохранить в словарь'} aria-label={'Сохранить в словарь: '+front} aria-pressed={Boolean(savedWords[front])} onClick={e=>handleSaveWord(e,card)}><Star size={16} fill={savedWords[front]?'currentColor':'none'}/></button>
+            <button type="button" className="pe-tool" title="Прослушать произношение" aria-label={'Прослушать произношение: '+front} onClick={()=>speakText(front,block.lang||'en-US')}><Volume2 size={16}/></button>
+          </div>
+          <button type="button" className="pe-flip" aria-pressed={flipped} aria-label={`Flashcard ${idx+1}: ${flipped?back:front}`} onClick={()=>handleCardToggle(idx)}>
+            <span className="pe-side">{flipped?'Перевод':'Слово / фраза'}</span>
+            <strong>{flipped?back:front}</strong>
+            {example && <span className="pe-example">{example}</span>}
+            <span className="pe-flipcue"><RotateCw size={13}/>Перевернуть</span>
+          </button>
+        </article>;
+      })}
     </div>
-  );
+    {deckMode && <div className="pe-deck-nav">
+      <button type="button" data-pe-action="reset" disabled={at===0} onClick={()=>step(at-1)} aria-label="Предыдущая карточка"><ChevronLeft size={17}/></button>
+      <span aria-live="polite">Карточка {at+1} из {cards.length}</span>
+      <button type="button" data-pe-action="primary" disabled={at===cards.length-1} onClick={()=>step(at+1)} aria-label="Следующая карточка"><ChevronRight size={17}/></button>
+    </div>}
+  </div>;
 };

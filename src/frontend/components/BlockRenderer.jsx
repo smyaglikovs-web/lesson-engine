@@ -22,6 +22,10 @@ import { BlockSpinningWheel } from './BlockSpinningWheel.jsx';
 import { BlockLink } from './BlockLink.jsx';
 
 import { normalizeBlockType } from '../../lessonInput.js';
+import { blockPresentation } from './builder/blockPresentation.js';
+import './builder/builder-design.css';
+import './paper-exercises.css';
+import './paper-wheel.css';
 export { normalizeBlockType } from '../../lessonInput.js';
 
 const tasks = new Set(['multiple_choice','gap_fill','gap_fill_bank','inline_select','matching','sentence_reorder','categorization','open_input','spinning_wheel']);
@@ -30,11 +34,17 @@ export function NumberedBlock({pages,index,position,...props}) {
   const isTask=b=>tasks.has(normalizeBlockType(b.type)) || hasWrittenBlanks(b);
   const number=page.blocks.slice(0,position+1).filter(isTask).length;
   const intro=pages[0]?.blocks?.some(b=>b.type==='text' && b.text?.includes('Lesson Sections:'));
-  if (!isTask(props.block)) return <BlockRenderer {...props}/>;
-  return <div className="min-w-0">
-    <div className="mb-1 text-xs font-bold tracking-wide text-teal-700">{index+(intro && index ? 0 : 1)}.{number}</div>
-    <BlockRenderer {...props}/>
-  </div>;
+  const task = isTask(props.block);
+  const type = hasWrittenBlanks(props.block) ? 'gap_fill' : normalizeBlockType(props.block.type);
+  if (!task && type !== 'flashcards') return <BlockRenderer {...props}/>;
+  const presentation = blockPresentation(type);
+  return <section className="lesson-exercise min-w-0" data-tone={presentation.tone}>
+    <div className="lesson-exercise-meta">
+      {task && <span className="lesson-exercise-number">{index+(intro && index ? 0 : 1)}.{number}</span>}
+      <span className="lesson-exercise-label">{presentation.detail}</span>
+    </div>
+    <div className="lesson-exercise-body"><BlockRenderer {...props}/></div>
+  </section>;
 }
 
 export const BlockRenderer = ({ block, value, onChange, isTeacher, onEditMedia }) => {

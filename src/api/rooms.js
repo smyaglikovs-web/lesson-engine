@@ -5,6 +5,7 @@ function createInitialSessionState(lessonId) {
     lessonId,
     teacherPage: 0,
     broadcastPage: 0,
+    broadcastRevision: '',
     notepad: '',
     xp: {},
     reaction: { emoji: '', id: 0, timestamp: 0 },
@@ -92,6 +93,7 @@ export async function getRoomState(env, roomId) {
     lessonId: row?.lesson_id || state.lessonId || roomId,
     teacherPage: typeof state.teacherPage === 'number' ? state.teacherPage : (row?.page_idx || 0),
     broadcastPage: typeof state.broadcastPage === 'number' ? state.broadcastPage : (row?.page_idx || 0),
+    broadcastRevision: typeof state.broadcastRevision === 'string' ? state.broadcastRevision : '',
     notepad: state.notepad || '',
     xp: state.xp || {},
     reaction: state.reaction || { emoji: '', id: 0, timestamp: 0 },
@@ -107,47 +109,64 @@ export async function updateTeacherBroadcast(env, roomId, payload = {}) {
   await ensureTables(env);
   const nowUnix = Math.floor(Date.now() / 1000);
 
-  const row = await env.DB.prepare('SELECT lesson_id, page_idx, state_data FROM room_states WHERE room_id = ?')
-    .bind(roomId)
-    .first();
-
-  let current = createInitialSessionState(row?.lesson_id || roomId);
-  if (row?.state_data) {
-    try {
-      const parsed = JSON.parse(row.state_data);
-      if (parsed && typeof parsed === 'object') current = { ...current, ...parsed };
-    } catch {}
+  const patch = {};
+  for (const key of ['teacherPage','broadcastPage','notepad','xp','reaction','whiteboard','resetEpoch']) {
+    if (payload[key] !== undefined) patch[key] = payload[key];
   }
+  if (patch.broadcastPage !== undefined) patch.broadcastRevision = crypto.randomUUID();
 
-  // Never persist transient participants/isOnline inside room_states
-  const { participants: _ignored, onlineCount: _ignoredCount, ...cleanBase } = current;
+  // Existing sessions use a single JSON document. Patch only the named fields,
+  // atomically in one SQL statement, so auto-publishing the board cannot race
+  // with a slide change, note save or reaction and overwrite unrelated fields.
+  const initial = { ...createInitialSessionState(roomId), ...patch };
+  const existing = 'CASE WHEN json_valid(room_states.state_data) THEN room_states.state_data ELSE excluded.state_data END';
+  const expressions = [];
+  const updateArgs = [];
+  const board = patch.whiteboard;
+  const versionedBoard = board && typeof board.openSessionId === 'string' && board.openSessionId.length > 0
+    && Number.isFinite(board.publishedAt) && board.publishedAt > 0;
 
-  const updatedState = {
-    ...cleanBase,
-    teacherPage: payload.teacherPage !== undefined ? payload.teacherPage : current.teacherPage,
-    broadcastPage: payload.broadcastPage !== undefined ? payload.broadcastPage : current.broadcastPage,
-    notepad: payload.notepad !== undefined ? payload.notepad : current.notepad,
-    xp: payload.xp !== undefined ? payload.xp : current.xp,
-    reaction: payload.reaction !== undefined ? payload.reaction : current.reaction,
-    whiteboard: payload.whiteboard !== undefined ? payload.whiteboard : current.whiteboard,
-    resetEpoch: payload.resetEpoch !== undefined ? payload.resetEpoch : current.resetEpoch
-  };
-
-  await env.DB.prepare(`
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'whiteboard' && versionedBoard) {
+      // Ignore delayed snapshots from already superseded board sessions (or
+      // earlier frames of the same session), including retries after timeout.
+      const currentSession = `json_extract(${existing}, '$.whiteboard.openSessionId')`;
+      const currentTime = `COALESCE(CAST(json_extract(${existing}, '$.whiteboard.publishedAt') AS REAL), 0)`;
+      const currentStart = `COALESCE(CAST(json_extract(${existing}, '$.whiteboard.sessionStartedAt') AS REAL), ${currentTime})`;
+      const currentBoard = `json_extract(${existing}, '$.whiteboard')`;
+      expressions.push(`'$.whiteboard', json(CASE WHEN ${currentSession} IS NOT NULL AND (
+        (${currentSession} = ? AND ${currentTime} >= ?)
+        OR (${currentSession} <> ? AND ${currentStart} > ?)
+      ) THEN ${currentBoard} ELSE ? END)`);
+      updateArgs.push(board.openSessionId, board.publishedAt, board.openSessionId,
+        Number.isFinite(board.sessionStartedAt) ? board.sessionStartedAt : board.publishedAt, JSON.stringify(value));
+    } else {
+      expressions.push(`'$.${key}', json(?)`);
+      updateArgs.push(JSON.stringify(value));
+    }
+  }
+  const patched = expressions.length ? `json_set(${existing}, ${expressions.join(', ')})` : existing;
+  const row = await env.DB.prepare(`
     INSERT INTO room_states (room_id, lesson_id, page_idx, state_data, updated_at)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(room_id) DO UPDATE SET
-      page_idx = excluded.page_idx,
-      state_data = excluded.state_data,
+      page_idx = CASE WHEN ? THEN excluded.page_idx ELSE room_states.page_idx END,
+      state_data = json_remove(${patched}, '$.participants', '$.onlineCount'),
       updated_at = excluded.updated_at
+    RETURNING state_data
   `).bind(
-    roomId,
-    updatedState.lessonId || roomId,
-    updatedState.broadcastPage,
-    JSON.stringify(updatedState),
-    nowUnix
-  ).run();
+    roomId, initial.lessonId, initial.broadcastPage, JSON.stringify(initial), nowUnix,
+    patch.broadcastPage !== undefined ? 1 : 0, ...updateArgs
+  ).first();
 
+  if (board !== undefined) {
+    const authoritative = JSON.parse(row.state_data).whiteboard;
+    if (versionedBoard && (authoritative?.openSessionId !== board.openSessionId ||
+      authoritative?.publishedAt !== board.publishedAt)) {
+      return { success: false, error: 'Доска уже обновлена другой публикацией', whiteboard: authoritative };
+    }
+    return { success: true, whiteboard: authoritative };
+  }
   return { success: true };
 }
 
@@ -207,7 +226,8 @@ export async function resetRoomState(env, roomId) {
 
   const resetState = {
     ...createInitialSessionState(row?.lesson_id || roomId),
-    resetEpoch: Date.now()
+    resetEpoch: Date.now(),
+    broadcastRevision: crypto.randomUUID()
   };
 
   await env.DB.batch([

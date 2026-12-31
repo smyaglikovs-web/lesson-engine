@@ -1,447 +1,225 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { StickyNote, Minus, X, Eraser, Pencil, Type, Trash2, Send, Check } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, ArrowUpRight, Check, Eraser, GripHorizontal, Layers, Minus, Pencil, RefreshCw, Radio, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
+import { createBoardPublisher } from './FloatingWhiteboard.sync.js';
+import './floating-whiteboard.css';
 
-const MARKER_COLORS = [
-  { id: 'black', hex: '#0f172a', name: 'Черный' },
-  { id: 'blue', hex: '#2563eb', name: 'Синий' },
-  { id: 'red', hex: '#dc2626', name: 'Красный' },
-  { id: 'green', hex: '#16a34a', name: 'Зеленый' }
+const SHEETS = [
+  { title: 'Лимонный', tab: '#ffe14c', paper: '#fff8c9' },
+  { title: 'Коралловый', tab: '#ff795f', paper: '#ffe9de' },
+  { title: 'Сиреневый', tab: '#b59aff', paper: '#f1e7ff' }
 ];
-
-const NOTE_THEMES = [
-  {
-    id: 0,
-    name: 'Желтый',
-    dot: 'bg-amber-400',
-    bg: 'bg-amber-50',
-    border: 'border-amber-300',
-    headerBg: 'bg-amber-200/80',
-    textCol: 'text-amber-950',
-    lineColor: 'rgba(180, 83, 9, 0.08)'
-  },
-  {
-    id: 1,
-    name: 'Розовый',
-    dot: 'bg-pink-400',
-    bg: 'bg-pink-50',
-    border: 'border-pink-300',
-    headerBg: 'bg-pink-200/80',
-    textCol: 'text-pink-950',
-    lineColor: 'rgba(190, 24, 93, 0.08)'
-  },
-  {
-    id: 2,
-    name: 'Голубой',
-    dot: 'bg-sky-400',
-    bg: 'bg-sky-50',
-    border: 'border-sky-300',
-    headerBg: 'bg-sky-200/80',
-    textCol: 'text-sky-950',
-    lineColor: 'rgba(2, 132, 199, 0.08)'
-  }
+const INKS = [
+  { color: '#202238', name: 'Чернильный' }, { color: '#2545db', name: 'Кобальт' },
+  { color: '#bc2e34', name: 'Кармин' }, { color: '#19764c', name: 'Зелёный' }
 ];
+const clamp = (n, low, high) => Math.max(low, Math.min(n, Math.max(low, high)));
+const sheetIdx = i => Number.isInteger(i) ? clamp(i, 0, 2) : 0;
+const readNote = n => ({ ...(n || {}), drawing: typeof n?.drawing === 'string' ? n.drawing : '', text: typeof n?.text === 'string' ? n.text : '', mode: n?.mode === 'text' ? 'text' : 'draw' });
+const readSheets = state => Array.from({ length: 3 }, (_, i) => readNote(Array.isArray(state?.notes) ? state.notes[i] : i === 0 ? state : null));
+const initialPosition = () => ({ x: Math.max(8, window.innerWidth - Math.min(544, window.innerWidth - 20) - 24), y: Math.min(90, window.innerHeight * .11) });
+const pad = i => String(i + 1).padStart(2, '0');
 
-export const FloatingWhiteboard = ({
-  isTeacher = false,
-  whiteboardState = {},
-  onUpdate,
-  onClose
-}) => {
+const IconButton = ({label, children, ...props}) => <button type="button" className="wb-icon" aria-label={label} title={label} {...props}>{children}</button>;
+
+export function FloatingWhiteboard({ isTeacher = false, whiteboardState = {}, onUpdate, onClose, connected = null, focusRequest = 0, closeRequest = 0, onCloseCancelled }) {
+  const [notes, setNotes] = useState(() => readSheets(whiteboardState));
+  const [index, setIndex] = useState(() => sheetIdx(whiteboardState?.activeNoteIdx));
+  const [position, setPosition] = useState(initialPosition);
   const [minimized, setMinimized] = useState(false);
-  const [activeNoteIdx, setActiveNoteIdx] = useState(whiteboardState?.activeNoteIdx || 0);
-
-  const [notes, setNotes] = useState(() => {
-    if (Array.isArray(whiteboardState?.notes) && whiteboardState.notes.length === 3) {
-      return whiteboardState.notes;
-    }
-    return [
-      { drawing: whiteboardState?.drawing || '', text: whiteboardState?.text || '', mode: whiteboardState?.mode || 'draw' },
-      { drawing: '', text: '', mode: 'draw' },
-      { drawing: '', text: '', mode: 'draw' }
-    ];
-  });
-
-  const [activeColor, setActiveColor] = useState('#0f172a');
-  const [isEraser, setIsEraser] = useState(false);
-  const [lineWidth] = useState(3.5);
-  const [publishSuccess, setPublishSuccess] = useState(false);
-
-  const [position, setPosition] = useState({ x: 24, y: 92 });
-  const isDraggingRef = useRef(false);
-  const dragStartRef = useRef({ x: 0, y: 0, posX: 0, posY: 0 });
-
-  const canvasRef = useRef(null);
-  const isDrawingRef = useRef(false);
-  const lastPointRef = useRef({ x: 0, y: 0 });
-
-  const currentTheme = NOTE_THEMES[activeNoteIdx] || NOTE_THEMES[0];
-  const currentNote = notes[activeNoteIdx] || notes[0];
-
-  const restoreCanvasFromDataUrl = (dataUrl) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (dataUrl) {
-      const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      img.src = dataUrl;
-    }
-  };
+  const [ink, setInk] = useState(INKS[0].color);
+  const [eraser, setEraser] = useState(false);
+  const [weight, setWeight] = useState(4);
+  const [drawingNow, setDrawingNow] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [publish, setPublish] = useState('idle');
+  const [confirm, setConfirm] = useState('');
+  const [canUndo, setCanUndo] = useState(false);
+  const board = useRef(null), canvas = useRef(null), drag = useRef(null), stroke = useRef(null);
+  const rendered = useRef(null);
+  const publisher = useRef(null), notesRef = useRef(notes), indexRef = useRef(index), closingRef = useRef(false);
+  const liveProps = useRef({ onUpdate, onClose, ink }); liveProps.current={onUpdate,onClose,ink};
+  const sessionStartedAt = useRef(Math.max(Date.now(), Number(whiteboardState?.publishedAt || 0) + 1));
+  const openSessionId = useRef(''), lastTimestamp = useRef(Number(whiteboardState?.publishedAt) || 0), lastFrame = useRef(0);
+  const history = useRef([[], [], []]), keepFocus = useRef(null), firstControl = useRef(null);
+  const note = notes[index], theme = SHEETS[index], textMode = note.mode === 'text';
 
   useEffect(() => {
-    if (minimized || currentNote.mode === 'text') return;
-    restoreCanvasFromDataUrl(currentNote.drawing || '');
-  }, [activeNoteIdx, currentNote.mode, minimized]);
-
+    keepFocus.current = document.activeElement;
+    firstControl.current?.focus({ preventScroll: true });
+    return () => { if (keepFocus.current?.isConnected) keepFocus.current.focus({ preventScroll: true }); };
+  }, []);
+  // The host mounts the teacher editor only after loading room state. Opening is itself a live event.
   useEffect(() => {
-    if (!isTeacher && whiteboardState?.notes) {
-      setNotes(whiteboardState.notes);
-      const nextIdx = whiteboardState.activeNoteIdx ?? 0;
-      setActiveNoteIdx(nextIdx);
-      const remoteNote = whiteboardState.notes[nextIdx];
-      if (remoteNote?.mode !== 'text') {
-        restoreCanvasFromDataUrl(remoteNote?.drawing || '');
-      }
-    }
-  }, [whiteboardState, isTeacher]);
-
-  const handlePointerDownHeader = (e) => {
-    // CRITICAL FIX: never capture pointer if user clicked a button (_ or X)
-    if (e.target.closest('button')) return;
-
-    isDraggingRef.current = true;
-    dragStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      posX: position.x,
-      posY: position.y
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handlePointerMoveHeader = (e) => {
-    if (!isDraggingRef.current) return;
-    const deltaX = e.clientX - dragStartRef.current.x;
-    const deltaY = e.clientY - dragStartRef.current.y;
-    const maxX = Math.max(0, (window.innerWidth || 800) - 360);
-    const maxY = Math.max(0, (window.innerHeight || 600) - 400);
-
-    setPosition({
-      x: Math.min(maxX, Math.max(10, dragStartRef.current.posX + deltaX)),
-      y: Math.min(maxY, Math.max(64, dragStartRef.current.posY + deltaY))
-    });
-  };
-
-  const handlePointerUpHeader = (e) => {
-    if (!isDraggingRef.current) return;
-    isDraggingRef.current = false;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {}
-  };
-
-  const getCanvasCoords = (e) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-
-    const clientX = e.clientX !== undefined ? e.clientX : (e.touches && e.touches[0]?.clientX) || 0;
-    const clientY = e.clientY !== undefined ? e.clientY : (e.touches && e.touches[0]?.clientY) || 0;
-
-    return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY
-    };
-  };
-
-  const startDrawing = (e) => {
     if (!isTeacher) return;
-    isDrawingRef.current = true;
-    const coords = getCanvasCoords(e);
-    lastPointRef.current = coords;
-
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.save();
-    if (isEraser) ctx.globalCompositeOperation = 'destination-out';
-    ctx.beginPath();
-    ctx.arc(coords.x, coords.y, isEraser ? 10 : lineWidth / 2, 0, 2 * Math.PI);
-    ctx.fillStyle = activeColor;
-    ctx.fill();
-    ctx.restore();
-  };
-
-  const draw = (e) => {
-    if (!isDrawingRef.current || !isTeacher) return;
-    const coords = getCanvasCoords(e);
-    const ctx = canvasRef.current.getContext('2d');
-
-    ctx.save();
-    if (isEraser) ctx.globalCompositeOperation = 'destination-out';
-    ctx.beginPath();
-    ctx.moveTo(lastPointRef.current.x, lastPointRef.current.y);
-    ctx.lineTo(coords.x, coords.y);
-    ctx.strokeStyle = activeColor;
-    ctx.lineWidth = isEraser ? 22 : lineWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-    ctx.restore();
-
-    lastPointRef.current = coords;
-  };
-
-  const stopDrawing = () => {
-    if (!isDrawingRef.current || !isTeacher) return;
-    isDrawingRef.current = false;
-
-    if (canvasRef.current) {
-      const dataUrl = canvasRef.current.toDataURL('image/png');
-      setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, drawing: dataUrl } : n));
-    }
-  };
-
-  const handleClearCanvas = () => {
-    if (!isTeacher) return;
-    if (canvasRef.current) {
-      const ctx = canvasRef.current.getContext('2d');
-      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-    }
-    setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, drawing: '', text: n.mode === 'text' ? '' : n.text } : n));
-  };
-
-  const handleTextChange = (val) => {
-    setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, text: val } : n));
-  };
-
-  const handleSwitchNoteTab = (newIdx) => {
-    if (canvasRef.current && isTeacher && currentNote.mode !== 'text') {
-      const currentData = canvasRef.current.toDataURL('image/png');
-      setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, drawing: currentData } : n));
-    }
-    setActiveNoteIdx(newIdx);
-  };
-
-  const handlePublishToStudent = () => {
-    if (!isTeacher || !onUpdate) return;
-
-    let currentDrawing = currentNote.drawing;
-    if (canvasRef.current && currentNote.mode !== 'text') {
-      currentDrawing = canvasRef.current.toDataURL('image/png');
-    }
-
-    const updatedNotes = notes.map((n, i) =>
-      i === activeNoteIdx ? { ...n, drawing: currentDrawing } : n
-    );
-    setNotes(updatedNotes);
-
-    onUpdate({
-      isOpen: true,
-      publishedAt: Date.now(),
-      activeNoteIdx,
-      notes: updatedNotes,
-      drawing: currentDrawing,
-      text: currentNote.text,
-      mode: currentNote.mode || 'draw',
-      color: activeColor
+    if (!openSessionId.current) openSessionId.current = globalThis.crypto?.randomUUID?.() || ('board-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+    const q = createBoardPublisher({
+      getSnapshot: () => {
+        const pages = notesRef.current, i = indexRef.current, n = pages[i];
+        lastTimestamp.current = Math.max(Date.now(), lastTimestamp.current + 1);
+        return { isOpen:!closingRef.current, sessionStartedAt:sessionStartedAt.current, openSessionId:openSessionId.current, publishedAt:lastTimestamp.current, activeNoteIdx:i,
+          notes:pages, drawing:n.drawing, text:n.text, mode:n.mode, color:liveProps.current.ink };
+      },
+      send: data => liveProps.current.onUpdate?.(data),
+      onPhase:setPublish,
+      onAcknowledged: snapshot => { if (!snapshot.isOpen && closingRef.current) liveProps.current.onClose?.(); }
     });
-
-    setPublishSuccess(true);
-    setTimeout(() => setPublishSuccess(false), 2000);
-  };
-
-  if (minimized) {
-    return (
-      <div style={{ left: `${position.x}px`, top: `${position.y}px` }} className="fixed z-50 animate-fade-in select-none flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setMinimized(false)}
-          className={`px-3.5 py-2 ${currentTheme.bg} hover:brightness-95 text-slate-900 font-bold text-xs rounded-2xl shadow-xl flex items-center gap-2 border ${currentTheme.border} transition cursor-pointer`}
-        >
-          <span className={`w-2.5 h-2.5 rounded-full ${currentTheme.dot}`} />
-          <span>Заметка #{activeNoteIdx + 1}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-8 h-8 rounded-full bg-white border border-slate-200 text-slate-600 hover:bg-rose-500 hover:text-white hover:border-rose-500 shadow-md flex items-center justify-center cursor-pointer transition"
-          title="Закрыть доску"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    );
+    publisher.current=q; q.change(true);
+    const online = () => q.retry();
+    window.addEventListener('online', online);
+    return () => { q.dispose(); publisher.current=null; window.removeEventListener('online',online); };
+  },[isTeacher]);
+  // Only react to a new publication, not every heartbeat; a learner can browse the three published notes.
+  const remoteKey = isTeacher ? '' : whiteboardState?.publishedAt
+    ? String(whiteboardState.publishedAt) + ':' + sheetIdx(whiteboardState.activeNoteIdx)
+    : JSON.stringify([whiteboardState?.activeNoteIdx ?? 0, whiteboardState?.notes || [whiteboardState?.drawing, whiteboardState?.text, whiteboardState?.mode]]);
+  useEffect(() => {
+    if (isTeacher) return;
+    if (whiteboardState?.notes || whiteboardState?.drawing || whiteboardState?.text) {
+      setNotes(readSheets(whiteboardState)); setIndex(sheetIdx(whiteboardState.activeNoteIdx));
+    }
+  }, [isTeacher, remoteKey]);
+  useEffect(() => {
+    if (minimized || textMode || !canvas.current) return;
+    const c = canvas.current, ctx = c.getContext('2d');
+    if (rendered.current?.canvas === c && rendered.current.src === note.drawing) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    rendered.current = { canvas:c, src:'' };
+    if (!note.drawing) return;
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (!active || stroke.current || canvas.current !== c) return;
+      const scale = Math.min(c.width/img.width, c.height/img.height), w=img.width*scale, h=img.height*scale;
+      ctx.drawImage(img,(c.width-w)/2,(c.height-h)/2,w,h);
+      rendered.current = { canvas:c, src:note.drawing };
+    };
+    img.src = note.drawing;
+    return () => { active = false; };
+  }, [index, note.drawing, textMode, minimized]);
+  useEffect(() => {
+    const fit = () => {
+      const r = board.current?.getBoundingClientRect();
+      if (r) setPosition(p => ({ x: clamp(p.x, 6, window.innerWidth-r.width-8), y: clamp(p.y, 6, window.innerHeight-r.height-8) }));
+    };
+    fit(); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit);
+  }, [minimized, confirm, textMode]);
+  function edit(update, immediate = false) {
+    if (closingRef.current) return;
+    const next = notesRef.current.map((n, i) => i === indexRef.current ? {...n, ...update} : n);
+    notesRef.current=next; setNotes(next); setConfirm(''); publisher.current?.change(immediate);
   }
+  function changeIndex(i) {
+    if (index === i || closingRef.current) return;
+    indexRef.current=i; setIndex(i); setCanUndo(!!history.current[i].length); setConfirm(''); if (isTeacher) publisher.current?.change(true);
+  }
+  useEffect(() => {
+    if (!isTeacher || publish === 'sent' || publish === 'idle') return;
+    const warn = event => { event.preventDefault(); event.returnValue=''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isTeacher, publish]);
+  const previousFocusRequest = useRef(focusRequest), previousCloseRequest = useRef(closeRequest);
+  useEffect(() => {
+    if (previousFocusRequest.current === focusRequest) return;
+    previousFocusRequest.current=focusRequest;setMinimized(false);
+    const frame=requestAnimationFrame(()=>firstControl.current?.focus({preventScroll:true}));
+    return ()=>cancelAnimationFrame(frame);
+  },[focusRequest]);
+  useEffect(() => {
+    if(previousCloseRequest.current===closeRequest)return;
+    previousCloseRequest.current=closeRequest;askClose();
+  },[closeRequest]);
+  function pressHeader(e) {
+    if (e.target.closest('button') || e.button !== 0 || !e.isPrimary) return;
+    drag.current = { id: e.pointerId, x: e.clientX-position.x, y: e.clientY-position.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function moveHeader(e) {
+    const d = drag.current, r = board.current?.getBoundingClientRect();
+    if (!d || d.id !== e.pointerId || !r) return;
+    setPosition({ x:clamp(e.clientX-d.x, 6, innerWidth-r.width-8), y:clamp(e.clientY-d.y,6,innerHeight-r.height-8) });
+  }
+  function coord(e) { const c = canvas.current, r = c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width, (e.clientY-r.top)*c.height/r.height]; }
+  function drawSegment(from, to) {
+    const ctx = canvas.current.getContext('2d'), radius = eraser ? 13 : weight/2;
+    ctx.save();ctx.globalCompositeOperation = eraser ? 'destination-out' : 'source-over';
+    ctx.fillStyle = ctx.strokeStyle = ink;ctx.lineWidth = radius*2;ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (from) { ctx.moveTo(...from);ctx.lineTo(...to);ctx.stroke(); }
+    else { ctx.arc(...to,radius,0,Math.PI*2);ctx.fill(); }
+    ctx.restore();
+  }
+  function remember(drawing) { const h=history.current[index];h.push(drawing); if(h.length>12) h.shift();setCanUndo(true); }
+  function startStroke(e) {
+    if (!isTeacher || e.button !== 0 || !e.isPrimary || stroke.current || (note.drawing && rendered.current?.src !== note.drawing)) return;
+    e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
+    const pt=coord(e);lastFrame.current=Date.now(); remember(note.drawing);stroke.current = { id:e.pointerId, pt };setDrawingNow(true);drawSegment(null,pt);
+  }
+  function saveInk(immediate=false) {
+    const src=canvas.current.toDataURL('image/png'); rendered.current={canvas:canvas.current,src}; edit({drawing:src},immediate);
+  }
+  function moveStroke(e) {
+    if(stroke.current?.id !== e.pointerId)return;
+    const pt=coord(e); drawSegment(stroke.current.pt,pt); stroke.current.pt=pt;
+    if (Date.now()-lastFrame.current>=450) { lastFrame.current=Date.now(); saveInk(true); }
+  }
+  function endStroke(e) {
+    if(stroke.current?.id !== e.pointerId)return;
+    stroke.current=null;setDrawingNow(false); saveInk();
+  }
+  function undo() { const h=history.current[index];if(!h.length)return; edit({drawing:h.pop()});setCanUndo(!!h.length); }
+  function clearSheet() { if(textMode) edit({text:''});else {remember(note.drawing);edit({drawing:''});} }
+  function askClose() {
+    if (!isTeacher || publish==='superseded'){ onClose?.(); return; }
+    if (closingRef.current) return;
+    if (stroke.current && canvas.current) { stroke.current=null;setDrawingNow(false);saveInk(); }
+    closingRef.current=true;setClosing(true);setMinimized(false);setConfirm('');publisher.current?.change(true);
+  }
+  function cancelClose() {
+    closingRef.current=false;setClosing(false);onCloseCancelled?.();publisher.current?.change(true);
+  }
+  function saveLocalCopy() {
+    const file = new Blob([JSON.stringify({activeNoteIdx:indexRef.current,notes:notesRef.current},null,2)],{type:'application/json'});
+    const url = URL.createObjectURL(file), a=document.createElement('a');
+    a.href=url; a.download='Paper-Studio-board-draft.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),2000);
+  }
+  function setMode(mode) { if(note.mode !== mode) edit({mode},true); }
+  const pos = {left:position.x, top:position.y, '--sheet':theme.paper, '--tab':theme.tab};
 
-  return (
-    <div
-      style={{ left: `${position.x}px`, top: `${position.y}px` }}
-      className="fixed z-50 w-84 sm:w-92 flex flex-col items-center animate-fade-in select-none drop-shadow-2xl"
-    >
-      {/* TABS */}
-      <div className="flex items-center gap-1 mb-1 self-start pl-2">
-        {NOTE_THEMES.map((theme, i) => (
-          <button
-            key={theme.id}
-            type="button"
-            onClick={() => handleSwitchNoteTab(i)}
-            className={`px-3 py-1.5 rounded-t-xl text-xs font-bold transition cursor-pointer border-t border-x flex items-center gap-1.5 ${
-              activeNoteIdx === i
-                ? `${theme.bg} ${theme.border} ${theme.textCol} shadow-xs`
-                : 'bg-white/90 border-slate-200 text-slate-500 hover:bg-white'
-            }`}
-          >
-            <span className={`w-2 h-2 rounded-full ${theme.dot}`} />
-            <span className="text-[11px]">#{i + 1}</span>
-          </button>
-        ))}
+  if (minimized) return <aside ref={board} style={pos} className="paper-wb wb-compact" aria-label="Свёрнутая доска">
+    <button type="button" className="wb-reopen" onClick={()=>setMinimized(false)}><Layers size={17}/> Доска · {pad(index)} <ArrowUpRight size={16}/></button>
+    <button type="button" className="wb-icon" aria-label="Закрыть доску" onClick={askClose}><X size={16}/></button>
+  </aside>;
+
+  return <section ref={board} className="paper-wb wb-window" style={pos} role="dialog" aria-modal="false" aria-label="Доска учителя" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation(); if(confirm)setConfirm('');else if(!closing)setMinimized(true);} }}>
+    <header className="wb-header" onPointerDown={pressHeader} onPointerMove={moveHeader} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
+      <div className="wb-brand"><span className="wb-brand-label">PAPER STUDIO</span><h2>Доска <em>учителя</em><b>.</b></h2></div>
+      <GripHorizontal className="wb-grip" size={19} aria-hidden="true"/>
+      <div className="wb-window-tools"><button type="button" className="wb-icon wb-dock" aria-label="Переместить доску к другому краю" title="Переместить к другому краю" onClick={()=>setPosition(p=>({...p,x:p.x > window.innerWidth/4 ? 12 : Math.max(8,window.innerWidth-(board.current?.offsetWidth||544)-16)}))}><ArrowLeftRight size={16}/></button><button ref={firstControl} type="button" className="wb-icon" aria-label="Свернуть доску" title="Свернуть" onClick={()=>setMinimized(true)}><Minus size={17}/></button><button type="button" className="wb-icon" aria-label="Закрыть доску" title="Закрыть" onClick={askClose} disabled={closing && publish!=='superseded'}><X size={17}/></button></div>
+    </header>
+    <div className="wb-scroll" inert={closing || publish==='superseded' ? '' : undefined}>
+      <nav className="wb-tabs" aria-label="Листы доски">{SHEETS.map((s,i)=><button type="button" key={s.title} style={{'--swatch':s.tab}} onClick={()=>changeIndex(i)} aria-pressed={i===index} aria-label={'Лист '+(i+1)+', '+s.title}><StickyNote size={14}/><span>Лист {pad(i)}</span>{i===index && <span className="wb-pin" aria-hidden="true"/>}</button>)}</nav>
+      {isTeacher && <div className="wb-tools" role="group" aria-label="Инструменты доски">
+        <button type="button" aria-pressed={!textMode&&!eraser} onClick={()=>{setMode('draw');setEraser(false);}}><Pencil size={16}/><span>Маркер</span></button>
+        <button type="button" aria-pressed={textMode} onClick={()=>setMode('text')}><Type size={17}/><span>Текст</span></button>
+        <button type="button" aria-pressed={!textMode&&eraser} onClick={()=>{setMode('draw');setEraser(true);}}><Eraser size={16}/><span>Ластик</span></button>
+        <span className="wb-spacer"/>
+        <IconButton label="Отменить штрих" disabled={textMode||!canUndo} onClick={undo}><Undo2 size={16}/></IconButton>
+        <IconButton label={textMode?'Очистить текст':'Очистить рисунок'} disabled={!(textMode?note.text:note.drawing)} onClick={()=>setConfirm('clear')}><Trash2 size={16}/></IconButton>
+      </div>}
+      <div className={'wb-paper'+(textMode?' wb-ruled':' wb-grid')}>
+        <div className="wb-sheet-heading"><span className="wb-sheet-number">{pad(index)}<small> / 03</small></span><span className="wb-sheet-type">{textMode?'ПОЛЕ ДЛЯ ТЕКСТА':'ПОЛЕ ДЛЯ СКЕТЧЕЙ'}</span><span className="wb-tape" aria-hidden="true"/></div>
+        <div className="wb-workarea">
+          {textMode ? <textarea aria-label="Текст листа" readOnly={!isTeacher} value={note.text} onChange={e=>edit({text:e.target.value})} spellCheck={false} placeholder={isTeacher?'Новые слова, правило или пример…':'На этом листе пока нет текста.'}/> : <>
+            <canvas ref={canvas} width="640" height="420" aria-label="Полотно для рисунка" data-editable={isTeacher} onPointerDown={startStroke} onPointerMove={moveStroke} onPointerUp={endStroke} onPointerCancel={endStroke} onLostPointerCapture={endStroke}/>
+            {!note.drawing && !drawingNow && <div className="wb-empty"><span className="wb-empty-art" aria-hidden="true"><i>Aa</i><b><Pencil size={25}/></b></span><strong>Чистый лист</strong><small>{isTeacher?'Рисуйте маркером или выберите «Текст».':'Здесь появится рисунок преподавателя.'}</small></div>}
+          </>}
+        </div>
       </div>
-
-      {/* SQUARE STICKY NOTE */}
-      <div className={`relative w-full aspect-square ${currentTheme.bg} rounded-2xl border ${currentTheme.border} shadow-2xl flex flex-col justify-between overflow-hidden`}>
-        <div
-          onPointerDown={handlePointerDownHeader}
-          onPointerMove={handlePointerMoveHeader}
-          onPointerUp={handlePointerUpHeader}
-          className={`${currentTheme.headerBg} px-3.5 py-2.5 flex items-center justify-between cursor-grab active:cursor-grabbing border-b border-black/5`}
-        >
-          <div className="flex items-center gap-2 pointer-events-none">
-            <StickyNote className={`w-3.5 h-3.5 ${currentTheme.textCol}`} />
-            <span className={`font-bold text-[11px] ${currentTheme.textCol} uppercase tracking-wider`}>
-              {isTeacher ? `Заметка #${activeNoteIdx + 1}` : 'Доска учителя'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1 relative z-20">
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => { e.stopPropagation(); setMinimized(true); }}
-              className="w-7 h-7 rounded-lg bg-black/10 hover:bg-black/20 text-slate-800 flex items-center justify-center cursor-pointer transition"
-              title="Свернуть"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => { e.stopPropagation(); if (onClose) onClose(); }}
-              className="w-7 h-7 rounded-lg bg-black/10 hover:bg-rose-500 hover:text-white text-slate-800 flex items-center justify-center cursor-pointer transition"
-              title="Закрыть"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          className="flex-1 w-full relative touch-none overflow-hidden"
-          style={{
-            backgroundImage: `repeating-linear-gradient(transparent, transparent 23px, ${currentTheme.lineColor} 24px)`
-          }}
-        >
-          {currentNote.mode === 'text' ? (
-            <textarea
-              rows="9"
-              value={currentNote.text}
-              disabled={!isTeacher}
-              onChange={(e) => handleTextChange(e.target.value)}
-              placeholder={isTeacher ? 'Записывайте правила, слова или подсказки...' : 'Здесь появятся заметки учителя...'}
-              className="w-full h-full p-4 bg-transparent text-slate-900 text-sm outline-none leading-6 resize-none font-medium"
-            />
-          ) : (
-            <canvas
-              ref={canvasRef}
-              width={360}
-              height={360}
-              onMouseDown={startDrawing}
-              onMouseMove={draw}
-              onMouseUp={stopDrawing}
-              onMouseLeave={stopDrawing}
-              onTouchStart={startDrawing}
-              onTouchMove={draw}
-              onTouchEnd={stopDrawing}
-              className={`w-full h-full block ${isTeacher ? 'cursor-crosshair' : 'cursor-default'}`}
-            />
-          )}
-
-          {!isTeacher && (
-            <div className="absolute bottom-2 right-3 text-[10px] font-bold text-slate-500 bg-white/85 px-2 py-0.5 rounded-md border border-slate-200">
-              Live Sync ✓
-            </div>
-          )}
-        </div>
-      </div>
-
-      {isTeacher && (
-        <div className="w-full mt-2 bg-white/95 backdrop-blur-md p-2.5 rounded-2xl border border-slate-200 shadow-xl flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1.5">
-              {MARKER_COLORS.map(c => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => { setActiveColor(c.hex); setIsEraser(false); }}
-                  style={{ backgroundColor: c.hex }}
-                  className={`w-5 h-5 rounded-full transition cursor-pointer ${
-                    !isEraser && activeColor === c.hex
-                      ? 'ring-2 ring-indigo-600 ring-offset-2 scale-110'
-                      : 'opacity-75 hover:opacity-100'
-                  }`}
-                  title={c.name}
-                />
-              ))}
-
-              <button
-                type="button"
-                onClick={() => setIsEraser(!isEraser)}
-                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer flex items-center gap-1 ${
-                  isEraser ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Eraser className="w-3.5 h-3.5" />
-                <span>Ластик</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const newMode = currentNote.mode === 'text' ? 'draw' : 'text';
-                  setNotes(prev => prev.map((n, i) => i === activeNoteIdx ? { ...n, mode: newMode } : n));
-                }}
-                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold transition cursor-pointer flex items-center gap-1"
-              >
-                {currentNote.mode === 'text' ? <><Pencil className="w-3 h-3" /><span>Рисовать</span></> : <><Type className="w-3 h-3" /><span>Текст</span></>}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleClearCanvas}
-                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                title="Очистить"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handlePublishToStudent}
-            className={`w-full py-2 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-              publishSuccess
-                ? 'bg-emerald-600 text-white'
-                : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-            }`}
-          >
-            {publishSuccess ? <><Check className="w-3.5 h-3.5" /><span>Отправлено ученику</span></> : <><Send className="w-3.5 h-3.5" /><span>Поделиться с учеником</span></>}
-          </button>
-        </div>
-      )}
+      {isTeacher && !textMode && <div className="wb-ink-row" role="group" aria-label="Настройки маркера"><span className="wb-micro">Цвет</span><div className="wb-colors">{INKS.map(c=><button type="button" key={c.color} style={{'--ink':c.color}} aria-label={'Цвет: '+c.name} title={c.name} aria-pressed={!eraser&&ink===c.color} onClick={()=>{setInk(c.color);setEraser(false);}}>{!eraser&&ink===c.color&&<Check size={12}/>}</button>)}</div><label className="wb-width"><span>Штрих</span><select value={weight} onChange={e=>{setWeight(+e.target.value);setEraser(false);}}><option value="2">Тонкий</option><option value="4">Средний</option><option value="8">Толстый</option></select></label></div>}
     </div>
-  );
-};
+    {confirm==='clear' && <div className="wb-confirm" role="alert"><strong>{textMode?'Очистить текст на этом листе?':'Очистить рисунок на этом листе?'}</strong><div><button type="button" onClick={()=>setConfirm('')}>Отмена</button><button type="button" onClick={clearSheet}>Очистить</button></div></div>}
+    <footer className="wb-foot"><div className="wb-foot-copy"><span className="wb-status" role="status"><i data-state={!isTeacher && connected===false?'error':publish}/>{!isTeacher?(connected===false?'Нет связи с классом':'Доска преподавателя'):publish==='superseded'?'Доска открыта в другом окне':publish==='error'?'Нет подтверждения от сервера':closing?'Закрываем доску…':publish==='sent'?'Синхронизировано':'Синхронизация…'}</span><small>{isTeacher?(publish==='superseded'?'Эта локальная копия больше не отправляется.':publish==='error'?'Изменения здесь. Пробуем ещё раз.':'Рисунки и текст видны ученику автоматически.'):(connected===false?'Показан последний полученный лист.':'Листы обновляются во время урока.')}</small></div>
+    {isTeacher && publish==='superseded' ? <div className="wb-actions"><button type="button" className="wb-retry" onClick={saveLocalCopy}>Скачать копию</button><button type="button" className="wb-retry" onClick={askClose}>Закрыть</button></div>:isTeacher && publish==='error' ? <div className="wb-actions">{closing && <button type="button" className="wb-retry" onClick={cancelClose}>Не закрывать</button>}<button type="button" className="wb-retry" onClick={()=>publisher.current?.retry()}><RefreshCw size={14}/> Повторить</button></div>:<span className="wb-live"><Radio size={15}/> ДОСКА 1:1</span>}</footer>
+  </section>;
+}

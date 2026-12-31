@@ -1,141 +1,78 @@
-import React, { useState } from 'react';
-import {
-  BookOpen, Users, Star, Layers, PlusCircle, Sparkles,
-  LogOut, Menu, X, Crown, GraduationCap
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, BookOpen, Crown, Layers, LogOut, Menu, Plus, Sparkles, Star, Users, X } from 'lucide-react';
+
+const navGroups = [
+  { title: 'Рабочая студия', items: [
+    { id: 'library', label: 'Библиотека', icon: BookOpen },
+    { id: 'students', label: 'Ученики', icon: Users },
+  ] },
+  { title: 'Инструменты', items: [
+    { id: 'dictionary', label: 'Словарь', icon: Star },
+    { id: 'vocab', label: 'Тренажёр', icon: Layers },
+    { id: 'prompts', label: 'Запросы к ИИ', icon: Sparkles },
+  ] },
+];
+
+export function StudioMark() {
+  return <svg className="studio-mark" width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+    {/* A hand-cut paper label, not a copied brand asset. */}
+    <path d="M5 6 39 3 42 39 6 42 3 33 4 22 2 14Z" fill="#171B30"/>
+    <path d="M4 3 38 1 40 36 6 39 2 30 3 20 1 10Z" fill="#FFE147" stroke="#171B30" strokeWidth="1.25" strokeLinejoin="round"/>
+    <path d="M9 14C9 10.7 11.7 8 15 8H25C29.4 8 33 11.6 33 16V22C33 26.4 29.4 30 25 30H17L9 35V14Z" fill="#2338DB"/>
+    <path d="M16 19H26M16 14H23M16 24H21" stroke="#fff" strokeWidth="2.4" strokeLinecap="round"/>
+    <path d="m33 3 1.8 4 4.2 1.7-4.2 1.3L33 14l-1.6-4-4.4-1.4 4.4-1.7Z" fill="#FF543F" stroke="#171B30" strokeWidth=".7"/>
+  </svg>;
+}
 
 export const TeacherHeader = ({ view, setView, user, onLogout }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const isMaster = Boolean(user?.isMaster || user?.role === 'admin');
+  const trigger = useRef(null);
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const escape = e => {
+      if (e.key === 'Escape') { setMobileMenuOpen(false); trigger.current?.focus(); }
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [mobileMenuOpen]);
 
-  const handleNavigate = (targetView) => {
+  const isMaster = Boolean(user?.isMaster || user?.role === 'admin');
+  const profileName = user?.name || 'Преподаватель';
+  const handleNavigate = targetView => {
     window.history.pushState({}, '', '/teacher');
     setView(targetView);
     setMobileMenuOpen(false);
   };
 
-  const navItems = [
-    { id: 'library', label: 'Библиотека', icon: BookOpen },
-    { id: 'students', label: 'Ученики', icon: Users },
-    { id: 'dictionary', label: 'Словарь', icon: Star },
-    { id: 'vocab', label: 'Тренажёр', icon: Layers },
-    { id: 'create', label: 'Создать урок', icon: PlusCircle },
-    { id: 'prompts', label: 'Запросы к ИИ', icon: Sparkles }
-  ];
+  const brand = <button type="button" className="rail-brand" onClick={() => handleNavigate('library')} aria-label="Lesson Engine, библиотека">
+    <StudioMark/><span><strong>Lesson<span className="brand-dot">.</span><br/>Engine</strong><small>language studio</small></span>
+  </button>;
 
-  return (
-    <header className="bg-white/85 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-50">
-      <div className="max-w-6xl mx-auto px-4 h-16 flex justify-between items-center gap-4">
-        {/* BRAND */}
-        <button
-          type="button"
-          onClick={() => handleNavigate('library')}
-          className="flex items-center gap-2.5 cursor-pointer select-none text-left group"
-        >
-          <div className="w-9 h-9 bg-indigo-600 group-hover:bg-indigo-700 rounded-xl flex items-center justify-center text-white shadow-xs transition">
-            <GraduationCap className="w-5 h-5" />
-          </div>
-          <div>
-            <span className="font-extrabold text-base text-slate-900 tracking-tight block leading-tight">
-              Lesson Engine
-            </span>
-            {isMaster ? (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-600 uppercase tracking-wider">
-                <Crown className="w-3 h-3" />
-                <span>Владелец</span>
-              </span>
-            ) : (
-              <span className="text-[10px] text-slate-400 font-bold block">
-                {user?.name || 'Преподаватель'}
-              </span>
-            )}
-          </div>
-        </button>
+  const links = <>{navGroups.map(group => <section key={group.title} className="rail-group">
+    <p>{group.title}</p>
+    {group.items.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => handleNavigate(id)} className="rail-link">
+      <Icon aria-hidden="true" size={20} strokeWidth={2}/><span>{label}</span>{view === id && <span className="rail-current" aria-hidden="true"/>}
+    </button>)}
+  </section>)}</>;
 
-        {/* DESKTOP NAV */}
-        <nav className="hidden lg:flex items-center gap-1 text-xs font-bold">
-          {navItems.map(item => {
-            const Icon = item.icon;
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                className={`px-3 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
-                  active
-                    ? 'bg-indigo-50 text-indigo-700 font-extrabold'
-                    : item.id === 'create'
-                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs ml-1'
-                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+  const create = <button type="button" aria-current={view === 'create' ? 'page' : undefined} onClick={() => handleNavigate('create')} className="rail-create">
+    <Plus size={20} aria-hidden="true"/><span>Создать урок</span><ArrowUpRight size={17} aria-hidden="true"/>
+  </button>;
 
-          <div className="w-px h-5 bg-slate-200 mx-1.5" />
+  const profile = <div className="rail-profile">
+    <div><span className="rail-avatar" aria-hidden="true">{Array.from(profileName)[0]?.toUpperCase() || 'П'}</span>
+      <span className="min-w-0"><strong>{profileName}</strong><small>{isMaster ? <><Crown size={12}/> Владелец</> : 'Преподаватель'}</small></span>
+    </div>
+    <button type="button" className="rail-link rail-logout" onClick={() => { setMobileMenuOpen(false); onLogout(); }}><LogOut size={18}/><span>Выйти</span></button>
+  </div>;
 
-          <button
-            type="button"
-            onClick={onLogout}
-            className="px-2.5 py-2 text-xs text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl font-bold cursor-pointer transition flex items-center gap-1.5"
-            title="Выйти"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Выход</span>
-          </button>
-        </nav>
-
-        {/* MOBILE HAMBURGER */}
-        <button
-          type="button"
-          aria-label="Меню" aria-expanded={mobileMenuOpen}
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="lg:hidden w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer"
-        >
-          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
-      </div>
-
-      {/* MOBILE DROPDOWN */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-slate-100 bg-white px-4 py-3 space-y-1 shadow-xl animate-fade-in">
-          {navItems.map(item => {
-            const Icon = item.icon;
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                className={`w-full text-left px-3.5 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-between cursor-pointer ${
-                  active ? 'bg-indigo-50 text-indigo-700 font-extrabold' : 'text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
-                </span>
-                {active && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />}
-              </button>
-            );
-          })}
-
-          <div className="pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => { onLogout(); setMobileMenuOpen(false); }}
-              className="w-full text-left px-3.5 py-2.5 rounded-xl font-bold text-xs text-rose-600 hover:bg-rose-50 transition cursor-pointer flex items-center gap-2.5"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Выйти из кабинета</span>
-            </button>
-          </div>
-        </div>
-      )}
-    </header>
-  );
+  return <header className="teacher-chrome">
+    <div className="teacher-mobile-bar">{brand}<span className="teacher-mobile-caption">Студия преподавателя</span><button ref={trigger} type="button" aria-label={mobileMenuOpen ? 'Закрыть меню' : 'Открыть меню'} aria-controls="teacher-mobile-navigation" aria-expanded={mobileMenuOpen} className="teacher-mobile-menu" onClick={() => setMobileMenuOpen(open => !open)}>{mobileMenuOpen ? <X size={25}/> : <Menu size={25}/>}</button></div>
+    <div className="teacher-desktop-brand">{brand}</div>
+    <nav id="teacher-mobile-navigation" className="teacher-navigation" data-open={mobileMenuOpen} aria-label="Разделы преподавателя">
+      {create}
+      {links}
+      {profile}
+    </nav>
+  </header>;
 };

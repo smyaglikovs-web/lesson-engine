@@ -79,8 +79,9 @@ export function layoutWarnings(lesson) {
   for (const [i,page] of lesson.pages.entries()) {
     for (const [j,b] of page.blocks.entries()) {
       if (b.type!=='gap_fill') continue;
-      const lines=b.text.split('\n').filter(l=>l.trim());
-      if ((/\[\?\]\[\?\]/.test(b.text) || lines.some(l=>tableCells(l))) && !gapTable(lines))
+      const text=typeof b.text==='string'?b.text:'';
+      const lines=text.split('\n').filter(l=>l.trim());
+      if ((/\[\?\]\[\?\]/.test(text) || lines.some(l=>tableCells(l))) && !gapTable(lines))
         issues.push((i+1)+'.'+(j+1));
     }
   }

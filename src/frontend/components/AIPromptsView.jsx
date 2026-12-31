@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, BookOpen, Check, ClipboardCopy, MessageCircle, Sparkles } from 'lucide-react';
 
 const PROMPT_TEMPLATES = [
   {
@@ -59,42 +60,69 @@ Transcript:
   }
 ];
 
-export const AIPromptsView = () => {
-  const [copiedId, setCopiedId] = useState(null);
+const notes = [
+  { title: 'Урок из материала', description: 'Преобразуйте статью, PDF или расшифровку видео в полноценный урок из пяти страниц.', icon: BookOpen, tone: 'yellow' },
+  { title: 'Грамматика и словарь', description: 'Создайте упражнения на заданную тему и уровень CEFR, с пояснениями и тренировкой.', icon: Sparkles, tone: 'green' },
+  { title: 'Разговорная практика по видео', description: 'Используйте расшифровку видео для вопросов на понимание, лексики и обсуждения.', icon: MessageCircle, tone: 'lavender' },
+];
 
-  const handleCopy = (id, text) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+export const AIPromptsView = ({ onCreateLesson }) => {
+  const [copyState, setCopyState] = useState(null);
+  const timers = useRef(null);
+  const fields = useRef({});
+  useEffect(() => () => clearTimeout(timers.current), []);
+
+  const handleCopy = async (id, text) => {
+    clearTimeout(timers.current);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Буфер обмена недоступен');
+      await navigator.clipboard.writeText(text);
+      setCopyState({ id, status: 'copied' });
+      timers.current = setTimeout(()=>setCopyState(null),2500);
+    } catch {
+      setCopyState({ id, status: 'manual' });
+      const field = fields.current[id];
+      if (field) {
+        field.closest('details').open = true;
+        field.focus();
+        field.select();
+      }
+    }
   };
 
-  return (
-    <div className="space-y-6 max-w-4xl mx-auto">
+  return <div className="paper-section">
+    <header className="paper-page-heading">
+      <p className="library-kicker"><span aria-hidden="true"/> Инструменты / AI</p>
+      <h1>Идеи для <em>AI-уроков</em><span aria-hidden="true">.</span></h1>
+      <p>Готовые запросы для языковой модели, на основе ваших материалов.</p>
+    </header>
+    <section className="paper-ai-workflow" aria-label="Как использовать шаблоны">
       <div>
-        <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">💡 Master AI Prompt Library for Teachers</h2>
-        <p className="text-slate-500 text-sm mt-1">Copy these battle-tested prompts to generate structured CELTA-style lessons directly in ChatGPT, Claude, or Gemini.</p>
+        <span className="paper-mini-label">Сценарий работы</span>
+        <h2>От идеи до урока</h2>
       </div>
-
-      <div className="grid grid-cols-1 gap-6">
-        {PROMPT_TEMPLATES.map((item) => (
-          <div key={item.id} className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex justify-between items-center">
-              <span className="px-3 py-1 bg-indigo-50 text-indigo-700 font-extrabold text-xs rounded-full uppercase tracking-wider">{item.category}</span>
-              <button
-                onClick={() => handleCopy(item.id, item.prompt)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-semibold rounded-xl transition text-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                {copiedId === item.id ? '✓ Copied!' : '📋 Copy Prompt'}
-              </button>
-            </div>
-            <h3 className="text-lg font-bold text-slate-800">{item.title}</h3>
-            <p className="text-xs text-slate-500">{item.description}</p>
-            <pre className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-xs font-mono text-emerald-400 whitespace-pre-wrap leading-relaxed overflow-x-auto">
-              {item.prompt}
-            </pre>
+      <ol><li><b>1</b> Выберите шаблон</li><li><b>2</b> Замените поля в запросе в своей AI-модели</li><li><b>3</b> Проверьте и импортируйте JSON в конструктор</li></ol>
+      {onCreateLesson && <button className="paper-primary" onClick={onCreateLesson}>Открыть конструктор <ArrowUpRight size={17}/></button>}
+    </section>
+    <div className="paper-prompt-stack">
+      {PROMPT_TEMPLATES.map((item, index) => {
+        const { title,description,icon:Icon,tone } = notes[index];
+        const copied = copyState?.id===item.id && copyState.status==='copied';
+        const manual = copyState?.id===item.id && copyState.status==='manual';
+        return <article key={item.id} className="paper-prompt-card">
+          <div className="paper-prompt-intro">
+            <span className="paper-stamp-icon" data-tone={tone}><Icon size={24} aria-hidden="true"/></span>
+            <div className="min-w-0"><span className="paper-category">{item.category}</span><h2>{title}</h2><p>{description}</p></div>
+            <button type="button" className="paper-primary paper-copy" aria-label={'Копировать запрос: '+title} onClick={() => handleCopy(item.id,item.prompt)}>{copied ? <Check size={18}/> : <ClipboardCopy size={18}/>} {copied ? 'Скопировано' : 'Копировать'}</button>
           </div>
-        ))}
-      </div>
+          <details className="paper-prompt-details">
+            <summary>Текст запроса <span>English</span></summary>
+            <p className="paper-prompt-hint">Замените поля в квадратных скобках своими данными.</p>
+            <textarea readOnly aria-label={'Текст запроса: '+title} rows={10} value={item.prompt} ref={el => { fields.current[item.id]=el; }} spellCheck={false} />
+          </details>
+          <div className="paper-copy-status" role="status">{copied && 'Запрос в буфере обмена.'}{manual && 'Автоматическое копирование недоступно. Текст выделен — используйте Ctrl+C или ⌘C.'}</div>
+        </article>;
+      })}
     </div>
-  );
+  </div>;
 };

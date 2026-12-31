@@ -1,274 +1,266 @@
-import React, { useState, useEffect } from 'react';
-import { Star, BarChart2, Home, Radio, ArrowRight, Award, BookOpen } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Award, BookOpen, Check, ChevronRight, Clock3, Home, LibraryBig, MessagesSquare, Radio, Sparkles } from 'lucide-react';
 import { DictionaryView } from './DictionaryView.jsx';
 import { apiFetch } from '../utils/api.js';
+import './student-design.css';
 
-export const StudentDashboard = ({ onOpenLesson, onJoinRoom, onLaunchVocabTrainer }) => {
+// D1 returns UTC timestamps without an offset. Count practice on the learner's local day.
+function submissionDate(raw) {
+  if (!raw) return null;
+  const stamp = String(raw).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?)$/, '$1T$2Z');
+  const date = new Date(stamp);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function resultOf(hw) {
+  const total = Number(hw.total_questions);
+  const score = Number(hw.score);
+  return total > 0 && hw.score != null && Number.isFinite(score) && score >= 0 && score <= total
+    ? Math.round(score / total * 100) : null;
+}
+
+// A submission's title is joined from the lesson. If the lesson was deleted,
+// keep its submission visible without suggesting a replay of a missing lesson.
+const canReplay = hw => Boolean(hw?.lesson_id && hw.lesson_title);
+
+// Original paper collage: ruled notebook pages, cut-out headline, sticky note and ink doodles.
+// Decorative lettering is not a lesson or an advertisement; it is hidden from assistive technology.
+function ConversationArt() {
+  return (
+    <svg className="sd-hero-art" viewBox="0 0 300 308" aria-hidden="true" focusable="false">
+      <g transform="translate(53 23) rotate(-8 94 124)">
+        <path d="M8 3H190L187 252 174 247 164 255 149 250 137 256 124 250 114 254 98 248 84 255 71 249 57 254 43 247 30 254 14 248 5 253Z" fill="#171b30" opacity=".8" transform="translate(5 8)"/>
+        <path d="M8 3H190L187 252 174 247 164 255 149 250 137 256 124 250 114 254 98 248 84 255 71 249 57 254 43 247 30 254 14 248 5 253Z" fill="#fff9e8" stroke="#171b30" strokeWidth="2"/>
+        <g stroke="#c5cee9" strokeWidth="1.15">
+          {[27,45,63,81,99,117,135,153,171,189,207,225,243].map(y => <path key={y} d={`M13 ${y}H181`}/>)}
+        </g>
+        <path d="M35 10V245" stroke="#ff6a58" strokeWidth="1.2"/>
+        <g fill="#2338db" stroke="#b3bde0" strokeWidth=".7">
+          {[22,49,76,103,130,157,184,211,238].map(y => <circle key={y} cx="14" cy={y} r="3.2"/>)}
+        </g>
+      </g>
+      <g transform="translate(18 48) rotate(-10 116 62)">
+        <path d="M3 9 224 3 230 22 222 40 228 60 222 81 231 102 216 123 126 116 106 151 97 120 4 120 0 101 7 80 0 59 6 37Z" fill="#171b30" transform="translate(4 5)"/>
+        <path d="M3 9 224 3 230 22 222 40 228 60 222 81 231 102 216 123 126 116 106 151 97 120 4 120 0 101 7 80 0 59 6 37Z" fill="#f2cc67" stroke="#171b30" strokeWidth="2.1"/>
+        <g fill="#171b30" opacity=".68"><path d="M20 26h127v6H20Z"/><path d="M20 106h75v2H20Zm145 0h44v2h-44Z"/></g>
+        <text x="16" y="92" textLength="198" lengthAdjust="spacingAndGlyphs" fontFamily="Georgia, serif" fontSize="57" fontWeight="900" fill="#171b30">HELLO!</text>
+        <path d="M22 98Q95 91 169 99" stroke="#ed826c" strokeWidth="4" fill="none" strokeLinecap="round"/>
+        <g transform="translate(157 -7) rotate(9 28 11)">
+          <path d="M0 1 54 0 56 23 0 22Z" fill="#c2b1ee" stroke="#171b30" strokeWidth="1.5"/>
+          <path d="M12 5 10 18M25 5 23 18M38 5 36 18" stroke="#fff9e8" strokeWidth="1.4" opacity=".75"/>
+        </g>
+      </g>
+      <g transform="translate(125 163) rotate(11 74 52)">
+        <path d="M3 1 147 0 150 17 146 40 151 60 147 101 110 101 105 129 75 102 3 103 0 83 5 63 0 46Z" fill="#171b30" transform="translate(4 6)"/>
+        <path d="M3 1 147 0 150 17 146 40 151 60 147 101 110 101 105 129 75 102 3 103 0 83 5 63 0 46Z" fill="#ed826c" stroke="#171b30" strokeWidth="2.2"/>
+        <path d="M16 20 132 14 136 68 18 76Z" fill="#fff9e8" stroke="#171b30" strokeWidth="1.5"/>
+        <text x="24" y="62" fontFamily="Georgia, serif" fontSize="46" fontWeight="700" fontStyle="italic" fill="#171b30">Hi!</text>
+        <path d="M95 50q11-19 27-19M103 61q14-5 24-1M100 38q3-11 0-17" stroke="#2338db" strokeWidth="3.5" strokeLinecap="round" fill="none"/>
+        <path d="M21 88q48-8 71-2" stroke="#171b30" strokeWidth="2.5" fill="none" strokeLinecap="round"/>
+      </g>
+      <g transform="translate(13 193) rotate(-14 42 39)">
+        <path d="M0 1H80L78 80 69 75 62 81 52 77 44 82 32 76 22 80 13 76 2 82Z" fill="#171b30" transform="translate(4 5)"/>
+        <path d="M0 1H80L78 80 69 75 62 81 52 77 44 82 32 76 22 80 13 76 2 82Z" fill="#a9c5a5" stroke="#171b30" strokeWidth="2"/>
+        <text x="13" y="49" fontFamily="Georgia,serif" fontSize="40" fontWeight="700" fill="#171b30">Aa</text>
+        <path d="M11 56q27-5 55 0M49 63l16 8m-11 0 12 0-4-10" stroke="#171b30" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+      </g>
+      <g stroke="#fff9e8" fill="none" strokeWidth="3.2" strokeLinecap="round">
+        <path d="M265 31v18m-9-9h18M10 151l3 11m-7-5 12-1M260 151l15-11m-13-4 4 17"/>
+      </g>
+      <path d="m257 45 4 15 14 4-14 4-4 15-4-15-14-4 14-4Z" fill="#c2b1ee" stroke="#171b30" strokeWidth="1.7" transform="translate(26 -5) scale(.8)"/>
+    </svg>
+  );
+}
+
+function PracticeWeek({ history }) {
+  const submittedDays = new Set(history.map(h => submissionDate(h.created_at)?.toDateString()).filter(Boolean));
+  const today = new Date();
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() + i - 6);
+    return { date, active: submittedDays.has(date.toDateString()) };
+  });
+  const count = days.filter(d => d.active).length;
+  return (
+    <section className="sd-week" aria-labelledby="practice-title">
+      <div className="sd-week-header">
+        <div><p className="sd-kicker">Последние 7 дней</p><h2 id="practice-title">Ритм практики</h2></div>
+        <div className="sd-week-number"><strong>{count}</strong><span> / 7</span></div>
+      </div>
+      <ol className="sd-practice-days">
+        {days.map(({ date, active }, i) => <li key={date.toDateString()} data-active={active} data-today={i === 6}>
+          <span className="sr-only">{date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}: {active ? 'есть работа' : 'нет работ'}{i === 6 ? ', сегодня' : ''}</span>
+          <span aria-hidden="true">{date.toLocaleDateString('ru-RU', { weekday: 'short' })}</span>
+          <div aria-hidden="true">{active ? <Check size={18} strokeWidth={3}/> : date.getDate()}</div>
+        </li>)}
+      </ol>
+      <p className="sd-week-note">{count > 0 ? 'Отмечены дни, в которые ты сдал задание.' : 'Сдай задание, и появится первая отметка.'}</p>
+    </section>
+  );
+}
+
+function Metric({ color, icon: Icon, label, value, note }) {
+  return (
+    <article className={'sd-metric sd-metric--' + color}>
+      <div className="sd-metric-top"><span>{label}</span><Icon size={22} aria-hidden="true"/></div>
+      <strong className={typeof value === 'string' && value.length > 6 ? 'sd-metric-text' : ''}>{value}</strong>
+      <p>{note}</p>
+    </article>
+  );
+}
+
+function Submission({ hw, onOpenLesson, index }) {
+  const date = submissionDate(hw.created_at);
+  const pct = resultOf(hw);
+  return (
+    <article className="sd-submission">
+      <div className={'sd-work-mark sd-work-mark--' + (index % 3)} aria-hidden="true"><BookOpen size={22}/></div>
+      <div className="sd-submission-main">
+        <div className="sd-submission-meta">
+          {hw.lesson_level && <span className="sd-level">{hw.lesson_level}</span>}
+          {date && <time dateTime={date.toISOString()}> {date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })}</time>}
+        </div>
+        <h3>{hw.lesson_title || 'Урок'}</h3>
+        {pct !== null
+          ? <div className="sd-work-result"><div className="sd-result-track" aria-hidden="true"><span style={{ width: pct + '%' }}/></div><strong>{hw.score} / {hw.total_questions} · {pct}%</strong></div>
+          : <p className="sd-work-pending"><Clock3 size={15} aria-hidden="true"/> На проверке</p>}
+        {canReplay(hw) && <button type="button" className="sd-repeat" onClick={() => onOpenLesson(hw.lesson_id)}>Повторить урок <ArrowUpRight size={16} aria-hidden="true"/></button>}
+      </div>
+    </article>
+  );
+}
+
+export const StudentDashboard = ({ user, onOpenLesson, onJoinRoom, onLaunchVocabTrainer }) => {
   const [tab, setTab] = useState('dashboard');
   const [roomCodeInput, setRoomCodeInput] = useState('');
-  const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [studentName, setStudentName] = useState('');
+  const [historyState, setHistoryState] = useState({ owner: null, status: 'loading', rows: [] });
+  const [attempt, setAttempt] = useState(0);
+  const studentName = user?.name || 'Ученик';
+  const studentId = user?.id;
+  // Even between a render and its effect, a different user's history must not be visible.
+  const historyVisible = historyState.owner === studentId;
+  const history = historyVisible ? historyState.rows : [];
+  const loading = !historyVisible || historyState.status === 'loading';
+  const loadError = historyVisible && historyState.status === 'error';
 
   useEffect(() => {
-    const sName = localStorage.getItem('ls_student_name') || 'Ученик';
-    setStudentName(sName);
+    let current = true;
+    setHistoryState({ owner: studentId, status: 'loading', rows: [] });
+    apiFetch('/api/student/history')
+      .then(data => {
+        if (!Array.isArray(data)) throw new Error('Invalid history response');
+        if (current) setHistoryState({ owner: studentId, status: 'ready', rows: data });
+      })
+      .catch(() => { if (current) setHistoryState({ owner: studentId, status: 'error', rows: [] }); });
+    return () => { current = false; };
+  }, [studentId, attempt]);
 
-    const loadData = async () => {
-      setLoading(true);
-      try {
-        const histData = await apiFetch(`/api/student/history?studentName=${encodeURIComponent(sName)}`);
-        setHistory(Array.isArray(histData) ? histData : []);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadData();
-  }, []);
-
-  const handleJoinByCode = (e) => {
+  const handleJoinByCode = e => {
     e.preventDefault();
-    if (!roomCodeInput.trim()) return;
-
     let cleanId = roomCodeInput.trim();
+    if (!cleanId) return;
     if (cleanId.includes('room=')) {
-      try {
-        const urlObj = new URL(cleanId.startsWith('http') ? cleanId : `https://${cleanId}`);
-        cleanId = urlObj.searchParams.get('room') || cleanId;
-      } catch {}
+      try { cleanId = new URL(cleanId, window.location.origin).searchParams.get('room') || cleanId; } catch {}
     }
-
-    if (onJoinRoom) onJoinRoom(cleanId);
+    onJoinRoom?.(cleanId);
   };
 
-  const graded = history.filter(h => h.total_questions > 0);
-  const avgScore = graded.length
-    ? Math.round(graded.reduce((acc, h) => acc + h.score / h.total_questions * 100, 0) / graded.length)
-    : null;
-
+  const graded = history.filter(h => resultOf(h) !== null);
+  const avg = graded.length ? Math.round(graded.reduce((acc,h) => acc + Number(h.score) / Number(h.total_questions) * 100, 0) / graded.length) : null;
+  const latest = history.find(canReplay);
+  const tabs = [
+    { id: 'dashboard', label: 'Обзор', icon: Home },
+    { id: 'history', label: 'Мои работы', icon: BookOpen },
+    { id: 'dictionary', label: 'Словарь', icon: LibraryBig },
+  ];
   return (
-    <div className="space-y-6 max-w-5xl mx-auto w-full min-w-0">
-      {/* BENTO HERO + JOIN CLASS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="md:col-span-2 bg-slate-900 rounded-3xl p-6 sm:p-7 text-white shadow-soft flex flex-col justify-between space-y-5 relative overflow-hidden">
-          <div className="absolute -right-12 -top-12 w-48 h-48 rounded-full bg-indigo-600/30 blur-2xl pointer-events-none" />
-          <div className="relative space-y-1.5">
-            <span className="inline-flex items-center gap-1.5 text-[10px] uppercase font-extrabold tracking-wider bg-white/10 text-indigo-200 px-3 py-1 rounded-full">
-              Личный кабинет
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight pt-1">
-              С возвращением, {studentName}!
-            </h1>
-            <p className="text-slate-300 text-xs sm:text-sm max-w-md">
-              Здесь хранятся ваши выполненные задания, оценки и персональный словарь слов.
-            </p>
-          </div>
-
-          <div className="flex gap-2 flex-wrap relative">
-            <button
-              type="button"
-              onClick={() => setTab('dictionary')}
-              className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <Star className="w-3.5 h-3.5 text-amber-400" />
-              <span>Мой словарь</span>
+    <div className="sd-dashboard">
+      <div className="sd-top">
+        <p className="sd-page-label"><span aria-hidden="true"/> Моё учебное пространство</p>
+        <div role="group" aria-label="Раздел кабинета" className="sd-tabs">
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>
+              <Icon size={17} aria-hidden="true"/><span>{label}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setTab('history')}
-              className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <BarChart2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Мои задания ({history.length})</span>
-            </button>
-          </div>
+          ))}
         </div>
+      </div>
 
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-2xs flex flex-col justify-between space-y-3">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Radio className="w-4 h-4 text-emerald-600" />
-              <h3 className="font-extrabold text-slate-900 text-sm">Войти в онлайн-класс</h3>
-            </div>
-            <p className="text-slate-500 text-xs leading-relaxed">
-              Вставьте код комнаты или ссылку от преподавателя:
-            </p>
-          </div>
-
-          <form onSubmit={handleJoinByCode} className="space-y-2">
-            <input
-              type="text"
-              value={roomCodeInput}
-              onChange={e => setRoomCodeInput(e.target.value)}
-              placeholder="Код или ссылка комнаты..."
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none transition"
-            />
-            <button
-              type="submit"
-              disabled={!roomCodeInput.trim()}
-              className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-2xs transition disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5"
-            >
-              <span>Присоединиться</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+      {tab === 'dashboard' && <div className="sd-bento-top">
+        <section className="sd-hero" aria-labelledby="sd-welcome">
+          <div className="sd-hero-copy">
+            <p className="sd-hero-label"><Sparkles size={16} aria-hidden="true"/> Каждый день — новый разговор</p>
+            <h1 id="sd-welcome">Твой язык.<br/><span className="sd-hero-underlined">Твой темп.</span></h1>
+            <p className="sd-hero-greeting">Привет, <strong>{studentName}</strong>!</p>
+            <p className="sd-hero-description">Повторяй уроки, практикуй слова и говори увереннее.</p>
+            <button type="button" className="sd-hero-action" onClick={() => latest ? onOpenLesson(latest.lesson_id) : setTab('dictionary')}>
+              {latest ? 'Повторить последний урок' : 'Тренировать слова'} <ArrowRight size={19} aria-hidden="true"/>
             </button>
+            {latest && <p className="sd-hero-recent" title={latest.lesson_title}>Продолжить: {latest.lesson_title}</p>}
+          </div>
+          <ConversationArt/>
+        </section>
+
+        <section className="sd-join" aria-labelledby="join-heading">
+          <div className="sd-join-top">
+            <span className="sd-live-label"><Radio size={16} aria-hidden="true"/> Занятие 1 на 1</span>
+            <span className="sd-join-symbol" aria-hidden="true"><MessagesSquare size={28} strokeWidth={1.8}/></span>
+          </div>
+          <h2 id="join-heading">Войти <br/>в класс</h2>
+          <p>Получил приглашение от преподавателя? Время встретиться.</p>
+          <form onSubmit={handleJoinByCode}>
+            <label htmlFor="student-room-code">Код или ссылка от учителя</label>
+            <input id="student-room-code" type="text" value={roomCodeInput}
+              onChange={e => setRoomCodeInput(e.target.value)} placeholder="Вставь приглашение"
+              autoCapitalize="none" spellCheck={false} autoComplete="off"/>
+            <button type="submit" className="sd-join-action" disabled={!roomCodeInput.trim()}>Присоединиться <ArrowRight size={18} aria-hidden="true"/></button>
           </form>
-        </div>
-      </div>
+        </section>
+      </div>}
 
-      {/* SEGMENTED TABS */}
-      <div className="inline-flex gap-1 p-1 bg-white border border-slate-200 rounded-2xl shadow-2xs">
-        {[
-          { id: 'dashboard', label: 'Главная', icon: Home },
-          { id: 'history', label: `Задания (${history.length})`, icon: BarChart2 },
-          { id: 'dictionary', label: 'Словарь', icon: Star }
-        ].map(t => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                active ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {tab === 'dashboard' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Сдано домашних заданий</span>
-                <p className="text-3xl font-extrabold text-slate-900 mt-0.5">{history.length}</p>
-              </div>
-              <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                <BookOpen className="w-5 h-5" />
-              </div>
-            </div>
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Средний балл</span>
-                <p className="text-3xl font-extrabold text-emerald-600 mt-0.5">{avgScore == null ? "—" : avgScore + "%"}</p>
-              </div>
-              <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <Award className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <h3 className="text-base font-extrabold text-slate-900">Недавние задания</h3>
-              {history.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTab('history')}
-                  className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer flex items-center gap-1"
-                >
-                  <span>Все работы</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {loading ? (
-              <div className="text-center py-8 text-slate-400 font-bold text-xs">Загрузка...</div>
-            ) : history.length === 0 ? (
-              <div className="bg-white p-10 rounded-3xl border border-slate-200 text-center text-xs text-slate-400 font-medium space-y-1.5">
-                <BookOpen className="w-7 h-7 text-slate-300 mx-auto" />
-                <p className="font-bold text-slate-700 text-sm">У вас пока нет сданных заданий</p>
-                <p>Выполните домашнее задание или пройдите урок с учителем, и результаты появятся здесь.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {history.slice(0, 4).map((hw) => {
-                  const total = hw.total_questions || 1;
-                  const pct = Math.round((hw.score / total) * 100);
-                  return (
-                    <div key={hw.id} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex justify-between items-center gap-3">
-                      <div>
-                        <span className="text-[10px] font-extrabold uppercase bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md">
-                          {hw.lesson_level || 'B1'}
-                        </span>
-                        <h4 className="font-extrabold text-slate-900 text-sm mt-1">{hw.lesson_title || 'Урок'}</h4>
-                        <p className="text-slate-400 text-[11px] mt-0.5">{new Date(hw.created_at).toLocaleDateString()}</p>
-                      </div>
-                      <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold shrink-0 ${
-                        pct >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}>
-                        {hw.total_questions ? <>{hw.score} / {total} ({pct}%)</> : "На проверке"}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {tab === 'history' && (
-        <div className="space-y-4">
-          <h3 className="text-lg font-extrabold text-slate-900">Ваши сданные работы и пройденные уроки</h3>
-          {history.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-xs text-slate-400">
-              У вас пока нет выполненных заданий.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {history.map((hw) => {
-                const total = hw.total_questions || 1;
-                const pct = Math.round((hw.score / total) * 100);
-                return (
-                  <div key={hw.id} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="text-[10px] font-extrabold uppercase bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md">
-                          {hw.lesson_level || 'B1'}
-                        </span>
-                        <h4 className="font-extrabold text-slate-900 text-base mt-1.5">
-                          {hw.lesson_title || 'Урок'}
-                        </h4>
-                        <p className="text-slate-400 text-[11px] mt-0.5">
-                          Сдано: {new Date(hw.created_at).toLocaleDateString()}
-                        </p>
-                      </div>
-                      <span className={`px-3 py-1 rounded-full text-xs font-extrabold shrink-0 ${
-                        pct >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}>
-                        {hw.total_questions ? <>{hw.score} / {total} pts ({pct}%)</> : "На проверке"}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenLesson(hw.lesson_id)}
-                      className="w-full py-2.5 bg-slate-50 hover:bg-indigo-50 text-indigo-700 font-bold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <span>Повторить урок</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'dictionary' && (
-        <DictionaryView onLaunchTrainer={onLaunchVocabTrainer} />
-      )}
+      {tab === 'dictionary'
+        ? <section className="sd-dictionary"><DictionaryView onLaunchTrainer={onLaunchVocabTrainer}/></section> :
+        <>
+          {loading ? <div role="status" className="sd-notice">Загрузка твоих работ…</div> :
+           loadError ? <div role="alert" className="sd-notice sd-notice--error">
+             <strong>Не удалось загрузить твои работы.</strong>
+             <button type="button" onClick={() => setAttempt(n => n + 1)}>Повторить попытку <ArrowRight size={16}/></button>
+           </div> :
+           <>
+             {tab === 'dashboard' && <div className="sd-bento-progress">
+               <PracticeWeek history={history}/>
+               <Metric color="lime" icon={BookOpen} label="Работ в истории"
+                 value={history.length} note={history.length === 100 ? 'Последние 100 работ' : 'Сданные задания'}/>
+               <Metric color="lavender" icon={Award} label="Средний результат"
+                 value={avg === null ? 'Пока нет оценок' : avg + '%'}
+                 note={graded.length ? 'Работ с баллами: ' + graded.length : 'Появится после проверки'}/>
+             </div>}
+             <section className="sd-activity" aria-labelledby="sd-activity-title">
+               <div className="sd-section-heading">
+                 <div><p className="sd-kicker">Твой маршрут</p><h2 id="sd-activity-title">{tab === 'history' ? 'Все сданные работы' : 'Недавние работы'}</h2></div>
+                 {tab === 'dashboard' && history.length > 0 &&
+                   <button type="button" className="sd-text-action" onClick={() => setTab('history')}>Все работы <ChevronRight size={18} aria-hidden="true"/></button>}
+                 {tab === 'history' && <span className="sd-small-chip">{history.length} в истории</span>}
+               </div>
+               {history.length ? <div className="sd-work-grid">
+                 {(tab === 'history' ? history : history.slice(0, 4)).map((hw, index) =>
+                   <Submission key={hw.id} hw={hw} onOpenLesson={onOpenLesson} index={index}/>)}
+               </div> : <div className="sd-empty">
+                 <div className="sd-empty-mark" aria-hidden="true"><BookOpen size={30}/><Sparkles size={21}/></div>
+                 <div><h3>Здесь появится первая работа</h3><p>После сдачи задания ты увидишь результат и сможешь повторить урок.</p></div>
+                 {tab === 'history' && <button className="sd-text-action" type="button" onClick={() => setTab('dashboard')}>К обзору <ArrowRight size={16}/></button>}
+               </div>}
+             </section>
+           </>}
+           {tab === 'dashboard' && <section className="sd-word-card" aria-labelledby="sd-word-title">
+             <div className="sd-word-art" aria-hidden="true">
+               <span className="sd-word-card-back"/><span className="sd-word-card-front">Aa<ArrowDownRight size={20}/></span>
+             </div>
+             <div><p className="sd-kicker">Самостоятельная практика</p><h2 id="sd-word-title">Слова, которые остаются с тобой</h2>
+               <p>Открой личный словарь, повтори карточки и запусти тренажёр.</p></div>
+             <button type="button" className="sd-secondary-action" onClick={() => setTab('dictionary')}>Открыть словарь <ArrowRight size={18}/></button>
+           </section>}
+        </>}
     </div>
   );
 };

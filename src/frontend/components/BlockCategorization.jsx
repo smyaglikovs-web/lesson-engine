@@ -9,9 +9,17 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
   const submitted = Boolean(value?.submitted);
   const [selectedItemId, setSelectedItemId] = useState(null);
 
-  const handleAssignCategory = (catIdx) => {
-    if (submitted || !selectedItemId || !onChange) return;
-    onChange({ placements: { ...placements, [selectedItemId]: catIdx }, submitted: false });
+  const [dragItemId, setDragItemId] = useState(null);
+  const [hoverFolder, setHoverFolder] = useState(null);
+  const beginDrag = (e,it) => {
+    e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(it.text));
+    setDragItemId(it.id);
+  };
+  const endDrag = () => { setDragItemId(null);setHoverFolder(null); };
+
+  const handleAssignCategory = (catIdx,itemId=selectedItemId) => {
+    if (submitted || itemId == null || !items.some(it=>it.id===itemId) || !onChange) return;
+    onChange({ placements: { ...placements, [itemId]: catIdx }, submitted: false });
     setSelectedItemId(null);
   };
 
@@ -40,9 +48,9 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
   });
 
   return (
-    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
+    <div className="pe-task pe-sort bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
       <div className="space-y-1.5">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+        <span className="pe-kicker inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
           <FolderKanban className="w-3 h-3" />
           <span>Categorization</span>
         </span>
@@ -51,7 +59,8 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
         </h4>
       </div>
 
-      <div className="flex flex-wrap gap-2 p-3.5 bg-slate-50 rounded-xl border border-slate-200/90 min-h-14 items-center">
+      <p className="pe-hint">Перетащите слово в папку или нажмите сначала слово, затем название папки.</p>
+      <div className="pe-banktray flex flex-wrap gap-2 p-3.5 bg-slate-50 rounded-xl border border-slate-200/90 min-h-14 items-center">
         {items.filter(it => placements[it.id] === undefined).length === 0 ? (
           <span className="text-slate-400 text-xs italic">Все слова распределены!</span>
         ) : (
@@ -63,6 +72,8 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
                 key={it.id}
                 type="button"
                 disabled={submitted}
+                draggable={!submitted} onDragStart={e=>beginDrag(e,it)} onDragEnd={endDrag}
+                data-pe-chip="pool" aria-pressed={isSelected}
                 onClick={() => setSelectedItemId(isSelected ? null : it.id)}
                 className={`px-3.5 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer ${
                   isSelected
@@ -81,19 +92,23 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
         {categories.map((catName, catIdx) => (
           <div
             key={catIdx}
-            onClick={() => handleAssignCategory(catIdx)}
+            data-pe-folder="" data-active={hoverFolder===catIdx}
+            onDragOver={e=>{if(dragItemId!=null&&!submitted){e.preventDefault();e.dataTransfer.dropEffect='move';setHoverFolder(catIdx);}}}
+            onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setHoverFolder(null);}}
+            onDrop={e=>{e.preventDefault();if(dragItemId!=null)handleAssignCategory(catIdx,dragItemId);endDrag();}}
             className={`p-4 rounded-xl border-2 transition min-h-36 flex flex-col justify-between ${
-              selectedItemId && !submitted
+              selectedItemId != null && !submitted
                 ? 'border-indigo-400 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer'
                 : 'border-slate-200 bg-slate-50/40'
             }`}
           >
-            <div className="font-bold text-slate-800 text-xs sm:text-sm mb-3 flex justify-between items-center">
+            <button type="button" className="pe-folder-cover" aria-label={'Поместить в папку: '+catName} onClick={()=>handleAssignCategory(catIdx)} disabled={submitted || selectedItemId == null} />
+            <div className="pe-folder-heading font-bold text-slate-800 text-xs sm:text-sm mb-3 flex justify-between items-center">
               <span className="flex items-center gap-1.5">
                 <FolderOpen className="w-4 h-4 text-indigo-600" />
                 <span>{catName}</span>
               </span>
-              {selectedItemId && !submitted && (
+              {selectedItemId != null && !submitted && (
                 <span className="text-[10px] bg-indigo-600 text-white px-2.5 py-0.5 rounded-full font-bold">
                   Поместить
                 </span>
@@ -113,14 +128,17 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
                 }
 
                 return (
-                  <span
+                  <button type="button"
+                    draggable={!submitted} onDragStart={e=>beginDrag(e,it)} onDragEnd={endDrag}
+                    disabled={submitted} data-pe-chip="filed" data-result={submitted ? (isItemCorrect ? 'correct' : 'wrong') : undefined}
+                    aria-label={submitted ? it.text + (isItemCorrect ? ' — верно' : ' — неверно') : 'Вернуть слово: '+it.text}
                     key={it.id}
                     onClick={e => { e.stopPropagation(); handleRemoveFromCategory(it.id); }}
                     className={tagStyle}
                   >
                     <span>{it.text}</span>
-                    {!submitted && <X className="w-3 h-3 text-slate-400" />}
-                  </span>
+                    {!submitted ? <X className="w-3 h-3 text-slate-400" /> : <span aria-hidden="true">{isItemCorrect ? '✓' : '×'}</span>}
+                  </button>
                 );
               })}
             </div>
@@ -133,7 +151,7 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
           <button
             type="button"
             disabled={!isComplete}
-            onClick={handleSubmit}
+            onClick={handleSubmit} data-pe-action="primary"
             className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl disabled:opacity-40 transition cursor-pointer text-xs shadow-xs inline-flex items-center gap-1.5"
           >
             <CheckCircle2 className="w-4 h-4" />
@@ -141,18 +159,18 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
           </button>
           <button
             type="button"
-            onClick={handleReset}
+            onClick={handleReset} data-pe-action="reset"
             className="px-4 py-2.5 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
           >
             Reset
           </button>
         </div>
       ) : (
-        <div className="flex justify-between items-center p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
+        <div role="status" className="pe-feedback flex justify-between items-center p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
           <span>Result: <strong className="text-indigo-600">{correctCount} of {items.length}</strong></span>
           <button
             type="button"
-            onClick={handleReset}
+            onClick={handleReset} data-pe-action="reset"
             className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />

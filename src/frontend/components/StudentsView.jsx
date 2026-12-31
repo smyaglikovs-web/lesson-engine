@@ -1,129 +1,100 @@
-import React, { useState, useEffect } from 'react';
-import { StudentRowSkeleton } from './ui/Skeleton.jsx';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, BookOpenCheck, GraduationCap, Search, Users } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
-import { useFeedback } from './ui/FeedbackProvider.jsx';
+
+const count = n => Number(n) || 0;
+const dateNumber = value => {
+  const raw = String(value || '').replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?)$/, '$1T$2Z');
+  return new Date(raw).getTime() || 0;
+};
+const dateLabel = value => {
+  const date = dateNumber(value);
+  return date ? new Date(date).toLocaleDateString('ru-RU', {day:'2-digit', month:'short', year:'numeric'}) : '—';
+};
 
 export const StudentsView = () => {
-  const { toast } = useFeedback();
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('recent');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    let current = true;
     setLoading(true);
+    setError('');
     apiFetch('/api/students')
-      .then(data => setStudents(Array.isArray(data) ? data : []))
-      .catch(e => toast.error(e.message || 'Не удалось загрузить список учеников'))
-      .finally(() => setLoading(false));
-  }, [toast]);
+      .then(data => {
+        if (!Array.isArray(data)) throw new Error('Сервер вернул неверный формат списка.');
+        if (current) setStudents(data);
+      })
+      .catch(e => { if (current) setError(e.message || 'Не удалось загрузить список учеников'); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [attempt]);
 
-  const filtered = students.filter(s =>
-    !search || s.name.toLowerCase().includes(search.toLowerCase().trim())
-  );
-
-  const totalCompletedHw = students.reduce((acc, s) => acc + s.totalSubmissions, 0);
-  const overallAvg = students.length > 0
-    ? Math.round(students.reduce((acc, s) => acc + s.accuracyPercentage, 0) / students.length)
-    : 0;
+  const filtered = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    const found = students.filter(s => !query || String(s.name || '').toLocaleLowerCase().includes(query));
+    return found.sort((a,b) => sortBy === 'name'
+      ? String(a.name || '').localeCompare(String(b.name || ''),'ru')
+      : sortBy === 'accuracy' ? count(b.accuracyPercentage) - count(a.accuracyPercentage)
+      : sortBy === 'works' ? count(b.totalSubmissions) - count(a.totalSubmissions)
+      : dateNumber(b.lastActive) - dateNumber(a.lastActive));
+  }, [students,search,sortBy]);
+  const totalCompletedHw = students.reduce((acc,s) => acc + count(s.totalSubmissions),0);
+  const overallAvg = students.length ? Math.round(students.reduce((acc,s)=>acc+count(s.accuracyPercentage),0)/students.length) : null;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Ученики и Прогресс</h1>
-        <p className="text-slate-500 text-xs mt-1">Центральный мониторинг успеваемости и выполненных домашних заданий</p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-1">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Всего учеников</span>
-          <p className="text-3xl font-extrabold text-slate-900">{students.length}</p>
-        </div>
-        <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-1">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Сдано заданий ДЗ</span>
-          <p className="text-3xl font-extrabold text-indigo-600">{totalCompletedHw}</p>
-        </div>
-        <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-1">
-          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Средняя точность класса</span>
-          <p className="text-3xl font-extrabold text-emerald-600">{overallAvg}%</p>
-        </div>
-      </div>
-
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-2">
-        <span className="text-slate-400 pl-2">🔍</span>
-        <input
-          type="text"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Поиск по имени ученика..."
-          className="w-full text-xs font-medium text-slate-800 outline-none bg-transparent"
-        />
-      </div>
-
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-        {loading ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-100 text-[11px] font-extrabold text-slate-500 uppercase">
-                  <th className="p-4 pl-6">Ученик</th>
-                  <th className="p-4">Сдано работ</th>
-                  <th className="p-4">Баллы</th>
-                  <th className="p-4">Точность</th>
-                  <th className="p-4 pr-6">Дата</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                <StudentRowSkeleton />
-                <StudentRowSkeleton />
-                <StudentRowSkeleton />
-              </tbody>
-            </table>
+    <div className="paper-section">
+      <header className="paper-page-heading">
+        <p className="library-kicker"><span aria-hidden="true"/> Рабочая студия / Ученики</p>
+        <h1>Ученики и <em>прогресс</em><span aria-hidden="true">.</span></h1>
+        <p>Посмотрите сданные работы, баллы и последнюю активность учеников.</p>
+      </header>
+      {!error && <div className="paper-stats" aria-busy={loading}>
+        {[
+          {label:'Учеников с работами',value:students.length,icon:Users,tone:'lavender'},
+          {label:'Сдано работ',value:totalCompletedHw,icon:BookOpenCheck,tone:'green'},
+          {label:'Средняя точность',value:overallAvg === null ? '—' : overallAvg+'%',icon:Award,tone:'yellow'},
+        ].map(({label,value,icon:Icon,tone}) => <div key={label} className="paper-stat-note" data-tone={tone}>
+          <div className="paper-stamp-icon" aria-hidden="true"><Icon size={22}/></div>
+          <strong>{loading ? '…' : value}</strong>
+          <p>{label}</p>
+        </div>)}
+      </div>}
+      <section className="paper-list-sheet" aria-labelledby="student-list-heading">
+        <div className="paper-list-top">
+          <h2 id="student-list-heading">Журнал работ</h2>
+          <div className="paper-list-filters">
+            <label className="library-search"><Search size={18}/><input aria-label="Поиск по имени ученика" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Имя ученика" className="w-full min-w-0 bg-transparent outline-none py-3 text-sm"/></label>
+            <select className="paper-control" aria-label="Сортировка учеников" value={sortBy} onChange={e=>setSortBy(e.target.value)}>
+              <option value="recent">Последняя активность</option>
+              <option value="name">По имени</option>
+              <option value="accuracy">По точности</option>
+              <option value="works">По числу работ</option>
+            </select>
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 space-y-2">
-            <span className="text-3xl block">🧑‍🎓</span>
-            <p className="font-bold">Ученики пока не отправляли выполненные задания.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-100 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
-                  <th className="p-4 pl-6">Ученик</th>
-                  <th className="p-4">Сдано работ</th>
-                  <th className="p-4">Баллы</th>
-                  <th className="p-4">Средняя точность</th>
-                  <th className="p-4 pr-6">Последняя активность</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs font-medium text-slate-800">
-                {filtered.map((s, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/80 transition">
-                    <td className="p-4 pl-6 font-extrabold text-slate-900 flex items-center gap-2.5">
-                      <span className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-xs">
-                        {s.name.charAt(0).toUpperCase()}
-                      </span>
-                      <span>{s.name}</span>
-                    </td>
-                    <td className="p-4">{s.totalSubmissions} работ</td>
-                    <td className="p-4">{s.earnedPoints} / {s.possiblePoints} pts</td>
-                    <td className="p-4">
-                      <span className={`px-2.5 py-1 rounded-full font-extrabold text-[11px] ${
-                        s.accuracyPercentage >= 80
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {s.accuracyPercentage}%
-                      </span>
-                    </td>
-                    <td className="p-4 pr-6 text-slate-400">{new Date(s.lastActive).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+          {!loading && !error && <p className="paper-result-count" role="status">Найдено {filtered.length} из {students.length}</p>}
+        </div>
+        {loading ? <p className="paper-message" role="status">Загружаем журнал работ…</p> :
+          error ? <div className="paper-message paper-error" role="alert"><p>Не удалось загрузить список учеников. {error}</p><button className="paper-primary" onClick={()=>setAttempt(n=>n+1)}>Попробовать ещё раз</button></div> :
+          !filtered.length ? <div className="paper-message"><GraduationCap size={30} aria-hidden="true"/><h3>{students.length ? 'Никого не найдено' : 'Здесь появятся первые работы'}</h3><p>{students.length ? 'Попробуйте другое имя.' : 'После сдачи учеником задания его результаты появятся в журнале.'}</p>{students.length>0&&<button className="paper-primary" onClick={()=>setSearch('')}>Сбросить поиск</button>}</div> :
+          <table className="paper-student-table" role="table">
+            <thead role="rowgroup"><tr role="row"><th scope="col">Ученик</th><th scope="col">Работы</th><th scope="col">Баллы</th><th scope="col">Точность</th><th scope="col">Активность</th></tr></thead>
+            <tbody role="rowgroup">{filtered.map((s, idx)=>{
+              const accuracy = count(s.accuracyPercentage);
+              return <tr key={String(s.name)+'-'+String(s.lastActive)+'-'+idx} role="row">
+                <td role="cell" className="paper-student-identity"><span className="paper-avatar" aria-hidden="true">{Array.from(s.name||'?')[0]?.toUpperCase()}</span><strong>{s.name || 'Ученик'}</strong></td>
+                <td role="cell" data-label="Работы">{count(s.totalSubmissions)}</td>
+                <td role="cell" data-label="Баллы" className="tabular-nums">{count(s.earnedPoints)} / {count(s.possiblePoints)}</td>
+                <td role="cell" data-label="Точность"><span className="paper-score" data-good={accuracy>=80}>{accuracy}%</span></td>
+                <td role="cell" data-label="Активность" className="paper-date">{dateLabel(s.lastActive)}</td>
+              </tr>;
+            })}</tbody>
+          </table>}
+      </section>
     </div>
   );
 };

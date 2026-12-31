@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ArrowLeft, ArrowRight, Plus, GripVertical, X } from 'lucide-react';
 
 export const BuilderPagesBar = ({
   pages = [],
@@ -40,13 +41,11 @@ export const BuilderPagesBar = ({
   };
 
   return (
-    <div className="bg-white p-2.5 rounded-2xl border border-slate-200/90 shadow-xs flex items-center justify-between gap-2 overflow-x-auto w-full min-w-0 select-none">
+    <div className="studio-pages">
+      <div className="studio-pages-label"><span className="studio-kicker">Маршрут урока</span><strong>Страница {activePageIndex + 1} из {pages.length}</strong></div>
       
       {/* HORIZONTAL DRAGGABLE TABS STRIP */}
-      <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
-        <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider px-2 shrink-0 hidden sm:inline">
-          Страницы:
-        </span>
+      <div className="studio-page-track">
 
         {pages.map((p, idx) => {
           const isActive = activePageIndex === idx;
@@ -63,7 +62,7 @@ export const BuilderPagesBar = ({
                 onDragOver={(e) => { e.preventDefault(); setDragOverPageIdx(idx); }}
                 onDragLeave={() => { if (dragOverPageIdx === idx) setDragOverPageIdx(null); }}
                 onDrop={(e) => handleDrop(e, idx)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 text-white shadow-xs shrink-0 transition-all ${
+                className={`studio-page studio-page-active ${
                   isDragging ? 'opacity-40 scale-95' : ''
                 } ${isDragOver ? 'ring-2 ring-indigo-400 ring-offset-2 scale-102' : ''}`}
               >
@@ -71,11 +70,10 @@ export const BuilderPagesBar = ({
                 <span
                   onMouseDown={() => setDragActiveHandle(true)}
                   onMouseUp={() => setDragActiveHandle(false)}
-                  className="cursor-grab active:cursor-grabbing text-indigo-200 hover:text-white font-extrabold text-[11px] flex items-center gap-0.5 select-none"
+                  className="studio-page-handle"
                   title="Потяните для изменения порядка страниц"
                 >
-                  <span>#{idx + 1}</span>
-                  <span className="text-[10px] opacity-70">⠿</span>
+                  <span>{String(idx + 1).padStart(2,'0')}</span><GripVertical size={17} aria-hidden="true"/>
                 </span>
 
                 {/* INLINE TITLE INPUT */}
@@ -84,7 +82,7 @@ export const BuilderPagesBar = ({
                   value={p.title || ''}
                   onChange={(e) => onUpdatePageTitle(e.target.value)}
                   placeholder={`Часть ${idx + 1}...`}
-                  className="bg-transparent text-white font-extrabold text-xs outline-none border-b border-indigo-400/80 focus:border-white px-1 py-0.5 min-w-[110px] max-w-[180px] transition"
+                  className="studio-page-title-input" aria-label="Название текущей страницы"
                   title="Нажмите, чтобы изменить название страницы"
                 />
 
@@ -92,10 +90,10 @@ export const BuilderPagesBar = ({
                   <button
                     type="button"
                     onClick={() => onDeletePage(idx)}
-                    className="p-1 text-indigo-200 hover:text-white hover:bg-indigo-700/60 rounded-lg text-xs font-bold transition cursor-pointer ml-0.5"
+                    className="studio-page-delete"
                     title="Удалить эту страницу"
                   >
-                    ✕
+                    <X size={15}/>
                   </button>
                 )}
               </div>
@@ -113,14 +111,14 @@ export const BuilderPagesBar = ({
               onDragLeave={() => { if (dragOverPageIdx === idx) setDragOverPageIdx(null); }}
               onDrop={(e) => handleDrop(e, idx)}
               onClick={() => setActivePageIndex(idx)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold transition bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 shrink-0 cursor-grab active:cursor-grabbing flex items-center gap-1.5 ${
+              className={`studio-page studio-page-other ${
                 isDragging ? 'opacity-40 scale-95' : ''
               } ${isDragOver ? 'ring-2 ring-indigo-500 ring-offset-2 scale-102 bg-indigo-50 border-indigo-300' : ''}`}
               title="Нажмите, чтобы открыть страницу, или потяните для изменения порядка"
             >
-              <span className="text-slate-400 font-bold text-[10px]">#{idx + 1}</span>
+              <span className="studio-page-handle">{String(idx + 1).padStart(2,'0')}</span>
               <span className="truncate max-w-[130px]">{p.title || `Часть ${idx + 1}`}</span>
-              <span className="text-[10px] text-slate-300 opacity-60 font-mono">⠿</span>
+              <GripVertical size={16} aria-hidden="true"/>
             </button>
           );
         })}
@@ -129,19 +127,18 @@ export const BuilderPagesBar = ({
         <button
           type="button"
           onClick={onAddPage}
-          className="px-3 py-2 rounded-xl text-xs font-extrabold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition cursor-pointer shrink-0 flex items-center gap-1"
+          className="studio-page-add"
         >
-          <span>+</span>
-          <span>Добавить</span>
+          <Plus size={18}/><span>Добавить страницу</span>
         </button>
       </div>
 
-      {/* RIGHT SIDE PAGE COUNTER */}
-      <div className="hidden md:flex items-center gap-2 pr-2 shrink-0">
-        <span className="text-[11px] font-bold text-slate-400">
-          Страница <strong className="text-indigo-600">{activePageIndex + 1}</strong> из {pages.length}
-        </span>
-      </div>
+      {pages.length > 1 && <div className="studio-page-reorder">
+        <button type="button" className="studio-icon-action" title="Переместить текущую страницу влево" aria-label="Переместить текущую страницу влево"
+          disabled={activePageIndex === 0} onClick={() => onReorderPages(activePageIndex, activePageIndex - 1)}><ArrowLeft size={17}/></button>
+        <button type="button" className="studio-icon-action" title="Переместить текущую страницу вправо" aria-label="Переместить текущую страницу вправо"
+          disabled={activePageIndex === pages.length - 1} onClick={() => onReorderPages(activePageIndex, activePageIndex + 1)}><ArrowRight size={17}/></button>
+      </div>}
     </div>
   );
 };

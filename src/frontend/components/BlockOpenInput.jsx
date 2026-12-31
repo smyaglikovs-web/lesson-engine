@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { MessageSquare, Check } from 'lucide-react';
 
 export const BlockOpenInput = ({ block, value, onChange }) => {
+  const promptId = useId();
   const text = value?.text || '';
   const wordCount = text.trim() ? text.trim().split(/\s+/).filter(Boolean).length : 0;
   const charCount = text.length;
@@ -13,19 +14,20 @@ export const BlockOpenInput = ({ block, value, onChange }) => {
     .trim();
 
   return (
-    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
+    <div className="pe-task pe-writing bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
       <div className="space-y-1.5">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+        <span className="pe-kicker inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
           <MessageSquare className="w-3 h-3" />
           <span>Writing & Speaking</span>
         </span>
-        <h4 className="font-bold text-base sm:text-[17px] text-slate-900 leading-relaxed whitespace-pre-line">
+        <h4 id={promptId} className="font-bold text-base sm:text-[17px] text-slate-900 leading-relaxed whitespace-pre-line">
           {formattedPrompt}
         </h4>
       </div>
 
       <textarea
-        rows="4"
+        data-pe-field="notebook" rows="4"
+        aria-labelledby={promptId}
         value={text}
         onChange={(e) => onChange({ text: e.target.value })}
         placeholder={block.placeholder || 'Введите ваш ответ или заметки...'}
@@ -37,7 +39,7 @@ export const BlockOpenInput = ({ block, value, onChange }) => {
         {text && (
           <span className="text-emerald-600 font-bold inline-flex items-center gap-1">
             <Check className="w-3.5 h-3.5" />
-            <span>Сохранено</span>
+            <span>Ответ введён</span>
           </span>
         )}
       </div>

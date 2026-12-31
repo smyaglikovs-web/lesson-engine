@@ -1,12 +1,12 @@
 import {layoutWarnings} from '../../lessonLayout.js';
 import { prepareLesson } from '../../lessonInput.js';
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight, CopyPlus, Play, Pencil, Upload, MoreHorizontal, Download, Trash2, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CopyPlus, Play, Pencil, Upload, MoreHorizontal, Download, Trash2, RefreshCw, Search } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import { LessonPreview } from './LessonPreview.jsx';
 
-const colors = ['#414894','#006960','#94432e','#35355d'];
+const colors = ['#ffe147','#9be26a','#a684ff','#ff927c','#80dce8'];
 const manage=(action,book,items,name)=>apiFetch('/api/books/manage/'+action,{
   method:'POST',body:JSON.stringify({book,ids:items.map(r=>r.id),name})
 });
@@ -18,15 +18,20 @@ async function snapshot(book,items) {
   return result;
 }
 
-const fetchBooks = () => apiFetch('/api/books');
+const fetchBooks = async () => {
+  const data = await apiFetch('/api/books');
+  if (!Array.isArray(data)) throw Error('Сервер вернул неверный формат списка учебников');
+  return data;
+};
 
 export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onEditLesson }) {
   const {toast, confirm, prompt} = useFeedback();
   const [menu,setMenu]=useState('');
+  const menuTriggers = useRef({});
   useEffect(()=>{
     if (!menu) return;
     const dismiss=e=>{if (!e.target.closest('[data-book-menu]')) setMenu('');};
-    const escape=e=>{if (e.key==='Escape') setMenu('');};
+    const escape=e=>{if (e.key==='Escape') {setMenu('');menuTriggers.current[menu]?.focus();}};
     document.addEventListener('pointerdown',dismiss);
     document.addEventListener('keydown',escape);
     return ()=>{
@@ -36,15 +41,18 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onEditLesso
   },[menu]);
   const [rows,setRows] = useState(null);
   const [book,setBook] = useState('');
+  const [query,setQuery] = useState('');
+  const [attempt,setAttempt] = useState(0);
   const [preview,setPreview] = useState(null);
   const [busy,setBusy] = useState('');
   const [error,setError] = useState('');
   useEffect(() => {
     let live = true;
+    setError('');
     fetchBooks().then(data => { if (live) setRows(data); })
       .catch(e => { if (live) setError(e.message); });
     return () => { live = false; };
-  }, []);
+  }, [attempt]);
 
   async function bookAction(action,key,items) {
     setMenu('');
@@ -152,48 +160,55 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onEditLesso
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key).push(row);
   }
-  return <section className="space-y-4">
-    <div className="flex items-center flex-wrap gap-3">
-      {book && <button className="tool" onClick={() => setBook('')}><ArrowLeft size={16}/>К учебникам</button>}
-      <h2 className="font-bold text-lg">{book || (rows && 'Уроков в учебниках · ' + rows.length)}</h2>
-      {busy && <span role="status" className="text-sm">{busy}</span>}
-      {isMaster && !book && <label className="tool ml-auto focus-within:ring-2">
-        <Upload size={16}/>Загрузить подборку<small>JSON / ZIP</small>
-        <input type="file" className="sr-only" accept=".json,.zip" onChange={upload} disabled={!!busy}/>
+  // Search whole book/section names, never individual rows for manage actions:
+  // rename/export/delete must retain every lesson in the selected book.
+  const visibleGroups = [...groups].filter(([key]) => !query.trim() || key.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  return <section className="paper-books space-y-4" aria-label="Учебники">
+    <div className="paper-books-top">
+      <div>
+        {book && <button className="paper-back" onClick={() => {setBook('');setQuery('');}}><ArrowLeft size={16}/>К учебникам</button>}
+        <h2>{book || 'Полка учебников'}</h2>
+        {rows && !book && <p>Учебников {groups.size} · Уроков {rows.length}</p>}
+      </div>
+      {busy && <span role="status" className="paper-busy">{busy}</span>}
+      {isMaster && !book && <label className="paper-primary paper-file-label">
+        <Upload size={19}/>Загрузить подборку <small>JSON / ZIP</small>
+        <input aria-label="Загрузить подборку JSON или ZIP" type="file" className="sr-only" accept=".json,.zip" onChange={upload} disabled={!!busy}/>
       </label>}
     </div>
-    {error && <p role="alert" className="text-rose-700">{error}</p>}
-    {!error && !rows && <p>Загрузка…</p>}
-    {rows?.length === 0 && <p>Здесь появятся учебники после загрузки владельцем.</p>}
-    {book && <p className="text-sm text-slate-600">Нажмите название для просмотра. Карандаш открывает вашу копию. Кнопка «Новая копия» создаёт черновик из актуального учебника.</p>}
-    <div className={book ? 'space-y-2' : 'grid sm:grid-cols-2 lg:grid-cols-4 gap-5'}>
-      {[...groups].map(([key,items],i) => book ?
-        <details key={key} className="bg-white rounded-xl border border-slate-200 group">
-          <summary className="cursor-pointer flex items-center gap-3 p-4 font-semibold">
+    {error && <div role="alert" className="paper-error">{error}{!rows && <button className="paper-primary" onClick={()=>setAttempt(n=>n+1)}>Попробовать ещё раз</button>}</div>}
+    {!error && !rows && <p role="status" className="paper-message">Загружаем учебники…</p>}
+    {rows?.length === 0 && <p className="paper-message">Здесь появятся учебники после загрузки владельцем.</p>}
+    {book && <p className="paper-book-instructions">Нажмите название для просмотра. Карандаш открывает вашу копию. «Новая копия» создаёт черновик из актуального учебника.</p>}
+    {groups.size>0 && <label className="library-search paper-book-search"><Search size={18}/><input aria-label={book?'Поиск раздела':'Поиск учебника'} type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder={book?'Название раздела':'Название учебника'} className="w-full min-w-0 py-3 bg-transparent text-sm outline-none"/></label>}
+    {groups.size>0&&!visibleGroups.length&&<div className="paper-message"><h3>Ничего не найдено</h3><button className="paper-primary" onClick={()=>setQuery('')}>Сбросить поиск</button></div>}
+    <div className={book ? 'paper-chapter-stack' : 'paper-book-grid'}>
+      {visibleGroups.map(([key,items],i) => book ?
+        <details key={key} className="paper-book-section group">
+          <summary className="paper-book-summary">
             <ChevronRight className="group-open:rotate-90 shrink-0 text-indigo-600" size={18}/>{key}
             <span className="ml-auto text-sm text-slate-500">{items.length}</span>
           </summary>
-          {items.map(row => <div key={row.id} className="border-t flex gap-2 items-center p-3 sm:px-5">
-            <button className="flex-1 text-left hover:text-indigo-700 text-sm sm:text-base" onClick={() => open(row,'preview')}>{row.pos}. {row.title}</button>
+          {items.map(row => <div key={row.id} className="paper-book-row">
+            <button className="paper-book-row-title" disabled={!!busy} onClick={() => open(row,'preview')}>{row.pos}. {row.title}</button>
             <button className="tool" disabled={!!busy} title="Новая копия" aria-label={'Новая копия '+row.title} onClick={() => open(row,'fresh')}><CopyPlus size={17}/></button>
-            <button className="tool" disabled={!!busy} title="Редактировать личную копию" onClick={() => open(row,'copy')}><Pencil size={17}/></button>
+            <button className="tool" disabled={!!busy} title="Редактировать личную копию" aria-label={'Редактировать личную копию '+row.title} onClick={() => open(row,'copy')}><Pencil size={17}/></button>
             <button className="lib-primary" disabled={!!busy} aria-label={'Провести урок '+row.title} onClick={() => open(row,'launch')}><Play size={16}/><span className="hidden sm:inline">Провести</span></button>
           </div>)}
         </details> :
         <div key={key} className="relative min-w-0">
-        <button onClick={() => setBook(key)} style={{backgroundColor:colors[i%colors.length]}}
-          className="book-cover w-full h-full break-words text-left rounded-2xl p-6 pl-8 text-white relative overflow-hidden flex flex-col gap-7 min-h-60 hover:brightness-110 transition">
-          <span className="text-sm font-bold tracking-wider">{items[0].level}</span>
-          <span className="text-2xl font-bold tracking-tight leading-tight">{key.split(' · ')[0]}
-            <span className="block text-lg font-medium mt-1">{key.split(' · ').slice(1).join(' · ')}</span>
-          </span>
-          <span className="mt-auto text-sm">Разделов {new Set(items.map(x => x.unit)).size} · Уроков {items.length}</span>
+        <button onClick={() => {setBook(key);setQuery('');}} style={{backgroundColor:colors[i%colors.length]}}
+          className="book-cover paper-book-cover">
+          <span className="paper-book-level">{items[0].level}</span>
+          <span className="paper-book-art" aria-hidden="true"><BookOpen size={35} strokeWidth={1.6}/><span>abc.</span></span>
+          <span className="paper-book-title">{key.split(' · ')[0]}{key.includes(' · ') && <span>{key.split(' · ').slice(1).join(' · ')}</span>}</span>
+          <span className="paper-book-count">Разделов {new Set(items.map(x => x.unit)).size} · Уроков {items.length}<ArrowUpRight size={17}/></span>
         </button>
         {isMaster && <div data-book-menu className="absolute top-3 right-3">
           <button type="button" aria-expanded={menu===key} aria-label={'Действия · '+key}
             disabled={!!busy} onClick={()=>setMenu(menu===key?'':key)}
-            className="rounded-full bg-black/20 text-white hover:bg-black/40 p-2"><MoreHorizontal size={20}/></button>
-          {menu===key && <div className="absolute right-0 top-full mt-1 w-56 z-20 rounded-xl border bg-white shadow-lg p-1 text-slate-800 text-sm [&>*]:flex [&>*]:gap-2 [&>*]:w-full [&>*]:items-center [&>*]:rounded-lg [&>*]:p-2.5">
+            ref={el=>{menuTriggers.current[key]=el;}} className="paper-book-menu-trigger"><MoreHorizontal size={20}/></button>
+          {menu===key && <div className="paper-book-actions-menu">
             <button className="hover:bg-slate-100" onClick={()=>bookAction('rename',key,items)}><Pencil size={16}/>Переименовать</button>
             <label className="cursor-pointer hover:bg-slate-100 focus-within:ring-2"><RefreshCw size={16}/>Обновить из ZIP
               <input type="file" accept=".zip" className="sr-only" onChange={e=>upload(e,items)}/>

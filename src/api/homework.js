@@ -169,9 +169,10 @@ export async function getHomeworkSubmissions(env, lessonId) {
   return results || [];
 }
 
-export async function getStudentsDirectory(env) {
+export async function getStudentsDirectory(env, teacherId = null) {
   await ensureTables(env);
-  const { results } = await env.DB.prepare(`
+  const scoped = teacherId !== null;
+  const query = env.DB.prepare(`
     SELECT
       MAX(TRIM(hs.student_name)) AS display_name,
       COUNT(hs.id) AS total_homeworks,
@@ -179,12 +180,14 @@ export async function getStudentsDirectory(env) {
       SUM(hs.total_questions) AS total_possible_points,
       MAX(hs.created_at) AS last_active
     FROM homework_submissions hs
+    ${scoped ? 'WHERE hs.lesson_id IN (SELECT id FROM lessons WHERE teacher_id = ?)' : ''}
     GROUP BY CASE
       WHEN hs.student_id IS NOT NULL AND hs.student_id != '' THEN hs.student_id
       ELSE LOWER(TRIM(hs.student_name))
     END
     ORDER BY last_active DESC
-  `).all();
+  `);
+  const { results } = await (scoped ? query.bind(teacherId) : query).all();
 
   return (results || []).map(r => {
     const earned = Number(r.total_earned_points) || 0;
