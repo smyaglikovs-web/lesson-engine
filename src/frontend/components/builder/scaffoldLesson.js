@@ -1,5 +1,5 @@
 import { prepareLesson,prepareBlock } from '../../../lessonInput.js';
-import { scaffoldWordCount,exactScaffoldAudioParts } from '../../../scaffoldReadingPlan.js';
+import { scaffoldWordCount,exactScaffoldAudioParts,MAX_GENERATED_SCAFFOLD_CHARS,scaffoldReadingStatus } from '../../../scaffoldReadingPlan.js';
 
 // Match the compact server limits; count the values actually sent, including
 // surrounding whitespace in a nonempty supplied reading (preserved verbatim).
@@ -51,7 +51,7 @@ export function prepareScaffoldProposal(data,{allowCloudflareFallback=false}={})
   if(quality!==undefined){
     if(!quality||quality.words!==words)throw Error('Не удалось проверить объём основного текста. Черновик не применён.');
     if(quality.sourcePreserved===true&&quality.status==='source')readingQuality={words,status:'source'};
-    else if(quality.sourcePreserved===false&&[quality.minWords,quality.maxWords,quality.targetWords].every(n=>Number.isInteger(n)&&n>=1&&n<=350)&&quality.minWords<=quality.targetWords&&quality.targetWords<=quality.maxWords&&words>=Math.ceil(quality.minWords*.9)&&words<=quality.maxWords&&quality.status===(words<quality.minWords?'short':'on_target'))
+    else if(quality.sourcePreserved===false&&[quality.minWords,quality.maxWords,quality.targetWords].every(n=>Number.isInteger(n)&&n>=1&&n<=350)&&quality.minWords<=quality.targetWords&&quality.targetWords<=quality.maxWords&&words>=Math.ceil(quality.minWords*.9)&&reading.length<=MAX_GENERATED_SCAFFOLD_CHARS&&parts.every(part=>part.length<=1800)&&quality.status===scaffoldReadingStatus(words,quality.minWords,quality.maxWords))
       readingQuality={words,status:quality.status,minWords:quality.minWords,maxWords:quality.maxWords,targetWords:quality.targetWords,functionalGenre:quality.functionalGenre===true};
     else throw Error('Не удалось проверить критерии объёма основного текста. Черновик не применён.');
   }

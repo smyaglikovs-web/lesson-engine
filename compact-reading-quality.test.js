@@ -73,3 +73,28 @@ test('CEFR goals increase with level, requested functional genre stays flexible,
   const calls=t.mock.method(globalThis,'fetch',async(_url,request)=>{const b=JSON.parse(request.body);assert.match(b.messages[0].content,/IMMUTABLE READING/);assert.equal(JSON.parse(b.messages[1].content).sourceText,source);return envelope({h,q:['What deserves care?',['Interpretation','Statistics'],0,'Interpretation deserves care.']});});
   const r=await request({...p,text:source});assert.equal(r.status,200,r.data.error);assert.equal(r.data.readingQuality.status,'source');assert.equal(prepareScaffoldProposal(r.data).reading,source);assert.equal(r.data.audioDraft.block.transcript,source);assert.deepEqual(exactScaffoldAudioParts(source),[source]);assert.equal(calls.mock.callCount(),1);
 });
+
+test('valid C1 above target is retained in full with explicit long warning; word cap is not a safety cap',async t=>{
+  const extra='A productive classroom discussion can turn this distinction into a practical language exercise. Participants might formulate a tentative interpretation, then explain which parts of it derive from the title and which depend on their imagination. A more confident partner could challenge the reasoning without dismissing the response itself. In this way, the discussion becomes an opportunity to practise precise qualification, considerate disagreement and the careful selection of evidence rather than a competition to uncover a supposedly definitive explanation.';
+  const extended=[paras[0],paras[1],paras[2],extra,paras[3]].join('\n\n'),words=scaffoldWordCount(extended);
+  assert.ok(words>330&&words<=420,words);assert.ok(extended.length<=3600,extended.length);
+  let value={...valid,r:extended};const calls=t.mock.method(globalThis,'fetch',async(url,request)=>{
+    const b=JSON.parse(request.body);assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');assert.equal(b.max_completion_tokens,850);assert.match(b.messages[0].content,/250–330 expected/);assert.match(b.messages[0].content,/target, not a reason to truncate/);return envelope(value);
+  });
+  const r=await request(p);assert.equal(r.status,200,r.data.error);assert.deepEqual(r.data.readingQuality,{sourcePreserved:false,words,minWords:250,maxWords:330,targetWords:290,functionalGenre:false,status:'long'});
+  assert.match(r.data.note,/длиннее цели/);assert.match(r.data.note,new RegExp(String(words)));assert.match(r.data.note,/сохранён полностью/);assert.equal(r.data.audioDraft.block.transcript,extended);assert.equal(r.data.audioDraft.block.scriptDraft.join('\n\n'),extended);assert.ok(r.data.audioDraft.block.scriptDraft.every(part=>part.length<=1800));
+  const proposal=prepareScaffoldProposal(r.data);assert.equal(proposal.reading,extended);assert.equal(proposal.readingQuality.status,'long');assert.equal(proposal.readingQuality.words,words);assert.throws(()=>prepareScaffoldProposal({...r.data,readingQuality:{...r.data.readingQuality,status:'on_target'}}));
+  const audio=proposal.lesson.pages[0].blocks.find(b=>b.type==='audio');assert.equal(audio.transcript,extended);assert.equal(audio.scriptDraft.join('\n\n'),extended);assert.equal(audio.url,'');
+  // The model might use a single paragraph. Only generated whitespace may be
+  // reformatted, but no words/punctuation can be lost and audio is still exact.
+  value={...valid,r:extended.replace(/\n\n/g,' ')};const flat=(await request(p)).data;assert.ok(flat.success,flat.error);assert.equal(flat.readingQuality.status,'long');const formatted=prepareScaffoldProposal(flat).reading;assert.equal(formatted.replace(/\s+/gu,' ').trim(),value.r);assert.equal(flat.audioDraft.block.transcript,formatted);assert.equal(flat.audioDraft.block.scriptDraft.join('\n\n'),formatted);assert.ok(flat.audioDraft.block.scriptDraft.every(part=>part.length<=1800));
+  value={...valid,r:extended+'\n\n'+extended};const oversize=await request(p);assert.equal(oversize.status,422);assert.match(oversize.data.error,/3600 символов/);assert.equal(oversize.data.jsonText,undefined);assert.equal(calls.mock.callCount(),3);
+});
+
+test('lower-level coherent reading above preferred word range is also a reviewable longer draft, without changing CEFR claim or keys',async t=>{
+  const a1='Tom and Eva work in a small office. They have a meeting on Friday. The meeting is at ten in Room 2, but Tom cannot come at ten. Eva looks at her calendar and finds a new time. They agree on eleven in Room 2.\n\nTom sends a message to Eva. He says thank you and checks the time again. Eva writes eleven in her notebook. Later, she asks Tom to bring the papers. Tom has the papers on his desk. He puts them in a bag. Now they are ready for their meeting.';
+  const longer=a1+'\n\nBefore he leaves, Tom checks the room number. Eva has the same number in her notebook.';
+  assert.ok(scaffoldWordCount(longer)>95,scaffoldWordCount(longer));
+  const calls=t.mock.method(globalThis,'fetch',async()=>envelope({h:['Read and listen','Check understanding','More practice'],r:longer,q:['What is the new time?',['Ten','Eleven','Twelve'],1,'They agree on eleven in Room 2.']}));
+  const r=await request({...p,topic:'Change a meeting',level:'A1',context:'Synthetic adult workplace roleplay'});assert.equal(r.status,200,r.data.error);assert.equal(r.data.readingQuality.status,'long');assert.equal(r.data.audioDraft.block.transcript,longer);assert.equal(prepareScaffoldProposal(r.data).readingQuality.status,'long');assert.equal(calls.mock.callCount(),1);
+});
