@@ -406,3 +406,9 @@
   .vs-topic-actions>button { flex:1 1 100%; justify-content:center; }
   .vs-topic-preview-head { flex-wrap:wrap; }
 }
+
+.vs-topic-missing-example { color:#8b543e; background:#f7e7d3; border-radius:.3rem; padding:.1rem .25rem; font-style:normal; }
+.vs-topic-progress progress { appearance:none; border:0; border-radius:99px; overflow:hidden; background:#ded4e9; }
+.vs-topic-progress progress::-webkit-progress-bar { background:#ded4e9; }
+.vs-topic-progress progress::-webkit-progress-value { background:#5445b3; border-radius:99px; }
+.vs-topic-progress progress::-moz-progress-bar { background:#5445b3; border-radius:99px; }
