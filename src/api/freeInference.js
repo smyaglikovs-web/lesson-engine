@@ -108,7 +108,7 @@ async function postJson(url,headers,payload,ms) {
 }
 function openAiText(result) {
   const choice=result?.choices?.[0];
-  if(['length','error','content_filter'].includes(choice?.finish_reason)||choice?.message?.refusal)throw Error('Incomplete output');
+  if(['length','error','content_filter'].includes(choice?.finish_reason)||choice?.message?.refusal){const error=Error('Incomplete output');error.outputLimit=choice?.finish_reason==='length';throw error;}
   return choice?.message?.content;
 }
 const validInput = value => {
@@ -148,7 +148,7 @@ function providerDiagnostic(provider,error) {
 export function safeDiagnosticMessage(d) {
   if(!d)return '';
   const name=({cloudflare:'Cloudflare',groq:'Groq',openrouter:'OpenRouter',private:'Приватная модель'})[d.provider]||'ИИ';
-  const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',redirect_rejected:'сервис вернул недопустимое перенаправление',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
+  const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',redirect_rejected:'сервис вернул недопустимое перенаправление',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',output_limit:'ответ не поместился в безопасный лимит генерации',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
   return `${name}: ${descriptions[d.kind]||descriptions.provider_error}${d.httpStatus?` (HTTP ${d.httpStatus})`:''}.`;
 }
 // New separately-consented fallback is pinned to the audited inexpensive
@@ -280,7 +280,7 @@ export async function inferFree(env,{systemPrompt,userContent,maxTokens=2600,exp
 // User explicitly selected the slow progressive Groq path. It makes exactly
 // one request and never falls through to any other service, regardless of
 // configured keys. Retry/cooldown are client-visible, never a Worker sleep.
-export async function inferProgressiveGroq(env,{systemPrompt,userContent,allowHosted,acceptRaw,useDefaultReasoning=false}) {
+export async function inferProgressiveGroq(env,{systemPrompt,userContent,allowHosted,acceptRaw,useDefaultReasoning=false,reportIncompleteReason=false}) {
   const fail=(error,code,retryAfterSeconds,diagnostic)=>({error,code,...(retryAfterSeconds?{retryAfterSeconds}:{}),...(diagnostic?{diagnostic}:{})});
   if(allowHosted!==true)return fail('Для поэтапного Groq необходимо явное согласие на облачную обработку этого материала.','hosted_consent_required');
   if(!progressiveGroqEnabled(env))return fail('Поэтапный Groq Free с включённым ZDR не настроен.','provider_not_configured');
@@ -296,7 +296,7 @@ export async function inferProgressiveGroq(env,{systemPrompt,userContent,allowHo
     return data?{data,provider:'groq',model}:fail('Groq вернул неполный или некорректный этап. Предыдущие этапы сохранены; проверьте материал и повторите этап вручную.','invalid_stage');
   } catch(error) {
     if([402,429].includes(error?.status)||quotaError(error))return fail('Бесплатный лимит Groq исчерпан. Дождитесь указанного интервала и продолжите с этого этапа. Платные модели не вызывались.','free_quota',error?.retryAfterSeconds||60);
-    if(error?.message==='Incomplete output')return fail('Ответ Groq не поместился в бесплатный лимит этапа. Предыдущие этапы сохранены; попробуйте повторить этап либо обычный полный режим.','invalid_stage');
+    if(error?.message==='Incomplete output')return fail('Ответ Groq не поместился в бесплатный лимит этапа. Предыдущие этапы сохранены; попробуйте повторить этап либо обычный полный режим.','invalid_stage',undefined,reportIncompleteReason?{provider:'groq',kind:error.outputLimit?'output_limit':'invalid_response'}:undefined);
     return fail('Groq не ответил или вернул ошибку. Другие сервисы и платные модели не вызывались.','provider_unavailable',undefined,providerDiagnostic('groq',error));
   }
 }
