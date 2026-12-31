@@ -1,1 +1,5 @@
-Pending verified V5 font notices upload.
+Self-hosted, unmodified WOFF2 assets from npm @fontsource-variable/onest@6.0.2 and @fontsource-variable/literata@6.0.3.
+
+Onest: https://github.com/simpals/onest (SIL OFL 1.1).
+Literata: https://github.com/googlefonts/literata (SIL OFL 1.1).
+Corresponding copyright and license statements are included in onest-LICENSE.txt and literata-LICENSE.txt. No runtime third-party font service.
