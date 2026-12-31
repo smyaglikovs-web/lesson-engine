@@ -1,182 +1,171 @@
-// SMART WORD LIST PARSER & EXERCISE GENERATOR
+// Vocabulary import and lesson generation use plain data. No network or AI needed.
+const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+const keyOf = value => clean(value).normalize('NFC').toLocaleLowerCase();
+export const MAX_VOCAB_WORDS = 200;
 
-// 1. Detects delimiter (Tab, Semicolon, Pipe, or Dash) & Parses Rows
-export function parseWordListText(rawText) {
-  if (!rawText || typeof rawText !== 'string') return [];
+export function normalizeVocabWords(words = []) {
+  const seen = new Set();
+  return (Array.isArray(words) ? words : []).flatMap(item => {
+    const word = clean(item?.word), translation = clean(item?.translation);
+    const example = clean(item?.example);
+    const key = JSON.stringify([keyOf(word), keyOf(translation)]);
+    if (!word || !translation || seen.has(key)) return [];
+    seen.add(key);
+    return [{ word, translation, example }];
+  });
+}
 
-  const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const items = [];
+// Read quoted CSV/TSV fields, including commas and escaped double quotes.
+function fields(line, delimiter) {
+  const result = [];
+  let value = '', quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (quoted && line[i + 1] === '"') { value += '"'; i++; }
+      else if (quoted || !value.trim()) quoted = !quoted;
+      else value += c;
+    } else if (c === delimiter && !quoted) {
+      result.push(value.trim());
+      value = '';
+    } else value += c;
+  }
+  if (quoted) return null;
+  result.push(value.trim());
+  return result;
+}
 
-  for (let line of lines) {
-    let parts = [];
-
-    if (line.includes('\t')) {
-      parts = line.split('\t');
-    } else if (line.includes(';')) {
-      parts = line.split(';');
-    } else if (line.includes('|')) {
-      parts = line.split('|');
-    } else if (line.includes(' - ')) {
-      parts = line.split(' - ');
-    } else if (line.includes(' — ')) {
-      parts = line.split(' — ');
-    } else {
+export function inspectWordListText(rawText) {
+  const lines = typeof rawText === 'string' ? rawText.replace(/^\uFEFF/, '').split(/\r?\n/).map(x => x.trim()).filter(Boolean) : [];
+  const records = [];
+  let invalidCount = 0, headerCount = 0;
+  for (const [index, line] of lines.entries()) {
+    // Match separators only outside CSV quotes. Prefer explicit delimiters to punctuation in examples.
+    const explicit = ['\t', ';', '|'].map(delimiter => fields(line, delimiter));
+    const validRow = row => row?.length >= 2 && row.length <= 3;
+    const comma = fields(line, ',');
+    const dash = !line.startsWith('"') && (line.includes(' — ') ? line.split(' — ') : line.includes(' - ') ? line.split(' - ') : null);
+    const parts = explicit.find(validRow)
+      || (validRow(dash) && (!validRow(comma) || / [—-] /.test(comma[0])) ? dash : comma);
+    if (!parts || parts.length < 2 || parts.length > 3 || !clean(parts[0]) || !clean(parts[1])) {
+      invalidCount++;
       continue;
     }
+    const [word, translation, example = ''] = parts;
+    if (index === 0 && /^(word|term|слово|термин)$/i.test(word) && /^(translation|meaning|definition|перевод|значение)$/i.test(translation)) {
+      headerCount++;
+      continue;
+    }
+    records.push({ word, translation, example });
+  }
+  const words = normalizeVocabWords(records);
+  return { words, invalidCount, duplicateCount: records.length - words.length, headerCount };
+}
 
-    const word = (parts[0] || '').trim();
-    const translation = (parts[1] || '').trim();
-    const example = (parts[2] || '').trim();
+export function parseWordListText(rawText) {
+  return inspectWordListText(rawText).words;
+}
 
-    if (word && translation) {
-      items.push({ word, translation, example });
+function shuffle(items) {
+  const array = [...items];
+  for (let i = array.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [array[i], array[j]] = [array[j], array[i]];
+  }
+  return array;
+}
+
+function safeCue(text) {
+  return text.replace(/\[/g, '［').replace(/\]/g, '］').replace(/_{3,}/g, '…');
+}
+
+function gapSentence({ word, translation, example }) {
+  // Bracket and pipe are reserved by the exercise answer syntax.
+  if (/[\[\]|\r\n]/.test(word) || /_{3,}/.test(word) || /^[?_.\s-]+$/.test(word)) return '';
+  const stem = word.replace(/\([^)]*\)/g, '').trim();
+  if (stem && example) {
+    const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const exact = new RegExp(`(?<![\\p{L}\\p{N}])(${escaped})(?![\\p{L}\\p{N}])`, 'iu');
+    const match = safeCue(example).match(exact);
+    if (match) {
+      const phrase = safeCue(example);
+      return phrase.slice(0, match.index) + '[' + match[0] + ']' + phrase.slice(match.index + match[0].length);
     }
   }
-
-  return items;
+  return `${safeCue(translation)} → [${word}]`;
 }
 
-// 2. Helper: Helper to find and bracket target word inside example sentence
-function createGapFillSentence(word, translation, example) {
-  if (!example) {
-    return `[${word}] — ${translation}`;
+// Every scored choice needs at least two unique options. Repeated labels can make
+// matching ambiguous, so keep those terms in the flashcards and writing practice.
+function buildActivities(words) {
+  const wordCounts = new Map(), translationCounts = new Map();
+  for (const item of words) {
+    const a = keyOf(item.word), b = keyOf(item.translation);
+    wordCounts.set(a, (wordCounts.get(a) || 0) + 1);
+    translationCounts.set(b, (translationCounts.get(b) || 0) + 1);
   }
-
-  // Clean parentheses like "Typecast (as)" -> "Typecast"
-  const cleanWord = word.replace(/\(.*?\)/g, '').trim();
-  const rootWords = cleanWord.split(' ').filter(w => w.length > 2);
-  
-  let regexPattern = cleanWord;
-  if (rootWords.length > 0) {
-    // Match either full phrase or main stem
-    regexPattern = rootWords.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+.*');
+  const distinct = words.filter(w => wordCounts.get(keyOf(w.word)) === 1 && translationCounts.get(keyOf(w.translation)) === 1);
+  const matching = [];
+  for (let start = 0; start < distinct.length; start += 6) {
+    const group = distinct.slice(start, start + 6);
+    if (group.length > 1) matching.push(group);
   }
-
-  const regex = new RegExp(`(${regexPattern}|${cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'i');
-  
-  if (regex.test(example)) {
-    return example.replace(regex, '[$1]');
-  }
-
-  // If not matched verbatim in conjugated sentence, append bracketed hint
-  return `${example} ➔ [${word}]`;
+  const quiz = words.filter(w => wordCounts.get(keyOf(w.word)) === 1).flatMap(w => {
+    const wrong = new Map();
+    for (const other of words) {
+      if (keyOf(other.translation) !== keyOf(w.translation)) wrong.set(keyOf(other.translation), other.translation);
+    }
+    return wrong.size ? [{ w, wrong: [...wrong.values()] }] : [];
+  }).slice(0, 10);
+  const gaps = words.map(gapSentence).filter(Boolean).slice(0, 8);
+  return { matching, quiz, gaps };
 }
 
-// 3. Helper: Shuffle Array
-function shuffle(array) {
-  const arr = [...array];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
+export function describeVocabStages(wordsList) {
+  const words = normalizeVocabWords(wordsList);
+  if (!words.length) return [];
+  const { matching, quiz, gaps } = buildActivities(words);
+  return [
+    { name: 'Карточки', count: words.length },
+    ...(matching.length ? [{ name: 'Пары', count: matching.reduce((sum, group) => sum + group.length, 0) }] : []),
+    ...(quiz.length ? [{ name: 'Тест', count: quiz.length }] : []),
+    { name: 'Практика', count: gaps.length + 1 }
+  ];
 }
 
-// 4. MAIN GENERATOR: Builds 4-5 Interactive Stages
+// Generate the same established lesson schema, skipping stages which cannot be
+// meaningfully built from the supplied data. One translated word is enough.
 export function generateVocabLesson(topicTitle = 'Vocabulary Trainer', level = 'B2', wordsList = []) {
-  if (!wordsList || wordsList.length === 0) return null;
-
-  const lessonId = 'vocab-' + Date.now();
-  const allTranslations = wordsList.map(w => w.translation);
-
-  // STAGE 1: Flashcards Block
-  const flashcardsBlock = {
-    id: `b-fc-${Date.now()}`,
-    type: 'flashcards',
-    title: `🎴 Target Vocabulary (${wordsList.length} words)`,
-    cards: wordsList.map(w => ({
-      front: w.word,
-      back: w.translation,
-      example: w.example || ''
-    }))
+  const words = normalizeVocabWords(wordsList);
+  if (!words.length) return null;
+  const id = 'vocab-' + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  const title = clean(topicTitle) || 'Vocabulary Trainer';
+  const pages = [];
+  const addPage = (name, blocks) => {
+    const index = pages.length + 1;
+    pages.push({ id: 'p' + index, title: `Этап ${index}: ${name}`, blocks });
   };
-
-  // STAGE 2: Matching Pairs (Chunked into sets of 6)
-  const matchingBlocks = [];
-  const chunkSize = 6;
-  for (let i = 0; i < wordsList.length; i += chunkSize) {
-    const chunk = wordsList.slice(i, i + chunkSize);
-    matchingBlocks.push({
-      id: `b-match-${i}-${Date.now()}`,
-      type: 'matching',
-      instruction: `🔗 Соедините слова и переводы (Группа ${Math.floor(i / chunkSize) + 1}):`,
-      pairs: chunk.map(c => ({ left: c.word, right: c.translation }))
-    });
-  }
-
-  // STAGE 3: Multiple Choice Quiz (Smart Distractors)
-  const mcBlocks = wordsList.slice(0, 10).map((w, idx) => {
-    // Pick 3 random wrong options from other words
-    const wrongOptions = shuffle(allTranslations.filter(t => t !== w.translation)).slice(0, 3);
-    const allOptions = shuffle([w.translation, ...wrongOptions]);
-    const correctIdx = allOptions.indexOf(w.translation);
-
-    return {
-      id: `b-mc-${idx}-${Date.now()}`,
-      type: 'multiple_choice',
-      question: `❓ Выберите правильный перевод для слова: "${w.word}"`,
-      options: allOptions,
-      correct: correctIdx,
-      explanation: w.example ? `Пример: "${w.example}"` : `Правильный перевод: ${w.translation}`
-    };
-  });
-
-  // STAGE 4: Sentence Gap Fill (Active Recall)
-  const gapFillSentences = wordsList
-    .filter(w => Boolean(w.example))
-    .slice(0, 8)
-    .map(w => createGapFillSentence(w.word, w.translation, w.example))
-    .join('\n');
-
-  const gapFillBlock = {
-    id: `b-gap-${Date.now()}`,
-    type: 'gap_fill',
-    instruction: '✏️ Вставьте пропущенные целевые слова по контексту предложений:',
-    text: gapFillSentences
-  };
-
-  // Build the 4-Page Course
-  return {
-    id: lessonId,
-    title: topicTitle,
-    level: level,
-    topic: 'Vocabulary Trainer',
-    description: `Интерактивный тренажёр слов: ${wordsList.length} лексических единиц с озвучкой, проверкой перевода и контекстными примерами.`,
-    pages: [
-      {
-        id: 'p1',
-        title: 'Этап 1: Ознакомление и Карточки',
-        blocks: [
-          { id: 'b-h1', type: 'heading', level: 1, text: topicTitle },
-          { id: 'b-intro', type: 'text', text: `Изучите карточки ниже. Нажимайте на карточку для переворота и на 🔊 для прослушивания правильного произношения.` },
-          flashcardsBlock
-        ]
-      },
-      {
-        id: 'p2',
-        title: 'Этап 2: Сопоставление пар',
-        blocks: [
-          { id: 'b-h2', type: 'heading', level: 2, text: '🔗 Быстрое закрепление' },
-          ...matchingBlocks
-        ]
-      },
-      {
-        id: 'p3',
-        title: 'Этап 3: Тест на знание значений',
-        blocks: [
-          { id: 'b-h3', type: 'heading', level: 2, text: '❓ Проверка понимания' },
-          ...mcBlocks
-        ]
-      },
-      {
-        id: 'p4',
-        title: 'Этап 4: Контекстная практика',
-        blocks: [
-          { id: 'b-h4', type: 'heading', level: 2, text: '✏️ Вставка слов в контекст' },
-          gapFillBlock,
-          { id: 'b-open', type: 'open_input', prompt: '💬 Выберите 3 любых новых слова из урока и составьте с ними свои собственные предложения:' }
-        ]
-      }
-    ]
-  };
+  addPage('Карточки', [
+    { id: 'b-h1', type: 'heading', level: 1, text: title },
+    { id: 'b-intro', type: 'text', text: 'Повторите слова: переверните карточку, затем прослушайте произношение.' },
+    { id: 'b-fc', type: 'flashcards', title: `Target Vocabulary (${words.length})`, cards: words.map(w => ({ front: w.word, back: w.translation, example: w.example })) }
+  ]);
+  const { matching, quiz, gaps } = buildActivities(words);
+  if (matching.length) addPage('Сопоставление пар', [
+    { id: 'b-h2', type: 'heading', level: 2, text: 'Соедините слова и переводы' },
+    ...matching.map((group, index) => ({ id: 'b-match-' + index, type: 'matching', instruction: `Группа ${index + 1}`, pairs: group.map(w => ({ left: w.word, right: w.translation })) }))
+  ]);
+  if (quiz.length) addPage('Тест на значения', [
+    { id: 'b-h3', type: 'heading', level: 2, text: 'Выберите правильный перевод' },
+    ...quiz.map(({ w, wrong }, index) => {
+      const options = shuffle([w.translation, ...shuffle(wrong).slice(0, 3)]);
+      return { id: 'b-mc-' + index, type: 'multiple_choice', question: `Как переводится «${w.word}»?`, options, correct: options.indexOf(w.translation), explanation: w.example ? `Пример: ${w.example}` : `Правильный перевод: ${w.translation}` };
+    })
+  ]);
+  addPage('Активная практика', [
+    { id: 'b-h4', type: 'heading', level: 2, text: 'Используйте слова в речи' },
+    ...(gaps.length ? [{ id: 'b-gap', type: 'gap_fill', instruction: 'Вспомните слово по примеру или переводу.', text: gaps.join('\n') }] : []),
+    { id: 'b-open', type: 'open_input', prompt: words.length === 1 ? 'Составьте предложение с изученным словом.' : `Выберите до ${Math.min(3, words.length)} новых слов и составьте свои предложения.` }
+  ]);
+  return { id, title, level, topic: 'Vocabulary Trainer', description: `Тренажёр слов: ${words.length} лексических единиц с карточками, произношением и активной практикой.`, pages };
 }
