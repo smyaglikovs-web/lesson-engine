@@ -4,6 +4,7 @@ import { apiFetch } from '../../utils/api.js';
 import { useFeedback } from '../ui/FeedbackProvider.jsx';
 import { DeviceVoiceControl } from '../ui/DeviceVoiceControl.jsx';
 import { LocalWavImport } from './LocalWavImport.jsx';
+import { LocalKokoroAudio } from './LocalKokoroAudio.jsx';
 
 const field = 'w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-900';
 const action = 'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50';
@@ -12,6 +13,7 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
   const { toast } = useFeedback();
   const [busy, setBusy] = useState('');
   const [localBusy,setLocalBusy]=useState(false);
+  const [kokoroBusy,setKokoroBusy]=useState(false);
   const [topic, setTopic] = useState('');
   const [custom, setCustom] = useState(false);
   const [allowHosted, setAllowHosted] = useState(false);
@@ -83,14 +85,14 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
 
   return (
     <div className="space-y-3">
-    <fieldset disabled={!!busy || localBusy} className="min-w-0 space-y-4 rounded-2xl bg-indigo-50 p-4">
+    <fieldset disabled={!!busy || localBusy || kokoroBusy} className="min-w-0 space-y-4 rounded-2xl bg-indigo-50 p-4">
       <h3 className="font-bold text-indigo-950">Аудирование на английском</h3>
       <div className="space-y-2 rounded-xl border border-slate-200 bg-white/80 p-3 text-xs text-slate-700">
-        {aiStatus ? <p role="status">{textAvailable ? 'ИИ сценариев настроен' : 'ИИ сценариев не настроен'} · {audioAvailable ? 'озвучка настроена' : 'озвучка не настроена'}. Доступность проверяется при запросе.</p> :
+        {aiStatus ? <p role="status">{textAvailable ? 'ИИ сценариев настроен' : 'ИИ сценариев не настроен'} · {audioAvailable ? 'резервная серверная озвучка настроена' : 'резервная серверная озвучка не настроена'}. Локальный Heart ниже не требует настройки API; серверная доступность проверяется при запросе.</p> :
           <p role="status">{statusError?'Не удалось получить настройки ИИ.':'Проверяем настройки ИИ…'} Ручной сценарий и ссылка на запись доступны.</p>}
         {(!aiStatus || hosted.some(p=>p.text&&!p.publicOnly||p.tts)) && aiStatus?.mode!=='private' && <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={allowHosted} onChange={e=>setAllowHosted(e.target.checked)}/>
-          <span>Разрешаю для следующего действия передать тему и фрагмент урока либо текст записи настроенным бесплатным облачным провайдерам. Без отметки — только локальный ИИ. Не включайте личные данные учеников.</span>
+          <span>Разрешаю для следующего действия передать тему и фрагмент урока либо текст записи настроенным бесплатным облачным провайдерам. Без отметки сервер не передаёт текст облачным провайдерам. Локальный Heart ниже не отправляет сценарий и не использует эту отметку. Не включайте личные данные учеников.</span>
         </label>}
       </div>
       <input className={field} aria-label="Название записи" placeholder="Название записи" value={block.title || ''}
@@ -110,15 +112,18 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
             onChange={e => {setAllowHosted(false);const next=parts.map((t,j)=>i===j?e.target.value:t);onChange({...block,scriptDraft:next,...(deviceOnly?{transcript:next.join('\n\n')}: {})});}} />
         </label>
       ))}
-      <div className="flex flex-wrap items-center gap-3">
-        <select className="rounded-lg p-2" aria-label="Голос" value={speaker} onChange={e => onChange({ ...block, speaker: e.target.value })}>
+      <details className="rounded-xl border border-slate-200 bg-white/80 p-3">
+       <summary className="cursor-pointer text-sm font-bold text-indigo-900">Резервная серверная озвучка (по желанию)</summary>
+       <div className="mt-3 flex flex-wrap items-center gap-3">
+        <select className="rounded-lg p-2" aria-label="Резервный голос" value={speaker} onChange={e => onChange({ ...block, speaker: e.target.value })}>
           <option value="luna">Luna</option><option value="orion">Orion</option><option value="asteria">Asteria</option>
         </select>
         <button type="button" className={action} disabled={parts.some(t => !t.trim() || t.length > 1800)} onClick={speak}>
-          {block.audioDraft ? 'Продолжить озвучку' : 'Озвучить'}
+          {block.audioDraft ? 'Продолжить серверную озвучку' : 'Запустить серверную озвучку'}
         </button>
-        <span role="status" className="text-sm">{busy}</span>
-      </div>
+       </div>
+      </details>
+      <span role="status" className="text-sm">{busy}</span>
       {block.scriptDraft && <button type="button" className="text-sm font-bold text-indigo-700"
         onClick={() => onChange({ ...block, scriptDraft: undefined, audioDraft: undefined })}>Отменить правки сценария</button>}
       {deviceOnly&&<DeviceVoiceControl text={parts.join('\n\n')} speed={speed}/>}
@@ -140,7 +145,11 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
         {block.url && <ListeningPlayer key={block.url} src={block.url} speed={speed} onSpeedChange={changeSpeed} />}
       </>}
     </fieldset>
-    <LocalWavImport disabled={!!busy} parts={parts} onBusyChange={setLocalBusy} onApply={(next,transcript)=>{
+    <LocalKokoroAudio disabled={!!busy||localBusy} onStart={()=>setAllowHosted(false)} parts={parts} onBusyChange={setKokoroBusy} onApply={(next,transcript)=>{
+      onChange({...block,mode:block.mode==='device_voice'?undefined:block.mode,url:next[0].audioUrl,tracks:next,transcript,scriptDraft:undefined,audioDraft:undefined});
+      toast.success('Локальные записи добавлены в урок');
+    }}/>
+    <LocalWavImport disabled={!!busy||kokoroBusy} parts={parts} onBusyChange={setLocalBusy} onApply={(next,transcript)=>{
       onChange({...block,mode:block.mode==='device_voice'?undefined:block.mode,url:next[0].audioUrl,tracks:next,transcript,scriptDraft:undefined,audioDraft:undefined});
       toast.success('Локальные записи добавлены в урок');
     }}/>

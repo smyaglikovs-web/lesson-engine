@@ -1,0 +1,31 @@
+Local English Kokoro Heart speech — third-party notices and source locations
+
+ONNX Runtime Web 1.22.0 (MIT)
+Exact source release v1.22.0, commit f217402897f40ebba457e2421bc0a4702771968e:
+https://github.com/microsoft/onnxruntime/tree/v1.22.0
+https://github.com/microsoft/onnxruntime/archive/refs/tags/v1.22.0.tar.gz
+The official license and full third-party notices are provided here:
+/local-tts/v2/ort-notices/LICENSE
+/local-tts/v2/ort-notices/ThirdPartyNotices.txt
+Pinned upstream dependency source manifest:
+https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/cmake/deps.txt
+For Eigen (MPL-2.0) covered source, exact unmodified upstream source version pinned in that manifest:
+https://gitlab.com/libeigen/eigen/-/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip
+SHA1: 5ea4d05e62d7f954a46b3213f9b2535bdd866803
+The pinned manifest identifies source locations of other upstream C/C++ dependencies. No changes were made to ONNX Runtime or its covered C/C++ source files. Available npm dependency license metadata/texts are in /local-tts/v2/ort-notices/npm/.
+
+misaki-js 0.2.0 (Apache-2.0), English US-only runtime
+Exact source commit 77b3faf88db8938089e4860adf46f9dad413541c: https://github.com/CrealikaCom/misaki-js/tree/77b3faf88db8938089e4860adf46f9dad413541c
+/local-tts/v2/misaki/LICENSE
+/local-tts/v2/misaki/NOTICE
+/local-tts/v2/misaki/THIRD_PARTY_NOTICES.md
+/local-tts/v2/misaki/licenses/spacy.txt
+US lexicon upstream: https://github.com/hexgrad/misaki (commit fba1236, Apache-2.0)
+US BART fallback weights: https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us/tree/a5631b285d18d59483c32c0c3379cb9fac924f4b (Apache-2.0)
+spaCy tokenizer/model source: https://github.com/explosion/spaCy ; https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0 (MIT)
+The app's integration adds narrow contextual pronunciation corrections in memory; the original distributed dictionary and code/data asset bytes remain unmodified. No eSpeak or original kokoro-js runtime shipped.
+
+Kokoro-82M model/voice and tokenizer (Apache-2.0)
+https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+https://github.com/hexgrad/kokoro
+/local-tts/v2/Kokoro-LICENSE

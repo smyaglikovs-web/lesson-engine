@@ -11,6 +11,8 @@
     "autoprefixer": "^10.4.19",
     "fflate": "^0.8.4",
     "lucide-react": "^0.460.0",
+    "misaki-js": "0.2.0",
+    "onnxruntime-web": "1.22.0",
     "pdfjs-dist": "6.5.438",
     "postcss": "^8.4.38",
     "react": "^18.3.1",
