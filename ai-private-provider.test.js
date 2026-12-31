@@ -8,6 +8,7 @@ const privateEnv = {
   PRIVATE_TEXT_MODEL: 'qwen2.5:7b', PRIVATE_TTS_BASE_URL: 'http://127.0.0.1:8880/v1', PRIVATE_TTS_MODEL: 'kokoro'
 };
 const response = args => Response.json({ choices: [{ message: { content: JSON.stringify(args) } }] });
+const hardFree={AI_ENABLE_CLOUDFLARE_FREE_FALLBACK:'true',AI_CLOUDFLARE_HARD_FREE_CONFIRMED:'true'};
 const review = { rubricScore: 0, maxRubric: 5, cefrEstimate: 'A1', feedback: 'Try a verb.', strengths: [], corrections: [] };
 const answer = { prompt: 'Introduce yourself.', studentText: 'An example.' };
 
@@ -33,12 +34,12 @@ test('private mode never falls through to cloud, Wikipedia, or a redirect', asyn
   });
   const env = { ...privateEnv, AI: { run: cloud }, GROQ_API_KEY: 'test-key', GEMINI_API_KEY: 'test-key', LESSON_WEB_REFERENCES: 'true' };
   const error = await generateFullLessonWithAI(env, { topic: 'Synthetic train lesson' });
-  assert.match(error.error, /Частная модель/);
+  assert.match(error.error, /(?:Локальная|Частная) модель/);
   const reviewResult = await evaluateOpenInputWithAI(env, answer);
   assert.equal(reviewResult.status, 'manual_review');
   assert.equal(reviewResult.rubricScore, null);
   const multimodal = await runAiPipeline(env, 'system', [{ type: 'text', text: 'Scan' }]);
-  assert.match(multimodal.error, /текст/);
+  assert.match(multimodal.error, /изображений|текст/);
   assert.equal(request.mock.callCount(), 2);
   assert.equal(cloud.mock.callCount(), 0);
 });
@@ -56,7 +57,7 @@ test('unsafe, missing and misspelled private config never sends an answer', asyn
 
 test('hosted pupil review requires deployment opt-in AND teacher confirmation; failures are not marks', async t => {
   const run = t.mock.fn(async () => ({ response: '{"rubricScore":42,"maxRubric":5}' }));
-  const env = { AI: { run } };
+  const env = { ...hardFree, AI: { run } };
   for (const [settings, consent] of [[{}, false], [{}, true], [{ ALLOW_HOSTED_STUDENT_REVIEW: 'true' }, false]]) {
     const result = await evaluateOpenInputWithAI({ ...env, ...settings }, { ...answer, allowHostedReview: consent });
     assert.equal(result.status, 'manual_review');
@@ -71,7 +72,7 @@ test('hosted pupil review requires deployment opt-in AND teacher confirmation; f
 test('incomplete and overlong script parts are retried; success fits speech input bounds', async () => {
   const responses = ['[PART 1] Missing the ending', '[PART 1] ' + 'x'.repeat(1801) + ' [PART 2] Test [PART 3] Finish',
     'We leave. We ride. We stop. We walk.'];
-  const result = await generatePodcastScript({ AI: { run: async () => ({ response: responses.shift() }) } }, { topic: 'Train' });
+  const result = await generatePodcastScript({ ...hardFree, AI: { run: async () => ({ response: responses.shift() }) } }, { topic: 'Train', allowHosted:true });
   assert.deepEqual(result.parts, ['We leave. We ride.', 'We stop.', 'We walk.']);
   assert.ok(!result.audioUrl);
   assert.equal(responses.length, 0);
@@ -106,7 +107,7 @@ test('private speech validates MP3, persists only real response bytes, and never
 test('document conversion retries empty output and validates imported pages before reporting success', async () => {
   const values = [{}, { pages: [{ blocks: [] }] }, { title: 'Synthetic train lesson', pages: [{ blocks: [{ type: 'text', text: 'Take the train.' }] }] }];
   const AI = { run: async () => ({ response: JSON.stringify(values.shift()) }) };
-  const result = await scanDocumentAndBuildLesson({ AI }, { text: 'Synthetic train text.' });
+  const result = await scanDocumentAndBuildLesson({ ...hardFree, AI }, { text: 'Synthetic train text.',allowHosted:true });
   assert.equal(result.success, true);
   assert.equal(JSON.parse(result.jsonText).pages[0].blocks[0].text, 'Take the train.');
   assert.equal(values.length, 0);

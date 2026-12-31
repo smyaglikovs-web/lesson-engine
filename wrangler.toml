@@ -14,3 +14,16 @@ database_id = "37e843d9-622c-434a-9de1-1e61d2c31dce"
 
 [ai]
 binding = "AI"
+
+# Lesson Engine owner-approved free-only routing. Reconfirm provider account
+# tiers before changing these flags; keys live in encrypted Worker secrets.
+[vars]
+AI_PROVIDER_MODE = "free"
+AI_ENABLE_GROQ_FREE = "true"
+AI_GROQ_HARD_FREE_CONFIRMED = "true"
+AI_GROQ_ZDR_CONFIRMED = "true"
+GROQ_FREE_MODEL = "qwen/qwen3.8-27b"
+GROQ_FREE_MAX_COMPLETION_TOKENS = "850"
+AI_ENABLE_OPENROUTER_FREE = "false"
+AI_ENABLE_CLOUDFLARE_FREE_FALLBACK = "true"
+AI_CLOUDFLARE_HARD_FREE_CONFIRMED = "true"
