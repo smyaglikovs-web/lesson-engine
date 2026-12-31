@@ -1,0 +1,73 @@
+/* All learner/teacher/preview images use the same local presentation rules. */
+.pe-image-gallery {
+  --single-photo-width: 680px;
+  --gallery-width: 1040px;
+  --photo-height: min(60vh, 520px);
+  width: 100%;
+  min-width: 0;
+}
+.pe-image-gallery[data-image-size="small"] {
+  --single-photo-width: 360px;
+  --gallery-width: 660px;
+  --photo-height: min(48vh, 320px);
+}
+.pe-image-gallery[data-image-size="large"] {
+  --single-photo-width: 960px;
+  --gallery-width: 1240px;
+  --photo-height: min(70vh, 640px);
+}
+.pe-image-grid {
+  width: 100%;
+  max-width: var(--gallery-width);
+  min-width: 0;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.pe-image-grid[data-single="true"] {
+  max-width: var(--single-photo-width);
+  grid-template-columns: minmax(0, 1fr);
+}
+.pe-image-grid .pe-photo {
+  min-width: 0;
+  max-width: 100%;
+  width: fit-content;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+}
+.pe-image-grid .pe-photo-media {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: var(--photo-height);
+  margin-inline: auto;
+  object-fit: contain;
+  object-position: center;
+}
+/* Cropping is a deliberate author choice, never the default. The full image
+   is still available in the zoom view, with untouched source bytes. */
+.pe-image-gallery[data-image-fit="cover"] .pe-image-grid .pe-photo { width: 100%; }
+.pe-image-gallery[data-image-fit="cover"] .pe-image-grid .pe-photo-media {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: none;
+  object-fit: cover;
+}
+.pe-photo-caption {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+}
+.pe-image-editor-controls { display:grid; gap:.625rem; min-width:0; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); }
+.pe-image-editor-controls label { display:grid; gap:.25rem; min-width:0; font-size:.75rem; font-weight:700; color:#334155; }
+.pe-image-editor-controls select { width:100%; min-width:0; border:1px solid #cbd5e1; border-radius:.7rem; background:#fff; padding:.55rem .65rem; font:inherit; color:#1e293b; }
+.pe-editor-thumbnail { object-fit: contain; }
