@@ -4,6 +4,7 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { readFile, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, resolve, extname } from 'node:path';
 import worker from '../../src/worker.js';
@@ -48,6 +49,11 @@ const mime={'.html':'text/html;charset=utf-8','.js':'application/javascript','.m
 const server=createServer(async(req,res)=>{
   const base='http://127.0.0.1:'+server.address().port;
   const url=new URL(req.url,base);
+  if(url.pathname==='/__qa/kokoro-model' && process.env.KOKORO_QA_MODEL){
+    const model=process.env.KOKORO_QA_MODEL, info=await stat(model);
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':info.size,'Access-Control-Allow-Origin':'*','Access-Control-Allow-Private-Network':'true'});
+    createReadStream(model).pipe(res);return;
+  }
   if(url.pathname==='/__qa/status'){
     const rows=db.prepare('SELECT count(*) n FROM lessons').get()?.n;
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({saved:rows,providerCalls:providerCalls.length}));return;
