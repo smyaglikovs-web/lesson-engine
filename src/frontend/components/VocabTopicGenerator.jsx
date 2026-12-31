@@ -1,0 +1,92 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowRight, Sparkles, Square, WandSparkles } from 'lucide-react';
+import { apiFetch } from '../utils/api.js';
+import { TOPIC_COUNTS, topicRequestCount, generateTopicBatches, planTopicAppend } from '../utils/vocabTopic.js';
+
+const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const requestPhrase = n => n === 1 ? '1 бесплатного запроса' : `${n} бесплатных запросов`;
+
+export function VocabTopicGenerator({ aiStatus, disabled, currentLevel, draftExists, reviewedRows, canAppend, onReplace, onAppend, onBusyChange, onPreviewChange }) {
+  const [topic, setTopic] = useState('');
+  const [level, setLevel] = useState(currentLevel || 'B2');
+  const [target, setTarget] = useState(20);
+  const [consent, setConsent] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [applying, setApplying] = useState(false);
+  const [retryUntil, setRetryUntil] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const active = useRef(null);
+  const mounted = useRef(true);
+  const applyBusy = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; active.current?.abort(); }; }, []);
+  useEffect(() => { if (!retryUntil) return; const timer = setInterval(() => { const time = Date.now(); setNow(time); if (time >= retryUntil) setRetryUntil(0); }, 1000); return () => clearInterval(timer); }, [retryUntil]);
+  const words = preview?.words || [];
+  const remainingRequests = topicRequestCount(target, words.length);
+  const waitSeconds = Math.max(0, Math.ceil((retryUntil - now) / 1000));
+  const canGenerate = !disabled && !generating && !applying && aiStatus === 'ready' && topic.trim() && remainingRequests > 0 && !waitSeconds && consent;
+  const lockParams = disabled || generating || applying || preview !== null;
+  const append = planTopicAppend(reviewedRows || [], words);
+  const appendAllowed = canAppend && level === currentLevel && append.fits && append.words.length > 0;
+
+  function updateParam(setter, value) { setter(value); setConsent(false); setError(''); }
+  function updatePreview(next) { setPreview(next); onPreviewChange?.(next?.words.length || 0); }
+  function discard() {
+    if (disabled || generating || applying) return;
+    updatePreview(null); setConsent(false); setMessage(''); setError('');
+  }
+  async function generate() {
+    if (!canGenerate || active.current) return;
+    const controller = new AbortController(); active.current = controller;
+    let completed = words;
+    const snapshot = { topic: topic.trim(), level, target };
+    setGenerating(true); onBusyChange?.(true); setConsent(false); setError(''); setRetryUntil(0);
+    updatePreview({ ...snapshot, words: completed });
+    try {
+      await generateTopicBatches({ ...snapshot, previous: completed, signal: controller.signal,
+        requestBatch: (body, signal) => apiFetch('/api/ai/vocab-generate', { method: 'POST', body: JSON.stringify(body), signal }),
+        onRequest: count => { if (mounted.current) setMessage(`Готовим следующие ${count} слов…`); },
+        onBatch: next => { completed = next; if (mounted.current) updatePreview({ ...snapshot, words: next }); },
+      });
+      if (mounted.current) setMessage(`Готово: ${completed.length} из ${target}. Проверьте предложения перед сохранением.`);
+    } catch (err) {
+      if (!mounted.current) return;
+      setMessage(completed.length ? `Подтверждённый черновик: ${completed.length} из ${target}. Его можно использовать сейчас или продолжить позже.` : 'Список ещё не создан. Текущий материал не изменён.');
+      if (controller.signal.aborted) setError('Генерация остановлена. Новых запросов не будет; текущий мог уже уйти в Groq.');
+      else if (err.status === 429) {
+        const seconds = Number(err.data?.retryAfterSeconds);
+        if (Number.isFinite(seconds) && seconds > 0) { const start = Date.now(); setNow(start); setRetryUntil(start + Math.min(Math.ceil(seconds), 3600) * 1000); }
+        setError('Бесплатный лимит Groq временно исчерпан. Принятые пакеты сохранены в черновике. Другие сервисы не вызваны.');
+      } else setError(err.message || 'Не удалось создать слова. Автоматического повтора не будет.');
+    } finally {
+      active.current = null;
+      if (mounted.current) { setGenerating(false); onBusyChange?.(false); }
+    }
+  }
+  async function apply(replace) {
+    if (disabled || generating || applying || applyBusy.current || !words.length || (!replace && !appendAllowed)) return;
+    applyBusy.current = true; setApplying(true);
+    try {
+      const accepted = await (replace ? onReplace({ topic: preview.topic, level: preview.level, words }) : onAppend(append.words));
+      if (mounted.current && accepted) { updatePreview(null); setConsent(false); setMessage(''); setError(''); }
+    } finally { applyBusy.current = false; if (mounted.current) setApplying(false); }
+  }
+
+  return <section className="vs-sheet vs-topic-generator" aria-labelledby="vocab-topic-heading">
+    <div className="vs-topic-head"><div className="vs-topic-icon"><WandSparkles size={25} aria-hidden="true"/></div><div><p className="vs-eyebrow">AI / новый набор</p><h2 id="vocab-topic-heading">Создать набор по теме</h2><p>Задайте тему и уровень. Бесплатный ИИ предложит английские слова, русский перевод и примеры; вы проверите их и сами сохраните.</p></div><span className="vs-topic-badge">Groq Free</span></div>
+    <fieldset className="vs-topic-params" disabled={lockParams} aria-label="Параметры нового набора">
+      <label htmlFor="vocab-generate-topic">Тема или ситуация<input id="vocab-generate-topic" maxLength={120} value={topic} onChange={e => updateParam(setTopic, e.target.value)} placeholder="Например, Small talk at work"/></label>
+      <label htmlFor="vocab-generate-level">Уровень CEFR<select id="vocab-generate-level" value={level} onChange={e => updateParam(setLevel, e.target.value)}>{LEVELS.map(value => <option key={value}>{value}</option>)}</select></label>
+      <fieldset className="vs-topic-quantity"><legend>Сколько слов</legend><div>{TOPIC_COUNTS.map(count => <label key={count} data-selected={target === count}><input type="radio" name="vocab-topic-count" value={count} checked={target === count} onChange={() => updateParam(setTarget, count)}/><span>{count}</span></label>)}</div></fieldset>
+    </fieldset>
+    {aiStatus !== 'ready' && <p className="vs-alert" role="status">{aiStatus === 'loading' ? 'Проверяем доступность бесплатного Groq…' : 'Бесплатный Groq недоступен. Ниже можно вставить свой список или собрать слова вручную.'}</p>}
+    {remainingRequests > 0 && <div className="vs-topic-consent"><label className="vs-consent"><input type="checkbox" checked={consent} disabled={disabled || generating || applying || aiStatus !== 'ready' || !topic.trim() || Boolean(waitSeconds)} onChange={e => setConsent(e.target.checked)}/><span>Разрешаю до {requestPhrase(remainingRequests)} Groq для этой темы. Отправляются только тема, уровень и уже предложенные ИИ слова; не вводите личные данные учеников.</span></label><p className="vs-help">{!topic.trim() && "Сначала укажите тему. "}Пакеты до 8 слов. При лимите работа остановится, принятые слова останутся в черновике. Платные сервисы не используются.</p></div>}
+    <div className="vs-topic-actions">{(remainingRequests > 0 || generating) && <button type="button" className="vp-primary" disabled={!canGenerate} onClick={generate}><Sparkles size={18}/>{generating ? 'Создаём слова…' : words.length ? 'Продолжить генерацию' : 'Создать черновик слов'} <ArrowRight size={17}/></button>}{generating && <button type="button" className="vp-secondary" onClick={() => active.current?.abort()}><Square size={15}/> Остановить</button>}{!generating && preview && <button type="button" className="vp-plain" disabled={disabled || applying} onClick={discard}>{words.length ? 'Отбросить этот черновик' : 'Изменить параметры'}</button>}</div>
+    {waitSeconds > 0 && <p className="vs-help">Следующий запрос можно разрешить через {waitSeconds} сек. Он не запустится автоматически.</p>}
+    {preview && <div className="vs-topic-progress" role="status"><div><strong>{words.length} / {target}</strong><span>{message || 'Готовим черновик'}</span></div><progress aria-label="Получено слов" max={target} value={words.length}/></div>}
+    {error && <p role="alert" className="vs-alert vs-alert--error">{error}</p>}
+    {words.length > 0 && <section className="vs-topic-preview" aria-labelledby="vocab-topic-preview-heading"><div className="vs-topic-preview-head"><div><h3 id="vocab-topic-preview-heading">Предложенные слова</h3><p>Это ещё не сохранённый набор. Прочитайте предложения, затем перенесите в редактируемую таблицу.</p></div><span>{words.length} · {level}</span></div><ol className="vs-topic-preview-list">{words.map((word, i) => <li key={word.word}><span>{String(i + 1).padStart(2, '0')}</span><div><strong>{word.word}</strong><small>{word.translation}</small><p>{word.example}</p></div></li>)}</ol><p className="vs-help">{draftExists ? 'Ваш исходный список и ручные правки пока не изменены.' : 'После переноса вы сможете изменить каждое слово, перевод и пример.'}</p><div className="vs-topic-actions">{!draftExists ? <button type="button" className="vp-primary" disabled={disabled || generating || applying} onClick={() => apply(true)}>Перенести {words.length} слов в таблицу <ArrowDown size={18}/></button> : <><button type="button" className="vp-secondary" disabled={disabled || generating || applying || !appendAllowed} onClick={() => apply(false)}>Добавить {append.words.length} новых слов</button><button type="button" className="vp-primary" disabled={disabled || generating || applying} onClick={() => apply(true)}>Заменить текущий черновик</button></>}</div>{draftExists && (!canAppend || level !== currentLevel || !append.fits || append.duplicateCount > 0) && <p className="vs-help">{!canAppend ? 'Для добавления сначала разберите исходник и завершите проверку таблицы. ' : level !== currentLevel ? 'Для добавления уровни текущего и нового набора должны совпадать. ' : !append.fits ? 'Добавление превысит 40 слов; уменьшите текущий список или замените черновик. ' : ''}{append.duplicateCount > 0 && `При добавлении пропускаются совпадающие английские слова: ${append.duplicateCount}.`}</p>}</section>}
+  </section>;
+}
