@@ -1,68 +1,18 @@
 import {layoutWarnings} from '../../lessonLayout.js';
 import React, { useState, useRef, useEffect } from 'react';
-import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles, Download, CheckCircle2, ArrowRight, LoaderCircle, RotateCcw } from 'lucide-react';
+import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles, Download, CheckCircle2, ArrowRight, LoaderCircle, RotateCcw, Clock3 } from 'lucide-react';
 import { VisualBuilderView } from './VisualBuilderView.jsx';
 import { restoreEditorDraft, importEditorLesson } from './builder/lessonDraft.js';
+import { chooseStableLessonId, createStableLessonId, prepareBuilderSave } from './builder/builderSave.js';
 import './builder/create-lesson-design.css';
+import './builder/builder-ai-design.css';
 import { compressAndUploadImage } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
-
-async function loadPdfJs() {
-  if (typeof window === 'undefined') return;
-  if (!window.pdfjsLib) {
-    await new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-      script.onload = resolve;
-      script.onerror = () => reject(new Error('Не удалось загрузить PDF ридер'));
-      document.head.appendChild(script);
-    });
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  }
-}
-
-async function extractTextFromPdfFile(file) {
-  if (typeof window === 'undefined') return '';
-  await loadPdfJs();
-
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  let fullText = '';
-
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const textContent = await page.getTextContent();
-    const pageText = textContent.items.map(item => item.str).join(' ');
-    fullText += `\n--- PAGE ${i} ---\n` + pageText;
-  }
-
-  return fullText;
-}
-
-async function renderPdfPagesToImages(file, maxPages = 6) {
-  if (typeof window === 'undefined') return [];
-  await loadPdfJs();
-
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const pageImages = [];
-  const pagesToProcess = Math.min(pdf.numPages, maxPages);
-
-  for (let i = 1; i <= pagesToProcess; i++) {
-    const page = await pdf.getPage(i);
-    const viewport = page.getViewport({ scale: 1.25 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    const ctx = canvas.getContext('2d');
-
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    pageImages.push(canvas.toDataURL('image/jpeg', 0.8));
-  }
-
-  return pageImages;
-}
+import { useProgressiveLesson } from './builder/useProgressiveLesson.js';
+import { ProgressiveLessonPanel } from './builder/ProgressiveLessonPanel.jsx';
+import { ScaffoldReviewPanel } from './builder/ScaffoldReviewPanel.jsx';
+import { prepareScaffoldProposal, scaffoldFieldLimits } from './builder/scaffoldLesson.js';
 
 const DEFAULT_LESSON = {
   title: 'New Interactive Lesson',
@@ -94,31 +44,60 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const [draft, setDraft] = useState(() => {
     try { return draftKey && localStorage.getItem(draftKey); } catch { return null; }
   });
+  const draftIdKey=draftKey&&draftKey+':id';
+  const stableId=useRef(null);
+  if(!stableId.current){
+    let stored=null;
+    try{if(draft&&draftIdKey)stored=localStorage.getItem(draftIdKey);}catch{}
+    stableId.current=chooseStableLessonId(initialLesson?.id,stored);
+  }
+  const pendingDraft=useRef(null);
+  const draftTimer=useRef(null);
   const [draftStatus, setDraftStatus] = useState('');
   const [saving, setSaving] = useState(false);
   const [jsonError, setJsonError] = useState('');
   const [previousGenerated, setPreviousGenerated] = useState(null);
-  function storeDraft(text, kind = 'visual') {
-    if (!draftKey || draft || !mounted.current) return;
-    try {
-      // Keep the last editable canvas if a JSON edit is unfinished when the
-      // teacher closes or reloads the browser. Do not overwrite that fallback
-      // with invalid text or silently discard it on a quota error.
-      if (kind === 'json' && !localStorage.getItem(backupKey)) {
-        localStorage.setItem(backupKey, JSON.stringify(latestLessonRef.current));
-      }
-      localStorage.setItem(draftKey, text);
-      if (kind === 'visual') localStorage.removeItem(backupKey);
-      setDraftStatus('Черновик сохранён на устройстве');
-    } catch {
-      setDraftStatus('Не удалось сохранить черновик. Сохраните урок вручную.');
+  function flushDraft(showStatus=true) {
+    clearTimeout(draftTimer.current);draftTimer.current=null;
+    const pending=pendingDraft.current;
+    if(!pending||!draftKey)return;
+    try{
+      // The backup and ID are separate from raw JSON; malformed JSON never
+      // replaces the last editable canvas if backup storage fails.
+      if(pending.kind==='json'&&!localStorage.getItem(backupKey))localStorage.setItem(backupKey,JSON.stringify(pending.backup));
+      localStorage.setItem(draftIdKey,pending.id);
+      localStorage.setItem(draftKey,typeof pending.value==='string'?pending.value:JSON.stringify(pending.value));
+      if(pending.kind==='visual')localStorage.removeItem(backupKey);
+      pendingDraft.current=null;
+      if(showStatus&&mounted.current)setDraftStatus('Черновик сохранён на устройстве');
+    }catch{
+      if(showStatus&&mounted.current)setDraftStatus('Не удалось сохранить черновик. Скачайте JSON или сохраните урок вручную.');
     }
   }
-  function discardDraft() {
-    try {
-      if (draftKey) { localStorage.removeItem(draftKey); localStorage.removeItem(backupKey); }
-    } catch {}
-    if (mounted.current) { setDraft(null); setDraftStatus(''); }
+  function storeDraft(value,kind='visual') {
+    if(!draftKey||draft||!mounted.current)return;
+    pendingDraft.current={value,kind,id:stableId.current,backup:kind==='json'?latestLessonRef.current:null};
+    clearTimeout(draftTimer.current);
+    setDraftStatus('Сохраняем локальный черновик…');
+    draftTimer.current=setTimeout(()=>flushDraft(),250);
+  }
+  useEffect(()=>{
+    const flush=()=>flushDraft(false);
+    const visibility=()=>{if(document.visibilityState==='hidden')flush();};
+    window.addEventListener('pagehide',flush);
+    document.addEventListener('visibilitychange',visibility);
+    return()=>{window.removeEventListener('pagehide',flush);document.removeEventListener('visibilitychange',visibility);flush();};
+  },[draftKey]);
+  function discardDraft(resetIdentity=false) {
+    clearTimeout(draftTimer.current);pendingDraft.current=null;
+    try{if(draftKey){localStorage.removeItem(draftKey);localStorage.removeItem(backupKey);localStorage.removeItem(draftIdKey);}}catch{}
+    if(mounted.current){
+      if(resetIdentity&&!initialLesson?.id){
+        stableId.current=createStableLessonId();
+        applyVisual({...initialLesson||DEFAULT_LESSON,id:stableId.current},false);
+      }
+      setDraft(null);setDraftStatus('');
+    }
   }
   async function saveLesson(value) {
     if (operation.current) return;
@@ -126,39 +105,43 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     setSaving(true);
     setErrorMsg('');
     try {
-      if (await onSaveLesson(value)) discardDraft();
+      flushDraft();
+      const ready=prepareBuilderSave({...value,id:stableId.current},initialLesson);
+      storeDraft(ready);flushDraft();
+      if (await onSaveLesson(ready)) discardDraft();
       else if (mounted.current) setErrorMsg('Урок не сохранён. Материал остаётся в редакторе — попробуйте снова.');
     } catch (e) {
-      if (mounted.current) setErrorMsg(e.message || 'Ошибка сохранения. Материал остаётся в редакторе.');
+      if (mounted.current) { const message=e.message||'Ошибка сохранения. Материал остаётся в редакторе.'; setErrorMsg(message); toast.error(message); }
     } finally { operation.current = false; if (mounted.current) setSaving(false); }
   }
-  function parseEditor(text) { return importEditorLesson(text, initialLesson?.id); }
-  const startingLesson = initialLesson || DEFAULT_LESSON;
+  function parseEditor(text) { return importEditorLesson(text, stableId.current, initialLesson); }
+  const startingLesson = {...initialLesson||DEFAULT_LESSON,id:stableId.current};
   const [mode, setMode] = useState(initialLesson ? 'visual' : 'topic_ai');
   const [builderSeedLesson, setBuilderSeedLesson] = useState(startingLesson);
   const latestLessonRef = useRef(startingLesson);
   const [jsonText, setJsonText] = useState(JSON.stringify(startingLesson, null, 2));
   function applyVisual(value, persist = true) {
+    value={...value,id:stableId.current};
     latestLessonRef.current = value;
     setBuilderSeedLesson(value);
     const text = JSON.stringify(value, null, 2);
     setJsonText(text);
     jsonDirty.current = false;
     setJsonError('');
-    if (persist) { authored.current = true; storeDraft(text); }
+    if (persist) { authored.current = true; storeDraft(value); }
   }
   function restoreDraft() {
     setDraft(null);
     setDraftStatus('Локальный черновик восстановлен');
     authored.current = true;
     try {
-      applyVisual(restoreEditorDraft(draft, initialLesson?.id), false);
+      applyVisual(restoreEditorDraft(draft, stableId.current, initialLesson), false);
       setMode('visual');
     } catch (e) {
       try {
         const backup = backupKey && localStorage.getItem(backupKey);
         if (backup) {
-          const value = restoreEditorDraft(backup, initialLesson?.id);
+          const value = restoreEditorDraft(backup, stableId.current, initialLesson);
           latestLessonRef.current = value;
           setBuilderSeedLesson(value);
         }
@@ -173,7 +156,32 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const [topicInput, setTopicInput] = useState('');
   const [topicLevel, setTopicLevel] = useState('B1');
   const [optionalSourceText, setOptionalSourceText] = useState('');
+  const [topicContext,setTopicContext]=useState('');
   const [topicFormat, setTopicFormat] = useState('live');
+  const [topicHosted,setTopicHosted]=useState(false);
+  const [scanHosted,setScanHosted]=useState(false);
+  const [aiStatus,setAiStatus]=useState(null);
+  useEffect(()=>{
+    let active=true;
+    apiFetch('/api/ai/status',{timeoutMs:10000}).then(value=>{if(active)setAiStatus(value);}).catch(()=>{});
+    return()=>{active=false;};
+  },[]);
+  const progressiveAvailable=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(p=>p.provider==='groq'&&p.progressiveLesson===true);
+  const staged=useProgressiveLesson({storageKey:draftKey&&draftKey+':progressive-v1',
+    cooldownKey:draftOwner&&'lesson-groq-cooldown:'+draftOwner,available:progressiveAvailable});
+  const scaffoldAvailable=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(p=>p.provider==='groq'&&p.scaffold===true);
+  const [generationKind,setGenerationKind]=useState(()=>staged.job||staged.corrupted?'progressive':'scaffold');
+  const [scaffoldProposal,setScaffoldProposal]=useState(null);
+  const scaffoldMode=generationKind==='scaffold';
+  const scaffoldLimits=scaffoldMode?scaffoldFieldLimits({topic:topicInput,context:topicContext,text:optionalSourceText}):null;
+  const [topicDuration,setTopicDuration]=useState(45);
+  const stagedActive=staged.running||staged.inFlight;
+  const stagedMode=generationKind==='progressive';
+  const progressiveSource={topic:topicInput,level:topicLevel,context:topicContext,text:optionalSourceText,format:topicFormat,durationMinutes:topicDuration};
+  const aiLocal=Boolean(aiStatus?.local?.text);
+  const aiHosted=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(provider=>provider.text);
+  const providerMessage=aiLocal?'Настроена приватная модель.':aiHosted?'Настроен бесплатный облачный провайдер. Требуется отдельное согласие.':'Вручную можно работать без ИИ. Настроенный сервер пока не подтверждён.';
+
 
   const [docText, setDocText] = useState('');
   const [docImages, setDocImages] = useState([]);
@@ -191,11 +199,12 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const busyText = saving ? 'Сохраняем урок…' : generating ? 'Создаём урок по теме…' : scanningDoc ? 'Распознаём материал…' : 'Читаем файл…';
 
   const handleModeSwitch = (nextMode) => {
-    if (operation.current || mode === nextMode) return;
+    if (operation.current || stagedActive || mode === nextMode) return;
+    flushDraft();
     if (mode === 'visual') setBuilderSeedLesson(latestLessonRef.current);
     if (mode === 'json' && jsonDirty.current) {
       try {
-        applyVisual(restoreEditorDraft(jsonText, initialLesson?.id));
+        applyVisual(restoreEditorDraft(jsonText, stableId.current, initialLesson));
       } catch (e) {
         setJsonError(e.message);
         toast.error('Проверьте JSON, прежде чем менять режим.');
@@ -224,8 +233,38 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     setMode('visual');
     setBanner(message);
   }
+  async function acceptScaffold(proposal) {
+    if(operation.current||!proposal?.lesson||proposal!==scaffoldProposal)return;
+    operation.current=true;
+    try {
+      if(!await allowReplacement()||!mounted.current)return;
+      flushDraft();
+      acceptGenerated({jsonText:JSON.stringify(proposal.lesson)},'Основа урока готова: текст, локальный голос устройства и одно задание. Добавляйте нужные блоки в LEGO.');
+      setScaffoldProposal(null);
+      flushDraft();
+    } finally {operation.current=false;}
+  }
+  async function acceptStaged(checkpoint) {
+    if (operation.current||stagedActive||!checkpoint?.finalJsonText) return;
+    operation.current=true;
+    try {
+      if(!await allowReplacement()||!mounted.current)return;
+      const current=staged.currentCheckpoint();
+      if(current?.id!==checkpoint.id||current?.finalJsonText!==checkpoint.finalJsonText)throw Error('Поэтапный черновик изменился в другой вкладке. Проверьте его заново.');
+      flushDraft();
+      acceptGenerated({jsonText:checkpoint.finalJsonText},'Четыре части готовы. В конструкторе можно отредактировать и сохранить урок.');
+      // Do not remove the independently recoverable stage checkpoint until
+      // the accepted visual draft is safely persisted on this device.
+      flushDraft();
+      if(!pendingDraft.current)staged.discard();
+    } finally {operation.current=false;}
+  }
+  async function discardStaged() {
+    if(stagedActive)return;
+    if(await confirm({title:'Удалить поэтапный черновик?',message:'Полученные части и параметры этого запуска будут удалены с устройства. Текущий урок и обычный черновик останутся без изменений.',confirmText:'Удалить этапы',danger:true}))staged.discard();
+  }
   async function undoGeneration() {
-    if (!previousGenerated || operation.current) return;
+    if (!previousGenerated || operation.current || stagedActive) return;
     if (!await confirm({ title: 'Вернуть предыдущий вариант?', message: 'Текущие изменения нового варианта будут заменены предыдущим черновиком.', confirmText: 'Вернуть' })) return;
     const value = previousGenerated;
     setPreviousGenerated(null);
@@ -276,9 +315,19 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     }
 
     if (operation.current) return;
+    if(scaffoldMode&&scaffoldLimits.over){
+      setErrorMsg(scaffoldLimits.error);
+      return;
+    }
+    if(scaffoldMode&&(!scaffoldAvailable||!topicHosted)){
+      setErrorMsg('Для основы урока требуется настроенный бесплатный Groq и ваше согласие на этот запрос. Конструктор доступен вручную.');
+      return;
+    }
     operation.current = true;
-    if (!await allowReplacement()) { operation.current = false; return; }
+    // Compact mode previews the result before requesting a replacement.
+    if (!scaffoldMode&&!await allowReplacement()) { operation.current = false; return; }
     if (!mounted.current) { operation.current = false; return; }
+    const allowHosted=topicHosted;setTopicHosted(false);flushDraft();
     setGenerating(true);
     setBanner('');
     setErrorMsg('');
@@ -286,18 +335,22 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     try {
       const data = await apiFetch('/api/ai/generate', {
         method: 'POST',
-        timeoutMs: 45000,
+        timeoutMs: 65000,
         body: JSON.stringify({
           topic: topicInput.trim(),
           level: topicLevel,
-          text: optionalSourceText.trim(),
-          format: topicFormat
+          text: scaffoldMode&&optionalSourceText.trim()?optionalSourceText:optionalSourceText.trim(),
+          ...(scaffoldMode?{mode:'scaffold',durationMinutes:Number(topicDuration)}:{sourceText:optionalSourceText.trim()}),
+          context: topicContext.trim(),
+          format: topicFormat, allowHosted
         })
       });
 
       if (!mounted.current) return;
-      if (data?.success && data.jsonText) acceptGenerated(data, `Черновик «${topicInput.trim()}» готов. Проверьте задания перед сохранением.`);
-      else setErrorMsg(data?.error || 'Ошибка генерации. Попробуйте ещё раз.');
+      if (data?.success && data.jsonText) {
+        if(scaffoldMode){setScaffoldProposal(prepareScaffoldProposal(data));setBanner('Основа готова. Проверьте текст и пример упражнения, затем откройте в LEGO.');}
+        else acceptGenerated(data, `Черновик «${topicInput.trim()}» готов. Проверьте задания перед сохранением.`);
+      } else setErrorMsg(data?.error || 'Ошибка генерации. Попробуйте ещё раз.');
     } catch (e) {
       if (mounted.current) setErrorMsg(e.message || 'Ошибка соединения с AI сервисом.');
     } finally {
@@ -312,6 +365,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     if (!file || operation.current) return;
     operation.current = true;
     setReadingFile(true);
+    setScanHosted(false);
     setBanner('');
     setErrorMsg('');
 
@@ -323,16 +377,15 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         setDocImages(prev => [...prev, compressed]);
         setBanner(`Фото ${file.name} прикреплено для распознавания.`);
       } else if (name.endsWith('.pdf') || file.type === 'application/pdf') {
-        const extracted = await extractTextFromPdfFile(file);
+        // The local parser is lazy-loaded only when a PDF is selected.
+        const { readPdfForImport } = await import('../utils/pdfImport.js');
+        const { text: extracted, images: photos } = await readPdfForImport(file);
         if (!mounted.current) return;
-        const cleanChars = extracted.replace(/--- PAGE \d+ ---/g, '').trim();
-        if (cleanChars.length > 80) {
+        if (!photos.length) {
           setDocText(extracted);
           setDocImages([]);
           setBanner(`Текст из ${file.name} извлечён. Проверьте его перед генерацией.`);
         } else {
-          const photos = await renderPdfPagesToImages(file, 6);
-          if (!mounted.current) return;
           setDocImages(photos);
           setDocText(`[Сканированный PDF: ${file.name} — ${photos.length} стр.]`);
           setBanner(`Первые ${photos.length} страниц подготовлены как изображения (до 6 страниц за раз).`);
@@ -346,7 +399,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       } else {
         throw new Error('Поддерживаются PDF, PNG, JPG, WEBP, TXT и JSON. Для DOCX вставьте текст или экспортируйте в PDF.');
       }
-      if (!docTopic) setDocTopic(file.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' '));
+      // A file name can contain personal details. Topic is separately authored by the teacher.
     } catch (err) {
       if (mounted.current) setErrorMsg('Не удалось прочитать файл: ' + err.message);
     } finally {
@@ -356,7 +409,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   };
 
   const handleRemoveImage = (idx) => {
-    setDocImages(prev => prev.filter((_, i) => i !== idx));
+    setDocImages(prev => prev.filter((_, i) => i !== idx));setScanHosted(false);
     if (docImages.length === 1 && docText.startsWith('[Сканированный PDF:')) setDocText('');
   };
 
@@ -370,6 +423,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     operation.current = true;
     if (!await allowReplacement()) { operation.current = false; return; }
     if (!mounted.current) { operation.current = false; return; }
+    const allowHosted=scanHosted;setScanHosted(false);flushDraft();
     setScanningDoc(true);
     setBanner('');
     setErrorMsg('');
@@ -377,12 +431,12 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     try {
       const data = await apiFetch('/api/ai/scan-doc', {
         method: 'POST',
-        timeoutMs: 45000,
+        timeoutMs: 65000,
         body: JSON.stringify({
           text: docText.trim(),
           images: docImages,
           topic: docTopic.trim() || 'Scanned Practice Lesson',
-          level: docLevel
+          level: docLevel, allowHosted
         })
       });
 
@@ -414,7 +468,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         <div><strong>Есть локальный черновик</strong><p>Восстановите его, чтобы продолжить, или начните заново.</p></div>
         <button type="button" className="creation-primary" onClick={restoreDraft}>Восстановить</button>
         <button type="button" className="creation-secondary" onClick={async () => {
-          if (await confirm({ title: 'Удалить локальный черновик?', message: 'Восстановить несохранённые изменения после удаления не получится.', confirmText: 'Удалить', danger: true })) discardDraft();
+          if (await confirm({ title: 'Удалить локальный черновик?', message: 'Восстановить несохранённые изменения после удаления не получится.', confirmText: 'Удалить', danger: true })) discardDraft(true);
         }}>Удалить черновик</button>
       </div>}
       {(draftStatus || busy) && <div role="status" aria-live="polite" className="creation-status">
@@ -426,7 +480,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             const Icon = tab.icon;
             const active = mode === tab.id;
             return <button key={tab.id} type="button" data-tone={tab.tone} aria-label={tab.label} aria-pressed={active}
-              onClick={() => handleModeSwitch(tab.id)} className="creation-mode">
+              disabled={stagedActive&&mode!==tab.id} onClick={() => handleModeSwitch(tab.id)} className="creation-mode">
               <span className="creation-mode-icon"><Icon size={20} aria-hidden="true"/></span>
               <span><strong>{tab.label}</strong><small>{tab.note}</small></span>
               {active && <CheckCircle2 className="creation-mode-check" size={17} aria-hidden="true"/>}
@@ -452,7 +506,12 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         </div>
       )}
 
-      {previousGenerated && <button type="button" className="creation-secondary" onClick={undoGeneration}><RotateCcw size={15}/> Вернуть предыдущий урок</button>}
+      {(staged.job||staged.corrupted)&&mode!=='topic_ai'&&<div className="creation-notice">
+        <Clock3 size={18} aria-hidden="true"/> <span>На устройстве есть отдельный поэтапный черновик{staged.job?' · '+staged.job.completed.length+' из 4 частей':''}.</span>
+        <button type="button" className="creation-secondary" onClick={()=>{setGenerationKind('progressive');handleModeSwitch('topic_ai');}}>Открыть этапы</button>
+      </div>}
+
+      {previousGenerated && <button type="button" className="creation-secondary" disabled={stagedActive} onClick={undoGeneration}><RotateCcw size={15}/> Вернуть предыдущий урок</button>}
 
       {mode === 'topic_ai' && (
         <div className="creation-sheet max-w-3xl mx-auto space-y-6" data-tone="violet">
@@ -462,15 +521,25 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 <Sparkles className="w-5 h-5" />
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                Генерация урока по теме
+                {scaffoldMode?'Основа урока по теме':'Генерация урока по теме'}
               </h2>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
-              AI подготовит черновик с текстом, словарём, грамматикой и заданиями. Затем его можно отредактировать в конструкторе.
+              {scaffoldMode?'Один запрос: план страниц, основной текст, сценарий аудио и одно пробное задание. Остальные блоки добавьте в LEGO по своему выбору.':'ИИ подготовит более полный черновик; всё можно отредактировать в конструкторе.'}
             </p>
           </div>
 
-          <div className="space-y-4">
+          <div className="progressive-mode-switch scaffold-mode-switch" role="group" aria-label="Способ AI генерации">
+            <button type="button" aria-pressed={scaffoldMode} disabled={stagedActive} className="scaffold-choice"
+              onClick={()=>{setGenerationKind('scaffold');setTopicHosted(false);}}><strong>Стартовый план</strong><small>Рекомендуем · 1 запрос, дальше LEGO</small></button>
+            <button type="button" aria-pressed={generationKind==='single'} disabled={stagedActive}
+              onClick={()=>{setGenerationKind('single');setTopicHosted(false);}}><strong>Обычная генерация</strong><small>Дополнительно · полный урок</small></button>
+            <button type="button" aria-pressed={stagedMode} disabled={stagedActive}
+              onClick={()=>{setGenerationKind('progressive');setTopicHosted(false);}}><strong>Поэтапно · бесплатный Groq</strong>
+              <small>{staged.job?staged.job.completed.length+' из 4 частей · продолжить':progressiveAvailable?'Эксперимент · 4 части, паузы':'Эксперимент · не настроен'}</small></button>
+          </div>
+
+          {(!stagedMode||(!staged.job&&!staged.corrupted))&&<fieldset className="space-y-4 min-w-0" disabled={stagedActive}>
             <div>
               <label htmlFor="creation-topic" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                 Тема урока (Topic) *
@@ -478,10 +547,15 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               <input id="creation-topic"
                 type="text"
                 value={topicInput}
-                onChange={e => setTopicInput(e.target.value)}
+                aria-describedby={scaffoldMode?'scaffold-topic-limit':undefined}
+                aria-invalid={scaffoldMode&&scaffoldLimits.topic.over?true:undefined}
+                onChange={e => {setTopicInput(e.target.value);setTopicHosted(false);}}
                 placeholder="например: Twenty One Pilots, Job Interview, Travel in Rome..."
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-sm font-bold text-slate-900 outline-none transition"
               />
+              {scaffoldMode&&<p id="scaffold-topic-limit" className={`creation-help ${scaffoldLimits.topic.over?'text-rose-700 font-semibold':''}`} aria-live="polite">
+                {scaffoldLimits.topic.chars}/200 знаков · {scaffoldLimits.topic.bytes}/400 байт UTF-8 {scaffoldLimits.topic.over?'· превышен лимит':''}
+              </p>}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -491,7 +565,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 </label>
                 <select id="creation-topic-level"
                   value={topicLevel}
-                  onChange={e => setTopicLevel(e.target.value)}
+                  onChange={e => {setTopicLevel(e.target.value);setTopicHosted(false);}}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
                 >
                   <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
@@ -504,7 +578,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 </label>
                 <select id="creation-format"
                   value={topicFormat}
-                  onChange={e => setTopicFormat(e.target.value)}
+                  onChange={e => {setTopicFormat(e.target.value);setTopicHosted(false);}}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
                 >
                   <option value="live">Урок с учителем (Live)</option>
@@ -514,19 +588,40 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </div>
 
             <div>
+              <label htmlFor="creation-context" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">Контекст занятия (необязательно)</label>
+              <textarea id="creation-context" rows="2" maxLength={scaffoldMode?undefined:5000} value={topicContext}
+                aria-describedby={scaffoldMode?'scaffold-context-limit':undefined} aria-invalid={scaffoldMode&&scaffoldLimits.context.over?true:undefined}
+                onChange={e=>{setTopicContext(e.target.value);setTopicHosted(false);}}
+                placeholder="Например: взрослый ученик, поездка в Лондон, больше разговорной практики"
+                className="w-full p-3 border rounded-xl text-sm" />
+              {scaffoldMode?<p id="scaffold-context-limit" className={`creation-help ${scaffoldLimits.context.over?'text-rose-700 font-semibold':''}`} aria-live="polite">Цель, аудитория и предпочтения занятия · {scaffoldLimits.context.bytes}/600 байт UTF-8 {scaffoldLimits.context.over?'· превышен лимит':''}</p>:
+                <p className="creation-help">Цель, аудитория и предпочтения занятия · до 5 000 знаков</p>}
+            </div>
+
+            <div>
               <label htmlFor="creation-source" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">
                 Дополнительный текст или статья (Необязательно)
               </label>
               <textarea id="creation-source"
-                rows="4"
+                rows="4" maxLength={scaffoldMode?undefined:12000}
+                aria-describedby={scaffoldMode?'scaffold-source-limit':undefined} aria-invalid={scaffoldMode&&scaffoldLimits.text.over?true:undefined}
                 value={optionalSourceText}
-                onChange={e => setOptionalSourceText(e.target.value)}
+                onChange={e => {setOptionalSourceText(e.target.value);setTopicHosted(false);}}
                 placeholder="Если у вас уже есть конкретный текст или транскрипт, вставьте его сюда..."
                 className="w-full p-4 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-sans text-slate-800 outline-none leading-relaxed"
               />
+              {scaffoldMode&&<p id="scaffold-source-limit" className={`creation-help ${scaffoldLimits.text.over?'text-rose-700 font-semibold':''}`} aria-live="polite">{scaffoldLimits.text.bytes}/2500 байт UTF-8. Исходный текст сохраняется без обрезки. {scaffoldLimits.text.over?'Превышен лимит.':''}</p>}
             </div>
-          </div>
+            {scaffoldMode&&scaffoldLimits.over&&<p role="status" className="creation-notice creation-error">{scaffoldLimits.error}</p>}
+          </fieldset>}
 
+          {stagedMode?<ProgressiveLessonPanel run={staged} input={progressiveSource} onDurationChange={setTopicDuration}
+            onAccept={acceptStaged} onDiscard={discardStaged} onExit={onCancel}/>:<>
+          <div className="lego-ai-provider">
+            <p className="creation-help">{scaffoldMode?(scaffoldAvailable?'Настроен проверенный бесплатный Groq. Доступность проверяется при запросе.':'Бесплатный Groq для стартового плана не подтверждён. LEGO и обычный режим остаются доступными.'):providerMessage}</p>
+            <label className="lego-ai-consent"><input type="checkbox" checked={topicHosted} disabled={scaffoldMode&&!scaffoldAvailable} onChange={e=>setTopicHosted(e.target.checked)}/>
+              {scaffoldMode?'Разрешаю отправить тему, контекст и дополнительный материал бесплатному Groq для одного запроса. Аудио в облаке не создаётся.':'Разрешаю отправить тему, контекст и дополнительный текст настроенному бесплатному облачному провайдеру для этого запроса. Без отметки — только приватный сервер.'}</label>
+          </div>
           <div className="creation-actions">
             <button
               type="button"
@@ -537,14 +632,16 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </button>
             <button
               type="button"
-              disabled={generating || !topicInput.trim()}
+              disabled={generating || !topicInput.trim() || (scaffoldMode&&(!scaffoldAvailable||!topicHosted||scaffoldLimits.over))}
               onClick={handleGenerateFromTopic}
               className="creation-primary"
             >
               <Sparkles className="w-4 h-4" />
-              <span>{generating ? 'AI создаёт урок...' : 'Сгенерировать урок'}</span>
+              <span>{scaffoldMode?(generating?'Готовим основу…':'Создать основу урока'):(generating?'AI создаёт урок...':'Сгенерировать урок')}</span>
             </button>
           </div>
+          {scaffoldMode&&scaffoldProposal&&<ScaffoldReviewPanel key={scaffoldProposal.reviewId} proposal={scaffoldProposal} onAccept={acceptScaffold} onDiscard={()=>setScaffoldProposal(null)}/>}
+          </>}
         </div>
       )}
 
@@ -573,7 +670,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 <input id="creation-doc-topic"
                   type="text"
                   value={docTopic}
-                  onChange={e => setDocTopic(e.target.value)}
+                  onChange={e => {setDocTopic(e.target.value);setScanHosted(false);}}
                   placeholder="например: Test 35: Advanced Vocabulary"
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white rounded-2xl text-xs font-bold text-slate-900 outline-none"
                 />
@@ -585,7 +682,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 </label>
                 <select id="creation-doc-level"
                   value={docLevel}
-                  onChange={e => setDocLevel(e.target.value)}
+                  onChange={e => {setDocLevel(e.target.value);setScanHosted(false);}}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
                 >
                   <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
@@ -638,13 +735,17 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               <textarea id="creation-doc-text"
                 rows="10"
                 value={docText}
-                onChange={e => setDocText(e.target.value)}
+                onChange={e => {setDocText(e.target.value);setScanHosted(false);}}
                 placeholder="Загрузите PDF / фото страниц или вставьте скопированный текст из учебника..."
                 className="w-full p-4 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-mono text-slate-900 outline-none leading-relaxed"
               />
             </div>
           </div>
 
+          <div className="lego-ai-provider">
+            <p className="creation-help">{providerMessage}</p>
+            <label className="lego-ai-consent"><input type="checkbox" checked={scanHosted} onChange={e=>setScanHosted(e.target.checked)}/> Разрешаю отправить прикреплённые текст и изображения настроенному бесплатному облачному провайдеру для этого запроса. Без отметки — только приватный сервер.</label>
+          </div>
           <div className="creation-actions">
             <button
               type="button"
@@ -673,7 +774,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           onChangeLesson={l => {
             if (l !== latestLessonRef.current) {
               authored.current = true;
-              storeDraft(JSON.stringify(l));
+              storeDraft(l);
             }
             latestLessonRef.current = l;
           }}

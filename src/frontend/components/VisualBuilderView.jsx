@@ -1,15 +1,30 @@
 import { LessonPreview } from './LessonPreview.jsx';
-import { Copy, Eye, ChevronDown, ChevronUp, Trash2, Puzzle, Layers3, MessageCircle, Plus, Save, Sparkles, GripVertical, LayoutPanelLeft } from 'lucide-react';
+import { Copy, Eye, ChevronDown, ChevronUp, Trash2, Puzzle, Layers3, MessageCircle, Plus, Save, Sparkles, GripVertical, LayoutPanelLeft, Minus as MinusIcon } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { BuilderPagesBar } from './builder/BuilderPagesBar.jsx';
-import { createLessonTemplate, createDefaultBlock, insertBuilderBlocks, seedBuilderLesson } from './builder/lessonBuilder.js';
+import { createLessonTemplate, createDefaultBlock, createEmptyBlock, insertBuilderBlocks, seedBuilderLesson } from './builder/lessonBuilder.js';
 import { BuilderPalette } from './builder/BuilderPalette.jsx';
 import { EditableBlockCard } from './builder/EditableBlockCard.jsx';
 import { BuilderAiModal } from './builder/BuilderAiModal.jsx';
 import { normalizeBlockType } from './BlockRenderer.jsx';
-import { blockPresentation } from './builder/blockPresentation.js';
+import { blockPresentation, BLOCK_GROUPS } from './builder/blockPresentation.js';
+import { canGenerate, canRevise, material, createAiTarget, applyBuilderProposal, undoBuilderProposal, updateBuilderBlock } from './builder/builderAi.js';
 import './builder/builder-design.css';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+
+function QuickInsertMenu({onManual,onGenerate,onClose}) {
+  const [type,setType]=useState('text');
+  const [blank,setBlank]=useState(false);
+  return <div className="lego-quick-insert">
+    <label>Вставить сюда<select aria-label="Тип блока для вставки" value={type} onChange={e=>setType(e.target.value)}>
+      {BLOCK_GROUPS.map(group=><optgroup key={group.title} label={group.title}>{group.items.map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}</optgroup>)}
+    </select></label>
+    <label className="lego-palette-blank"><input type="checkbox" checked={blank} onChange={e=>setBlank(e.target.checked)}/> Пустой блок</label>
+    <button className="lego-ai-secondary" type="button" onClick={()=>onManual(type,blank)}><Plus size={16}/> Вручную</button>
+    <button className="lego-ai-primary" type="button" disabled={!canGenerate(type)} onClick={()=>onGenerate(type)}><Sparkles size={16}/> С ИИ</button>
+    <button className="lego-ai-icon" type="button" aria-label="Закрыть меню вставки" onClick={onClose}>✕</button>
+  </div>;
+}
 
 const DEFAULT_LESSON = {
   title: 'New Interactive English Lesson',
@@ -83,39 +98,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     return list;
   }, [lesson]);
 
-  const extractLessonContext = (overrideBlockId) => {
-    if (overrideBlockId) {
-      const found = availableSourceBlocks.find(b => b.id === overrideBlockId);
-      if (found) {
-        if (found.type === 'grammar_card') {
-          return `Grammar Rule: ${found.title || ''}\nFormula: ${found.formula || ''}\nExplanation: ${found.explanation || ''}\nExamples: ${(found.examples || []).join('; ')}`;
-        }
-        if (found.type === 'video' || found.type === 'audio') {
-          return `Title: ${found.title || 'Media Presentation'}\nTranscript / Content:\n${found.transcript || found.text || ''}`;
-        }
-        if (found.type === 'link') {
-          return `Resource Title: ${found.title || 'Web Link'}\nURL: ${found.url || ''}\nDescription: ${found.description || ''}`;
-        }
-        return found.text || found.transcript || found.explanation || found.description || JSON.stringify(found);
-      }
-    }
-    let contextText = '';
-    lesson.pages?.forEach(page => {
-      if (page && Array.isArray(page.blocks)) {
-        page.blocks.forEach(b => {
-          if (b && b.type === 'text' && b.text) contextText += b.text + '\n';
-          if (b && (b.type === 'video' || b.type === 'audio')) {
-            contextText += `Media (${b.title || 'Presentation'}):\n${b.transcript || ''}\n`;
-          }
-          if (b && b.type === 'link' && b.description) contextText += `${b.title}: ${b.description}\n`;
-          if (b && b.type === 'grammar_card') {
-            contextText += `Grammar Rule (${b.title}): Formula: ${b.formula || ''} - Explanation: ${b.explanation || ''}\n`;
-          }
-        });
-      }
-    });
-    return contextText || lesson.title || 'General English Practice';
-  };
+  const lessonContext=React.useMemo(()=>availableSourceBlocks.map(material).join('\n')||lesson.title||'General English Practice',[availableSourceBlocks,lesson.title]);
+  const sourceById=React.useMemo(()=>new Map(availableSourceBlocks.map(b=>[b.id,material(b)])),[availableSourceBlocks]);
+  const extractLessonContext=(id)=>sourceById.get(id)||lessonContext;
 
   const handleAddPage = () => {
     const newPage = { id: `page-${crypto.randomUUID().slice(0, 8)}`, title: `Часть ${(lesson.pages?.length || 0) + 1}`, blocks: [] };
@@ -163,8 +148,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     insertedBlock.current = null;
   }, [lesson]);
 
-  const handleInsertBlockAt = (targetIdx, rawType = 'text', copy = null) => {
-    const newBlock = copy ? { ...structuredClone(copy), id: crypto.randomUUID() } : createDefaultBlock(rawType);
+  const handleInsertBlockAt = (targetIdx, rawType = 'text', copy = null, blank = false) => {
+    const newBlock = copy ? { ...structuredClone(copy), id: crypto.randomUUID() } : blank ? createEmptyBlock(rawType) : createDefaultBlock(rawType);
     insertBlocks(targetIdx, [newBlock]);
   };
 
@@ -179,9 +164,13 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     toast.success('Сценарий добавлен в конец страницы. Все блоки можно редактировать.');
   }
 
-  const handleAddBlock = (rawType) => {
-    handleInsertBlockAt(activePage.blocks?.length || 0, rawType);
+  const handleAddBlock = (rawType, blank=false) => {
+    handleInsertBlockAt(activePage.blocks?.length || 0, rawType, null, blank);
   };
+  function openAi(index,operation,type){
+    try{setAiModalTarget(createAiTarget(activePage,index,operation,type));setActiveInsertMenuIdx(null);}
+    catch(e){toast.error(e.message);}
+  }
 
   const handleUniversalDrop = (e, targetIdx, dropKind = 'divider') => {
     e.preventDefault();
@@ -189,8 +178,9 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
 
     const paletteData = e.dataTransfer.getData('new-block-type') || e.dataTransfer.getData('text/plain');
     if (paletteData && paletteData.startsWith('palette:')) {
-      const cleanType = paletteData.replace('palette:', '').trim();
-      handleInsertBlockAt(targetIdx, cleanType);
+      const [cleanType,style] = paletteData.replace('palette:', '').trim().split(':');
+      if(!BLOCK_GROUPS.some(g=>g.items.some(([type])=>type===cleanType))) return;
+      handleInsertBlockAt(targetIdx, cleanType, null, style==='blank');
       return;
     }
 
@@ -216,16 +206,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     }
   };
 
-  const handleUpdateBlock = (blockIdx, updatedBlock) => {
-    updateLessonState(prev => ({
-      ...prev,
-      pages: (prev.pages || []).map((p, pIdx) =>
-        pIdx === activePageIndex
-          ? { ...p, blocks: (p.blocks || []).map((b, bIdx) => bIdx === blockIdx ? updatedBlock : b) }
-          : p
-      )
-    }));
-  };
+  const handleUpdateBlock=(pageId,block,updated)=>updateLessonState(prev=>updateBuilderBlock(prev,pageId,block.id,block,updated));
 
   const handleMoveBlock = (blockIdx, direction) => {
     updateLessonState(prev => {
@@ -269,39 +250,29 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
       element?.scrollIntoView({ block: 'start' });
     });
   }
+  const fallbackSaveId=useRef('lesson-'+crypto.randomUUID().slice(0,12));
   function saveCurrentLesson() {
-    onSaveLesson({ ...lesson, id: lesson.id || `lesson-${crypto.randomUUID().slice(0, 10)}` });
+    onSaveLesson({ ...lesson, id: lesson.id || fallbackSaveId.current });
   }
 
-  function applyAi(blocks, replace) {
-    const index = activePage.blocks.findIndex(b => b.id === aiModalTarget.block.id);
-    if (index < 0 || activePage.blocks[index] !== aiModalTarget.block) {
-      toast.error('Исходное задание изменилось. Откройте редактор повторно.');
-      return;
-    }
-    const next = [...activePage.blocks];
-    next.splice(replace ? index : index+1, replace ? 1 : 0, ...blocks);
-    const after = {...lesson,pages:lesson.pages.map((p,i)=>i===activePageIndex ? {...p,blocks:next} : p)};
-    setUndoAi({before:lesson,after});
-    insertedBlock.current = blocks[0].id;
-    setLesson(after);
-    setAiModalTarget(null);
+  function applyAi(blocks, placement) {
+    try {
+      const result=applyBuilderProposal(lesson,aiModalTarget,blocks,placement);
+      setUndoAi(result.transaction);
+      insertedBlock.current=result.firstId;
+      setLesson(result.lesson);
+      setAiModalTarget(null);
+      toast.success(placement==='replace'?'Блок заменён. Можно отменить правку ИИ.':'Вариант добавлен. Исходные блоки не изменены.');
+    }catch(e){throw e;}
+  }
+  function undoAiChange(){
+    try{setLesson(undoBuilderProposal(lesson,undoAi));setUndoAi(null);toast.success('Изменение ИИ отменено.');}
+    catch(e){toast.error(e.message);}
   }
 
-  const renderQuickInsertMenu = (insertIdx) => (
-    <div className="relative z-20 bg-white border-2 border-indigo-500 shadow-xl rounded-2xl p-2 flex flex-wrap gap-1.5 items-center justify-center max-w-xl animate-fade-in my-1">
-      <span className="text-[10px] font-extrabold text-indigo-900 uppercase px-2">Вставить:</span>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'text'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">📄 Текст</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'flashcards'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">🎴 Флешкарты</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'multiple_choice'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">❓ Тест</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'image'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">🖼️ Фото</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'audio'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">🎧 Подкаст</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'matching'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">🔗 Пары</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'gap_fill_bank'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">🧩 Банк слов</button>
-      <button type="button" onClick={() => { handleInsertBlockAt(insertIdx, 'sentence_reorder'); setActiveInsertMenuIdx(null); }} className="px-2.5 py-1 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 transition">🔤 Сборка</button>
-      <button type="button" onClick={() => setActiveInsertMenuIdx(null)} className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-bold text-slate-600">✕</button>
-    </div>
-  );
+  const renderQuickInsertMenu=(insertIdx)=><QuickInsertMenu onClose={()=>setActiveInsertMenuIdx(null)}
+    onManual={(type,blank)=>{handleInsertBlockAt(insertIdx,type,null,blank);setActiveInsertMenuIdx(null);}}
+    onGenerate={type=>openAi(insertIdx,'generate',type)}/>;
 
   return (
     <div className="lesson-studio space-y-4 w-full min-w-0">
@@ -349,7 +320,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         </div>
       </header>
 
-      {undoAi?.after === lesson && <button className="lib-tab" onClick={()=>{setLesson(undoAi.before);setUndoAi(null);}}>Отменить правку ИИ</button>}
+      {undoAi && <button type="button" className="lib-tab" onClick={undoAiChange}>Отменить правку ИИ</button>}
       {preview && <LessonPreview lesson={lesson} initialIndex={activePageIndex} allowTeacherView onClose={() => setPreview(false)} />}
       <BuilderPagesBar
         pages={lesson.pages || []}
@@ -367,7 +338,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
             <LayoutPanelLeft size={18}/> {toolsOpen ? 'Свернуть инструменты' : '+ Добавить блок'}
           </button>
           <div className={toolsOpen ? '' : 'hidden lg:block'}>
-            <BuilderPalette onAddTemplate={addTemplate} onAddBlock={type=>{handleAddBlock(type); setToolsOpen(false);}} />
+            <BuilderPalette onAddTemplate={addTemplate} onAddBlock={(type,blank)=>{handleAddBlock(type,blank); setToolsOpen(false);}} onGenerateBlock={type=>openAi(activePage.blocks?.length||0,'generate',type)}/>
           </div>
         </aside>
 
@@ -406,6 +377,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                 Выберите готовый сценарий или любой блок из библиотеки.
               </p>
               <button type="button" className="studio-action-primary" onClick={() => handleAddBlock('text')}><Plus size={16}/> Начать с текста</button>
+              <button type="button" className="studio-action-secondary" onClick={()=>openAi(0,'generate','text')}><Sparkles size={16}/> Создать блок с ИИ</button>
             </div>
           ) : (
             <>
@@ -490,7 +462,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                         </button>
                         <button
                           type="button"
-                          onClick={() => setAiModalTarget({block,blockIdx:idx})}
+                          onClick={()=>openAi(idx,canRevise(block.type)?'revise':'append',block.type)}
                           className="studio-ai-action"
                         >
                           <Sparkles size={16}/><span>Редактор с ИИ</span>
@@ -501,15 +473,22 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                       </div>
                     </div>
 
+                    <div className="lego-block-actions" role="group" aria-label={`Действия с ИИ для блока ${idx+1}`}>
+                      {canRevise(block.type)&&<>
+                        <button type="button" className="lego-block-action" onClick={()=>openAi(idx,'expand',block.type)}><Plus size={15}/> Расширить</button>
+                        <button type="button" className="lego-block-action" onClick={()=>openAi(idx,'shorten',block.type)}><MinusIcon size={15}/> Сократить</button>
+                      </>}
+                      <button type="button" className="lego-block-action lego-block-append" onClick={()=>openAi(idx,'append','multiple_choice')}><Sparkles size={15}/> Добавить ИИ-задание</button>
+                    </div>
                     <div className="studio-module-body" hidden={!!collapsed[block.id]}>
                     <EditableBlockCard
                       block={block}
-                      onChange={updated => handleUpdateBlock(idx, updated)}
+                      onChange={updated => handleUpdateBlock(activePage.id,block,updated)}
                       lesson={lesson}
                       pages={lesson.pages || []}
                       availableSourceBlocks={availableSourceBlocks}
                       extractLessonContext={extractLessonContext}
-                      sourceText={extractLessonContext()}
+                      sourceText={lessonContext}
                       lessonTitle={lesson.title || lesson.topic || ''}
                       level={lesson.level || 'B1'}
                     />
@@ -551,7 +530,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         </div>
       </div>
 
-      {aiModalTarget && <BuilderAiModal target={aiModalTarget} page={activePage} lesson={lesson}
+      {aiModalTarget && <BuilderAiModal target={aiModalTarget} page={lesson.pages.find(p=>p.id===aiModalTarget.pageId)||activePage} lesson={lesson}
         onApply={applyAi} onClose={()=>setAiModalTarget(null)}/>}
     </div>
   );

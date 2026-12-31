@@ -1,5 +1,6 @@
 import {layoutWarnings} from '../../lessonLayout.js';
 import { prepareLesson } from '../../lessonInput.js';
+import { createBookEditorCopy } from './builder/builderSave.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CopyPlus, Play, Pencil, Upload, MoreHorizontal, Download, Trash2, RefreshCw, Search } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
@@ -142,8 +143,8 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onEditLesso
       const url = '/api/books/' + row.id;
       if (action === 'preview') return setPreview(await apiFetch(url));
       if (action === 'fresh') {
-        const original = prepareLesson(await apiFetch(url));
-        return await onEditLesson(null,{...original,title:original.title+' · Копия'});
+        const original = await apiFetch(url);
+        return await onEditLesson(null,createBookEditorCopy(original));
       }
       const {id} = await apiFetch(url + '/copy', {method:'POST'});
       await onReloadLessons();

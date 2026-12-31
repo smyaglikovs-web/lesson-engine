@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { getYouTubeEmbedUrl } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+import { DeviceVoiceControl } from './ui/DeviceVoiceControl.jsx';
 
 export const BlockHeading = ({ block }) => {
   const level = block.level || 2;
@@ -363,6 +364,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
   const [showTranscript, setShowTranscript] = useState(false);
   const [speed, setSpeed] = useState(listeningSpeed(block.playbackSpeed));
   const tracks = Array.isArray(block.tracks) && block.tracks.length > 0 ? block.tracks : null;
+  const deviceOnly=block.mode==='device_voice'&&!block.url&&!tracks?.some(t=>t.audioUrl);
 
   const speakTrack = (text) => {
     if ('speechSynthesis' in window && text) {
@@ -402,13 +404,13 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
         )}
       </div>
 
-      {tracks ? (
+      {deviceOnly ? <DeviceVoiceControl text={block.transcript||''} speed={speed}/> : tracks ? (
         <div className="space-y-3.5">
           {tracks.map((t) => (
             <div key={t.id} className="pe-track bg-slate-50/80 p-4 rounded-xl border border-slate-200/80 space-y-2.5">
               <div className="flex justify-between items-center gap-2">
                 <span className="text-xs font-extrabold text-indigo-900">{t.title}</span>
-                {!t.audioUrl && t.text && (
+                {!t.audioUrl && t.text && (block.mode==='device_voice'?<DeviceVoiceControl text={t.text} speed={speed}/>:
                   <button
                     type="button"
                     onClick={() => speakTrack(t.text)}
