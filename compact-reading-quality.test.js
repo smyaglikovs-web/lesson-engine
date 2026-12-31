@@ -51,7 +51,7 @@ test('C1 original developed passage passes unchanged, solid word count, exact au
   assert.equal(r.data.audioDraft.block.transcript,reading);assert.equal(r.data.audioDraft.block.scriptDraft.join('\n\n'),reading);assert.ok(r.data.audioDraft.block.scriptDraft.length>1);assert.ok(r.data.audioDraft.block.scriptDraft.every(part=>part.length<=1800));
   const proposal=prepareScaffoldProposal(r.data),audio=proposal.lesson.pages[0].blocks.find(b=>b.type==='audio');
   assert.equal(proposal.reading,reading);assert.equal(proposal.readingQuality.status,'on_target');assert.equal(audio.transcript,reading);assert.equal(audio.scriptDraft.join('\n\n'),reading);assert.equal(audio.url,'');
-  const localPlan=planKokoroTracks(audio.scriptDraft);assert.equal(localPlan.map(part=>part.text).join('\n\n'),reading);assert.equal(calls.mock.callCount(),1);
+  assert.equal(audio.scriptDraft.length,1);const localPlan=planKokoroTracks(audio.scriptDraft);assert.equal(localPlan.map(part=>part.text).join('\n\n'),reading);assert.equal(calls.mock.callCount(),1);
 });
 
 test('minor underlength gets honest provisional warning, main reading cannot be padded or become an arbitrary email',async t=>{
@@ -97,4 +97,13 @@ test('lower-level coherent reading above preferred word range is also a reviewab
   assert.ok(scaffoldWordCount(longer)>95,scaffoldWordCount(longer));
   const calls=t.mock.method(globalThis,'fetch',async()=>envelope({h:['Read and listen','Check understanding','More practice'],r:longer,q:['What is the new time?',['Ten','Eleven','Twelve'],1,'They agree on eleven in Room 2.']}));
   const r=await request({...p,topic:'Change a meeting',level:'A1',context:'Synthetic adult workplace roleplay'});assert.equal(r.status,200,r.data.error);assert.equal(r.data.readingQuality.status,'long');assert.equal(r.data.audioDraft.block.transcript,longer);assert.equal(prepareScaffoldProposal(r.data).readingQuality.status,'long');assert.equal(calls.mock.callCount(),1);
+});
+
+test('explicit quoted work/title survives in main reading; ambiguous named work asks for context, not another provider',async t=>{
+  let response=valid;
+  const calls=t.mock.method(globalThis,'fetch',async(_url,request)=>{const body=JSON.parse(request.body);assert.match(body.messages[0].content,/do not repurpose the title as a metaphor/);assert.match(body.messages[0].content,/needs_context/);return envelope(response);});
+  const explicit={...p,topic:'Interpretation of the album "Breach" by "Twenty One Pilots"'};
+  const a=await request(explicit);assert.equal(a.status,200,a.data.error);assert.match(prepareScaffoldProposal(a.data).reading,/Breach/);assert.match(prepareScaffoldProposal(a.data).reading,/Twenty One Pilots/);
+  response={...valid,r:reading.replace(/Breach/g,'Boundary').replace(/Twenty One Pilots/g,'a music group')};const changed=await request(explicit);assert.equal(changed.status,422);assert.match(changed.data.error,/в кавычках/);assert.equal(changed.data.jsonText,undefined);
+  response={needs_context:true};const b=await request({...p,allowCloudflareFallback:true});assert.equal(b.status,422);assert.equal(b.data.code,'topic_needs_context');assert.match(b.data.error,/Уточните тему/);assert.equal(b.data.jsonText,undefined);assert.equal(calls.mock.callCount(),3);
 });
