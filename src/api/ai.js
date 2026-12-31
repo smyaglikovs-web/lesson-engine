@@ -594,8 +594,9 @@ Keep feedback actionable; for homework, give tasks the learner can complete inde
   const content=JSON.stringify({topic:resolvedTopic,level:cleanLevel,context,format,durationMinutes,sourceText:source});
   let assembled;
   const validate=data=>Boolean(assembled=assembleFullLessonDraft(data,{resolvedTopic,cleanLevel,format,durationMinutes}));
-  const ai=await runAiPipeline(env,systemPrompt,content,3600,true,validate,{allowHosted:payload.allowHosted===true});
-  if(!ai.data||!assembled)return {error:ai.error||'ИИ не смог подготовить полный урок. Попробуйте меньший материал.',code:ai.code,...(ai.retryAfterSeconds?{retryAfterSeconds:ai.retryAfterSeconds}:{})};
+  const cloudflarePolicy=Object.hasOwn(payload,'allowCloudflareFallback')?(payload.allowCloudflareFallback===true&&!source?'single':'disabled'):'legacy';
+  const ai=await runAiPipeline(env,systemPrompt,content,3600,true,validate,{allowHosted:payload.allowHosted===true,cloudflarePolicy});
+  if(!ai.data||!assembled)return {error:ai.error||'ИИ не смог подготовить полный урок. Попробуйте меньший материал.',code:ai.code,...(ai.retryAfterSeconds?{retryAfterSeconds:ai.retryAfterSeconds}:{}),...(ai.diagnostic?{diagnostic:ai.diagnostic}:{})};
   return {success:true,provider:ai.provider,model:ai.model,isFallback:ai.isFallback,requiresTeacherReview:true,
     jsonText:JSON.stringify({...assembled,id:'lesson_'+crypto.randomUUID()},null,2)};
 }

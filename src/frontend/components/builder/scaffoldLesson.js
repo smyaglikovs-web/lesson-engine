@@ -20,7 +20,8 @@ export function scaffoldFieldLimits({topic='',context='',text=''}={}) {
 
 // Validate compact mode separately, so a failed provider response cannot
 // silently become a full generated lesson or insert remote media.
-export function prepareScaffoldProposal(data) {
+export function prepareScaffoldProposal(data,{allowCloudflareFallback=false}={}) {
+  if(data?.provider==='cloudflare'&&(!allowCloudflareFallback||data.isFallback!==true))throw Error('Не было отдельного согласия на резерв Cloudflare. Черновик не применён.');
   if(!data?.success||data.mode!=='scaffold'||data.outline!==true||data.requiresTeacherReview!==true||typeof data.jsonText!=='string')
     throw Error('Не получен проверяемый стартовый план.');
   const raw=JSON.parse(data.jsonText);
@@ -42,5 +43,5 @@ export function prepareScaffoldProposal(data) {
     title:typeof audio.title==='string'&&audio.title.trim()?audio.title:'Listen to the reading',
     transcript:readings[0].text,url:''});
   return {reviewId:crypto.randomUUID(),lesson:{...lesson,pages:lesson.pages.map(p=>p.id===pageId?{...p,blocks:[...p.blocks,audioBlock]}:p)},
-    reading:readings[0].text,question:sample[0].question};
+    reading:readings[0].text,question:sample[0].question,provider:['groq','cloudflare'].includes(data.provider)?data.provider:null,isFallback:data.provider==='cloudflare'&&data.isFallback===true};
 }
