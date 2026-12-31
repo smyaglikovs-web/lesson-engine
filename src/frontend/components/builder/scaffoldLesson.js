@@ -1,4 +1,5 @@
 import { prepareLesson,prepareBlock } from '../../../lessonInput.js';
+import { scaffoldWordCount,exactScaffoldAudioParts } from '../../../scaffoldReadingPlan.js';
 
 // Match the compact server limits; count the values actually sent, including
 // surrounding whitespace in a nonempty supplied reading (preserved verbatim).
@@ -14,7 +15,7 @@ export function scaffoldFieldLimits({topic='',context='',text=''}={}) {
   };
   const oversized=[['topic','тему'],['context','контекст'],['text','материал']].filter(([key])=>fields[key].over).map(([,label])=>label);
   return {...fields,over:oversized.length>0,error:oversized.length?
-    'Сократите '+oversized.join(', ')+' до указанных лимитов UTF-8 или выберите обычную генерацию. Текст не будет обрезан автоматически.':''};
+    'Сократите '+oversized.join(', ')+' до указанных лимитов UTF-8 или разделите материал на отдельные фрагменты LEGO/PDF. Текст не будет обрезан автоматически.':''};
 }
 
 
@@ -39,9 +40,21 @@ export function prepareScaffoldProposal(data,{allowCloudflareFallback=false}={})
   if(audio?.type!=='audio'||audio.transcript!==readings[0].text||audio.url||audio.tracks?.length||
       !lesson.pages.some(p=>p.id===pageId))throw Error('Сценарий аудио должен точно совпадать с основным текстом.');
   const id=typeof audio.id==='string'&&/^[\w-]+$/.test(audio.id)&&!(audio.id in Object.prototype)&&!blocks.some(b=>b.id===audio.id)?audio.id:'b-'+crypto.randomUUID();
+  const reading=readings[0].text,parts=exactScaffoldAudioParts(reading),words=scaffoldWordCount(reading);
+  // Retain independently derived bounded audio chunks only if their exact
+  // join is the original reading. Old short audio blocks keep their shape.
   const audioBlock=prepareBlock({id,type:'audio',mode:'device_voice',
     title:typeof audio.title==='string'&&audio.title.trim()?audio.title:'Listen to the reading',
-    transcript:readings[0].text,url:''});
+    transcript:reading,url:'',...(parts.length>1?{scriptDraft:parts}:{})});
+  let readingQuality={words,status:'unverified'};
+  const quality=data.readingQuality;
+  if(quality!==undefined){
+    if(!quality||quality.words!==words)throw Error('Не удалось проверить объём основного текста. Черновик не применён.');
+    if(quality.sourcePreserved===true&&quality.status==='source')readingQuality={words,status:'source'};
+    else if(quality.sourcePreserved===false&&[quality.minWords,quality.maxWords,quality.targetWords].every(n=>Number.isInteger(n)&&n>=1&&n<=350)&&quality.minWords<=quality.targetWords&&quality.targetWords<=quality.maxWords&&words>=Math.ceil(quality.minWords*.9)&&words<=quality.maxWords&&quality.status===(words<quality.minWords?'short':'on_target'))
+      readingQuality={words,status:quality.status,minWords:quality.minWords,maxWords:quality.maxWords,targetWords:quality.targetWords,functionalGenre:quality.functionalGenre===true};
+    else throw Error('Не удалось проверить критерии объёма основного текста. Черновик не применён.');
+  }
   return {reviewId:crypto.randomUUID(),lesson:{...lesson,pages:lesson.pages.map(p=>p.id===pageId?{...p,blocks:[...p.blocks,audioBlock]}:p)},
-    reading:readings[0].text,question:sample[0].question,provider:['groq','cloudflare'].includes(data.provider)?data.provider:null,isFallback:data.provider==='cloudflare'&&data.isFallback===true};
+    reading,readingQuality,audioPartsCount:parts.length,audioNeedsManualSplit:parts.some(part=>part.length>1800),question:sample[0].question,provider:['groq','cloudflare'].includes(data.provider)?data.provider:null,isFallback:data.provider==='cloudflare'&&data.isFallback===true};
 }
