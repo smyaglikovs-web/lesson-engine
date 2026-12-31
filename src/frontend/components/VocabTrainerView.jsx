@@ -4,6 +4,8 @@ import { inspectVocabPracticeText, normalizePracticeWords, describePracticePack,
 import { prepareLesson } from '../../lessonInput.js';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+import { VocabTopicGenerator } from './VocabTopicGenerator.jsx';
+import { planTopicAppend } from '../utils/vocabTopic.js';
 import './vocabulary-paper.css';
 import './vocab-practice-studio.css';
 
@@ -49,6 +51,8 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
   const [aiStatus, setAiStatus] = useState('loading');
   const [allowHosted, setAllowHosted] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [topicPreviewCount, setTopicPreviewCount] = useState(0);
   const [aiError, setAiError] = useState('');
   const [proposals, setProposals] = useState([]);
   const [chosenFields, setChosenFields] = useState([]);
@@ -75,11 +79,13 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
   const reviewRows = rows || [];
   const validRows = reviewRows.every(isValidRow);
   const duplicateRows = validRows && normalizePracticeWords(plainRows(reviewRows)).length !== reviewRows.length;
-  const selectedRows = reviewRows.filter(row => selected.includes(row.id) && isIncomplete(row) && isValidAiRow(row));
-  const busy = reading || saving || requesting;
+  const eligibleRows = reviewRows.filter(row => isIncomplete(row) && isValidAiRow(row));
+  const selectedRows = eligibleRows.filter(row => selected.includes(row.id));
+  const draftExists = Boolean(inputText.trim()) || Boolean(reviewRows.length);
+  const busy = reading || saving || requesting || generating;
   const locked = Boolean(saved) || busy;
   const canParse = parsed.words.length > 0 && !overImport && !locked;
-  const canSave = !locked && rows !== null && !sourceChanged && reviewRows.length > 0 && reviewRows.length <= MAX_VOCAB_PACK_WORDS && validRows && !duplicateRows && (!reviewedInvalid || acceptSkipped) && Boolean(topicTitle.trim());
+  const canSave = !locked && !topicPreviewCount && rows !== null && !sourceChanged && reviewRows.length > 0 && reviewRows.length <= MAX_VOCAB_PACK_WORDS && validRows && !duplicateRows && (!reviewedInvalid || acceptSkipped) && Boolean(topicTitle.trim());
 
   function resetSuggestions() {
     setSelected([]); setAllowHosted(false); setProposals([]); setChosenFields([]); setAiError('');
@@ -111,8 +117,29 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
     requestAnimationFrame(() => { reviewRef.current?.focus({ preventScroll: true }); reviewRef.current?.scrollIntoView({ block: 'start' }); });
   }
   async function leave() {
-    if (!saved && (inputText.trim() || reviewRows.length) && !(await confirm({ title: 'Выйти из мастерской?', message: 'Новый набор ещё не сохранён. Если выйти сейчас, правки списка в этой вкладке будут потеряны. Сохранённые уроки не изменятся.', confirmText: 'Выйти без сохранения', cancelText: 'Продолжить' }))) return;
+    if (!saved && (inputText.trim() || reviewRows.length || topicPreviewCount) && !(await confirm({ title: 'Выйти из мастерской?', message: 'Новый набор ещё не сохранён. Если выйти сейчас, правки списка в этой вкладке будут потеряны. Сохранённые уроки не изменятся.', confirmText: 'Выйти без сохранения', cancelText: 'Продолжить' }))) return;
     onCancel?.();
+  }
+  function focusReview() {
+    requestAnimationFrame(() => { reviewRef.current?.focus({ preventScroll: true }); reviewRef.current?.scrollIntoView({ block: 'start' }); });
+  }
+  async function replaceWithTopic(preview) {
+    if (locked || !preview.words.length) return false;
+    if (draftExists && !(await confirm({ title: 'Заменить текущий черновик?', message: 'Исходный текст и ручные правки в этой вкладке будут заменены новым предложенным набором. Сохранённые уроки и словарь не изменятся.', confirmText: 'Заменить черновик', cancelText: 'Оставить текущий список' }))) return false;
+    if (!mounted.current) return false;
+    setInputText(''); setReviewedSource(''); setReviewedInvalid(0); setAcceptSkipped(false);
+    setTopicTitle(preview.topic); setLevel(preview.level);
+    setRows(preview.words.map(row => ({ ...row, id: `row-${++nextRow.current}` })));
+    setRowsDirty(true); setFileError(''); setSaveError(''); resetSuggestions(); focusReview();
+    return true;
+  }
+  function appendTopic(words) {
+    if (locked || rows === null || sourceChanged || !validRows || duplicateRows || (reviewedInvalid > 0 && !acceptSkipped)) return false;
+    const planned = planTopicAppend(reviewRows, words, MAX_VOCAB_PACK_WORDS);
+    if (!planned.fits || !planned.words.length) return false;
+    setRows(prev => [...prev, ...planned.words.map(row => ({ ...row, id: `row-${++nextRow.current}` }))]);
+    setRowsDirty(true); setSaveError(''); resetSuggestions(); focusReview();
+    return true;
   }
   function editRow(id, key, value) {
     setRows(prev => prev.map(row => row.id === id ? { ...row, [key]: value } : row));
@@ -215,16 +242,17 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
         <button type="button" className="vp-back" disabled={busy} onClick={leave}><ArrowLeft size={17} aria-hidden="true"/> В библиотеку</button>
         <p className="vs-eyebrow"><span/> Paper Studio / мастерская слов</p>
         <h1 id="trainer-title">Лексическая <em>лаборатория.</em></h1>
-        <p>Превратите список из 20–40 слов в самостоятельную практику: узнавание, воспроизведение, диктант и контекст. Сначала проверьте материал, затем отправьте ученику ссылку.</p>
+        <p>Создайте слова по теме или вставьте свой список. Превратите его в самостоятельную практику: узнавание, воспроизведение, диктант и контекст. Проверьте материал и отправьте ученику ссылку.</p>
         <div className="vs-hero-tags"><span>Без обязательного ИИ</span><span>Раунды по 10 слов</span></div>
       </div>
       <div className="vs-hero-art" aria-hidden="true"><div className="vs-art-sheet vs-art-sheet--back"><span>01</span><i/></div><div className="vs-art-sheet vs-art-sheet--front"><small>THE WORD FILE</small><strong>Aa.</strong><i/><i/><i/></div><span className="vs-art-tab">/ recall</span></div>
     </header>
 
+    <VocabTopicGenerator aiStatus={aiStatus} disabled={Boolean(saved) || reading || saving || requesting} currentLevel={level} draftExists={draftExists} reviewedRows={reviewRows} canAppend={rows !== null && !sourceChanged && validRows && !duplicateRows && (!reviewedInvalid || acceptSkipped)} onReplace={replaceWithTopic} onAppend={appendTopic} onBusyChange={setGenerating} onPreviewChange={setTopicPreviewCount}/>
     <form onSubmit={handleCreateAndSave} className="vs-teacher-form">
       <div className="vs-teacher-top">
         <fieldset className="vs-sheet vs-import" disabled={locked}>
-          <SectionHeading number="01" title="Исходный список" detail="Вставьте слова или загрузите небольшой текстовый файл."/>
+          <SectionHeading number="01" title="Свой список" detail="Альтернатива ИИ: вставьте слова или загрузите небольшой текстовый файл."/>
           <div className="vp-form-grid vs-form-grid">
             <label htmlFor="vocab-title">Название набора<input id="vocab-title" value={topicTitle} maxLength={120} onChange={e => setTopicTitle(e.target.value)} required placeholder="Например, Work & meetings"/></label>
             <label htmlFor="vocab-level">CEFR<select id="vocab-level" value={level} onChange={e => { setLevel(e.target.value); setAllowHosted(false); }} >{LEVELS.map(value => <option key={value}>{value}</option>)}</select></label>
@@ -276,15 +304,16 @@ export const VocabTrainerView = ({ onCancel, onStartLive }) => {
         {duplicateRows && <p role="alert" className="vs-alert vs-alert--error">В таблице есть повторяющиеся пары. Измените или уберите дубликаты.</p>}
         {reviewedInvalid > 0 && <label className="vs-consent"><input type="checkbox" checked={acceptSkipped} disabled={locked} onChange={e => setAcceptSkipped(e.target.checked)}/><span>Я проверил(а) {reviewedInvalid} нераспознанных строк и сохраняю только слова в таблице.</span></label>}
         <div className="vs-ai-box">
-          <div className="vs-ai-title"><span className="vs-mode-icon"><WandSparkles size={22} aria-hidden="true"/></span><div><h3>Дополнить с бесплатным ИИ</h3><p>Необязательно: выбирайте до {MAX_BATCH} неполных строк за один запрос. ИИ предлагает только пустые поля. Для ИИ: слово до 120, перевод до 240, пример до 500 знаков.</p></div></div>
+          <div className="vs-ai-title"><span className="vs-mode-icon"><WandSparkles size={22} aria-hidden="true"/></span><div><h3>Дополнить текущий материал</h3><p>Необязательно: выбирайте до {MAX_BATCH} неполных строк за один запрос. ИИ предлагает только пустые поля. Для ИИ: слово до 120, перевод до 240, пример до 500 знаков.</p></div></div>
+          <p className="vs-ai-eligibility" role="status">{sourceChanged ? 'Сначала разберите изменённый исходник.' : eligibleRows.length ? `Подходят для дополнения: ${eligibleRows.length}. Выберите строки, где нет перевода или примера.` : reviewRows.length && reviewRows.every(row => row.word.trim() && !isIncomplete(row)) ? 'Все строки уже заполнены — дополнение не требуется. Чтобы получить новые слова, используйте «Создать набор по теме» выше.' : 'Нет подходящих неполных строк. Укажите слово и оставьте пустым перевод или пример; проверьте ограничения длины полей.'}</p>
           {aiStatus !== 'ready' && <p className="vs-help">{aiStatus === 'loading' ? 'Проверяем доступность бесплатного Groq…' : 'Бесплатный Groq недоступен. Все поля можно заполнить вручную.'}</p>}
-          <div className="vs-ai-actions"><button type="button" className="vp-secondary" disabled={locked || sourceChanged || !reviewRows.some(row => isIncomplete(row) && isValidAiRow(row))} onClick={() => { setSelected(reviewRows.filter(row => isIncomplete(row) && isValidAiRow(row)).slice(0, MAX_BATCH).map(row => row.id)); setAllowHosted(false); }}>Выбрать первые 6 неполных</button><span role="status">Выбрано {selectedRows.length} из {MAX_BATCH}</span></div>
+          <div className="vs-ai-actions"><button type="button" className="vp-secondary" disabled={locked || sourceChanged || !eligibleRows.length} onClick={() => { setSelected(eligibleRows.slice(0, MAX_BATCH).map(row => row.id)); setAllowHosted(false); }}>Выбрать первые 6 неполных</button><span role="status">Выбрано {selectedRows.length} из {MAX_BATCH}</span></div>
           <label className="vs-consent"><input type="checkbox" checked={allowHosted} disabled={locked || sourceChanged || aiStatus !== 'ready' || !selectedRows.length} onChange={e => setAllowHosted(e.target.checked)}/><span>Разрешаю один бесплатный запрос Groq для выбранных слов: отправляются слова и уже указанные переводы, только для предложений. Не включаю личные данные ученика.</span></label>
           <button type="button" className="vp-secondary" disabled={locked || sourceChanged || aiStatus !== 'ready' || !selectedRows.length || !allowHosted || !selectedRows.every(isValidAiRow)} onClick={suggestRows}><Sparkles size={18}/>{requesting ? 'Готовим предложения…' : 'Получить предложения'}</button>
           {aiError && <p role="alert" className="vs-alert vs-alert--error">{aiError}</p>}
           {proposals.length > 0 && <div className="vs-ai-review"><h3>Предложения не применены</h3><p>Выберите только те варианты, которые подходят вашим словам.</p>{proposals.map(proposal => <article key={proposal.id}><strong>{proposal.word}</strong>{Object.entries(proposal.fields).map(([field, value]) => { const key = `${proposal.id}:${field}`; const row = reviewRows.find(item => item.id === proposal.id); const canApply = row && row.word === proposal.word && !row[field].trim(); return <label className="vs-consent" key={field}><input type="checkbox" checked={canApply && chosenFields.includes(key)} disabled={locked || !canApply} onChange={() => setChosenFields(prev => prev.includes(key) ? prev.filter(item => item !== key) : [...prev, key])}/><span><small>{field === 'translation' ? 'Перевод' : 'Пример'}</small>{value}</span></label>; })}</article>)}<div className="vs-ai-actions"><button type="button" className="vp-primary" disabled={locked || !chosenFields.length} onClick={applyProposals}>Применить выбранные</button><button type="button" className="vp-plain" onClick={resetSuggestions}>Не применять</button></div></div>}
         </div>
-        <div className="vs-save-bar"><div><h3>Готово к сохранению?</h3><p>{pack.bareCount > 0 ? `${pack.bareCount} слов без перевода: для них доступны только подходящие персональные упражнения, не оценка перевода.` : 'Список сохранится как новый набор в библиотеке. Ссылку отправляете вы.'}</p></div>{!saved && <button type="submit" className="vp-primary" disabled={!canSave}>{saving ? 'Сохраняем…' : `Сохранить набор (${reviewRows.length})`} <ArrowRight size={19}/></button>}</div>
+        <div className="vs-save-bar"><div><h3>Готово к сохранению?</h3><p>{topicPreviewCount > 0 ? 'Сначала перенесите или отбросьте отдельный черновик ИИ выше. Текущий список не изменён.' : pack.bareCount > 0 ? `${pack.bareCount} слов без перевода: для них доступны только подходящие персональные упражнения, не оценка перевода.` : 'Список сохранится как новый набор в библиотеке. Ссылку отправляете вы.'}</p></div>{!saved && <button type="submit" className="vp-primary" disabled={!canSave}>{saving ? 'Сохраняем…' : `Сохранить набор (${reviewRows.length})`} <ArrowRight size={19}/></button>}</div>
         <p className="vs-help">Ссылка открывает содержание набора по известному адресу, а не назначает его конкретному аккаунту. Материал сможет открыть любой, у кого есть ссылка; не добавляйте личные данные учеников.</p>
         {saveError && <p role="alert" className="vs-alert vs-alert--error">{saveError}</p>}
       </section>}
