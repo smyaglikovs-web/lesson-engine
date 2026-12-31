@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 
 export const BlockTeacherNotes = ({ block, isTeacher }) => {
-  // If viewed in Student/Homework mode, completely hide this block from the DOM
-  if (!isTeacher) return null;
-
   const [expanded, setExpanded] = useState(true);
+  // Student/Homework mode never renders teacher notes.
+  if (!isTeacher) return null;
 
   return (
     <div className="my-4 bg-amber-50/70 border-2 border-amber-200/90 rounded-3xl p-4 sm:p-5 shadow-xs transition duration-200">

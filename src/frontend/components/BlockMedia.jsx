@@ -124,7 +124,7 @@ export const BlockText = ({ block }) => {
       {lookup && (
         <div
           style={{ top: `${lookup.top}px`, left: `${lookup.left}px` }}
-          className="absolute z-40 w-64 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2 animate-fade-in"
+          className="pe-wordnote absolute z-40 w-64 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2 animate-fade-in"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -146,7 +146,7 @@ export const BlockText = ({ block }) => {
             </div>
             <button
               type="button"
-              onClick={() => setLookup(null)}
+              aria-label="Закрыть подсказку" onClick={() => setLookup(null)}
               className="text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
             >
               ✕
@@ -160,7 +160,7 @@ export const BlockText = ({ block }) => {
           <div className="flex items-center gap-1.5 pt-1">
             <button
               type="button"
-              onClick={() => speakWord(lookup.word)}
+              aria-label="Прослушать слово" onClick={() => speakWord(lookup.word)}
               className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition"
             >
               🔊
@@ -233,7 +233,7 @@ export const BlockImage = ({ block, onEditMedia }) => {
                 setLightboxUrl(img.url);
               }
             }}
-            className="group relative overflow-hidden rounded-2xl border border-slate-200 shadow-xs bg-slate-100 cursor-pointer hover:shadow-md transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="pe-photo group relative overflow-hidden rounded-2xl border border-slate-200 shadow-xs bg-slate-100 cursor-pointer hover:shadow-md transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <img
               src={img.url}
@@ -301,7 +301,7 @@ export const BlockVideo = ({ block, onEditMedia }) => {
   return (
     <div className="my-6 relative group w-full min-w-0">
       {block.title && <h4 className="font-semibold text-lg text-slate-800 mb-3">{block.title}</h4>}
-      <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 shadow-md">
+      <div className="pe-video aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 shadow-md">
         {isYouTube ? (
           <iframe
             src={embedUrl}
@@ -343,7 +343,7 @@ export const ListeningPlayer = ({ src, speed, onSpeedChange }) => {
         onRateChange={e => { if (e.currentTarget.playbackRate !== speed) onSpeedChange(e.currentTarget.playbackRate); }}
         onError={() => setFailed(true)} onCanPlay={() => setFailed(false)} />
       {failed && <p role="alert" className="text-sm text-red-700">Не удалось загрузить запись.</p>}
-      <div className="flex flex-wrap gap-2">
+      <div className="pe-rates flex flex-wrap gap-2">
         {speeds.map(rate => (
           <button key={rate} type="button" aria-pressed={rate === speed}
             className={rate === speed ? 'rounded-lg px-3 py-1 bg-indigo-600 text-white' : 'rounded-lg px-3 py-1 bg-white'}
@@ -375,14 +375,14 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
   };
 
   return (
-    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-5 w-full min-w-0">
+    <div className="pe-task pe-audio bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-5 w-full min-w-0">
       <div className="flex justify-between items-start gap-3">
         <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-center justify-center text-indigo-600 text-lg font-bold shrink-0">
+          <div className="pe-audio-icon w-11 h-11 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-center justify-center text-indigo-600 text-lg font-bold shrink-0">
             🎙️
           </div>
           <div>
-            <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold text-[10px] uppercase tracking-wider inline-block mb-1">
+            <span className="pe-kicker px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold text-[10px] uppercase tracking-wider inline-block mb-1">
               Listening Audio ({tracks ? `${tracks.length} части` : 'Аудио'})
             </span>
             <h4 className="font-extrabold text-base sm:text-lg text-slate-900 leading-snug">
@@ -405,7 +405,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
       {tracks ? (
         <div className="space-y-3.5">
           {tracks.map((t) => (
-            <div key={t.id} className="bg-slate-50/80 p-4 rounded-xl border border-slate-200/80 space-y-2.5">
+            <div key={t.id} className="pe-track bg-slate-50/80 p-4 rounded-xl border border-slate-200/80 space-y-2.5">
               <div className="flex justify-between items-center gap-2">
                 <span className="text-xs font-extrabold text-indigo-900">{t.title}</span>
                 {!t.audioUrl && t.text && (
@@ -431,7 +431,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
           ))}
         </div>
       ) : block.url ? (
-        <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+        <div className="pe-track space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
           <ListeningPlayer speed={speed} onSpeedChange={setSpeed} key={block.url} src={block.url} />
         </div>
       ) : (
@@ -444,7 +444,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
         <div className="pt-1">
           <button
             type="button"
-            onClick={() => setShowTranscript(!showTranscript)}
+            aria-expanded={showTranscript} onClick={() => setShowTranscript(!showTranscript)}
             className="text-xs font-bold text-indigo-600 hover:text-indigo-700 transition flex items-center gap-1.5 cursor-pointer select-none"
           >
             <span>{showTranscript ? '▲ Скрыть транскрипт' : '▼ Показать транскрипт'}</span>

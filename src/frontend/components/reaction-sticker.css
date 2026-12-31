@@ -1,0 +1,11 @@
+/* Original cut-paper classroom reaction stamps. The button, not the artwork,
+   retains focus and accessible name. No color-only interpretation is required. */
+.reaction-sticker { display:block; width:2.22rem; height:2.22rem; flex:none; overflow:visible; pointer-events:none; }
+.reaction-sticker--float { width:clamp(3rem,6vw,4.3rem); height:clamp(3rem,6vw,4.3rem); }
+.paper-reaction-button { display:inline-grid; place-items:center; min-width:2.75rem; min-height:2.75rem; flex:none; padding:.12rem; border:1px solid transparent; border-radius:.55rem .74rem .6rem .77rem; background:transparent; color:#171b30; cursor:pointer; touch-action:manipulation; }
+.paper-reaction-button:hover { background:#fff1b1; border-color:#171b30; box-shadow:1px 2px 0 #171b30; }
+.paper-reaction-button:focus-visible { outline:3px solid #2338db; outline-offset:2px; }
+.paper-reaction-button:active .reaction-sticker { transform:scale(.91) rotate(-4deg); }
+.paper-reaction-button:disabled { opacity:.5; cursor:not-allowed; box-shadow:none; }
+.paper-reaction-button:disabled .reaction-sticker { transform:none; }
+@media(prefers-reduced-motion:reduce) { .paper-reaction-button:active .reaction-sticker { transform:none; } }

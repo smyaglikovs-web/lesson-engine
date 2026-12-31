@@ -1,209 +1,136 @@
-import React, { useState } from 'react';
-import { parseWordListText, generateVocabLesson } from '../utils/vocabParser.js';
+import React, { useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, BookOpen, Check, Clipboard, FileUp, Layers, Link, Play, Sparkles } from 'lucide-react';
+import { inspectWordListText, describeVocabStages, generateVocabLesson, MAX_VOCAB_WORDS } from '../utils/vocabParser.js';
+import { prepareLesson } from '../../lessonInput.js';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+import './vocabulary-paper.css';
+
+const sample = 'train\tпоезд\tTake the train to London.\nticket\tбилет\tShow me your ticket.\njourney\tпоездка\tHave a good journey!';
+const maxFileSize = 1024 * 1024;
 
 export const VocabTrainerView = ({ onCancel }) => {
   const { toast } = useFeedback();
   const [inputText, setInputText] = useState('');
-  const [topicTitle, setTopicTitle] = useState('Appearance & Clothes Vocabulary');
+  const [topicTitle, setTopicTitle] = useState('Vocabulary Trainer');
   const [level, setLevel] = useState('B2');
-  const [parsedWords, setParsedWords] = useState([]);
+  const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [generatedLink, setGeneratedLink] = useState('');
+  const [savedId, setSavedId] = useState('');
+  const [fileError, setFileError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const fileInput = useRef(null);
+  const { words, invalidCount, duplicateCount } = useMemo(() => inspectWordListText(inputText), [inputText]);
+  const count = words.length;
+  const overLimit = count > MAX_VOCAB_WORDS;
+  const stages = useMemo(() => overLimit ? [] : describeVocabStages(words), [words, overLimit]);
+  const locked = Boolean(savedId) || saving || reading;
+  const generatedLink = savedId ? `${window.location.origin}/?trainer=${encodeURIComponent(savedId)}` : '';
+  const homeworkLink = savedId ? `${window.location.origin}/?homework=${encodeURIComponent(savedId)}` : '';
 
-  const handleTextChange = (text) => {
-    setInputText(text);
-    setParsedWords(parseWordListText(text));
+  const handleTextChange = value => {
+    setInputText(value);
+    setSaveError('');
+    setFileError('');
+    setShowAll(false);
   };
 
-  const handleFileUpload = (e) => {
+  const handleFileUpload = async e => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => handleTextChange(event.target.result);
-    reader.readAsText(file);
+    if (file.size > maxFileSize) { setFileError('Файл больше 1 МБ. Разделите список на несколько частей.'); return; }
+    setReading(true);
+    setFileError('');
+    try { handleTextChange(await file.text()); }
+    catch { setFileError('Не удалось прочитать файл. Попробуйте TXT или вставьте текст вручную.'); }
+    finally { setReading(false); }
   };
 
-  const handleCreateAndSave = async () => {
-    if (parsedWords.length === 0) {
-      toast.info('Пожалуйста, вставьте список слов или загрузите файл.');
-      return;
-    }
-
+  const handleCreateAndSave = async e => {
+    e.preventDefault();
+    if (locked || !count || overLimit || !topicTitle.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
-      const lessonObj = generateVocabLesson(topicTitle, level, parsedWords);
-      const data = await apiFetch('/api/lessons', {
-        method: 'POST',
-        body: JSON.stringify(lessonObj)
-      });
-
-      const savedId = data.id || lessonObj.id;
-      const shareUrl = `${window.location.origin}/?trainer=${savedId}`;
-      setGeneratedLink(shareUrl);
-      toast.success('Vocab Trainer сохранён! Ссылка готова.');
-    } catch (e) {
-      toast.error(e.message || 'Ошибка создания тренажёра');
-    } finally {
-      setSaving(false);
-    }
+      const lesson = generateVocabLesson(topicTitle.trim(), level, words);
+      const validated = prepareLesson(lesson);
+      const data = await apiFetch('/api/lessons', { method: 'POST', body: JSON.stringify({ ...validated, id: lesson.id }) });
+      if (!data?.success || !data?.id) throw Error('Сервер не подтвердил сохранение тренажёра.');
+      setSavedId(data.id);
+      toast.success('Тренажёр сохранён');
+    } catch (error) { setSaveError(error.message || 'Ошибка сохранения. Черновик остался в редакторе.'); }
+    finally { setSaving(false); }
   };
 
-  const copyToClipboard = async () => {
-    try {
-      await navigator.clipboard.writeText(generatedLink);
-      toast.success('Ссылка для учеников скопирована!');
-    } catch {
-      toast.info(generatedLink);
-    }
+  const copyToClipboard = async value => {
+    try { await navigator.clipboard.writeText(value); toast.success('Ссылка скопирована'); }
+    catch { toast.info('Не удалось скопировать автоматически. Выдели ссылку в поле и скопируй вручную.'); }
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-soft space-y-6">
-        <div className="flex justify-between items-start border-b border-slate-100 pb-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-3xl">🎴</span>
-              <h2 className="text-2xl font-extrabold text-slate-900">Генератор Vocab Trainer</h2>
-            </div>
-            <p className="text-slate-500 text-xs mt-1">
-              Вставьте слова с табуляцией (<code className="bg-slate-100 px-1 py-0.5 rounded text-indigo-600">Слово [Tab] Перевод [Tab] Пример</code>) или загрузите файл.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
-          >
-            ✕ Закрыть
-          </button>
+    <section className="vp-root vp-trainer" aria-labelledby="trainer-title">
+      <header className="vp-trainer-hero">
+        <div>
+          <button type="button" className="vp-back" disabled={saving} onClick={onCancel}><ArrowLeft size={17}/> В библиотеку</button>
+          <span className="vp-tape">МАСТЕРСКАЯ СЛОВ</span>
+          <h1 id="trainer-title">Vocab Trainer<span aria-hidden="true">.</span></h1>
+          <p>Один список слов превращается в карточки и задания. Проверьте материал, сохраните и дайте ученику ссылку.</p>
         </div>
+        <div className="vp-trainer-art" aria-hidden="true"><BookOpen size={58} strokeWidth={1.8}/><span>NEW<br/>WORDS</span><Sparkles size={30}/></div>
+      </header>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2 space-y-1">
-            <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">Название темы</label>
-            <input
-              type="text"
-              value={topicTitle}
-              onChange={e => setTopicTitle(e.target.value)}
-              placeholder="например: Clothes & Appearance B2"
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white rounded-xl text-sm font-bold text-slate-900 outline-none"
-            />
+      <form className="vp-trainer-grid" onSubmit={handleCreateAndSave}>
+        <fieldset className="vp-import-panel" disabled={locked}>
+          <div className="vp-panel-heading"><span className="vp-number">01</span><h2>Подготовьте список</h2></div>
+          <div className="vp-form-grid">
+            <label htmlFor="vocab-title">Название темы<input id="vocab-title" value={topicTitle} onChange={e => setTopicTitle(e.target.value)} required placeholder="Например, Travel vocabulary"/></label>
+            <label htmlFor="vocab-level">Уровень<select id="vocab-level" value={level} onChange={e => setLevel(e.target.value)}>{['A1','A2','B1','B2','C1','C2'].map(value => <option key={value}>{value}</option>)}</select></label>
           </div>
-          <div className="space-y-1">
-            <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">Уровень</label>
-            <select
-              value={level}
-              onChange={e => setLevel(e.target.value)}
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white rounded-xl text-sm font-bold text-slate-900 outline-none cursor-pointer"
-            >
-              <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
-            </select>
+          <label htmlFor="vocab-input">Список слов</label>
+          <p className="vp-help">На каждой строке: слово, перевод, необязательный пример. Разделитель — табуляция, точка с запятой, запятая, вертикальная черта или тире с пробелами. В CSV фразы с запятыми заключайте в кавычки.</p>
+          <textarea id="vocab-input" rows={10} value={inputText} onChange={e => handleTextChange(e.target.value)} placeholder={sample}/>
+          <div className="vp-import-actions">
+            <button type="button" className="vp-secondary" onClick={() => fileInput.current?.click()}><FileUp size={18}/>{reading ? 'Читаем…' : 'Загрузить TXT / TSV / CSV'}</button>
+            <input ref={fileInput} type="file" accept=".txt,.tsv,.csv,text/plain,text/csv,text/tab-separated-values" className="sr-only" aria-label="Загрузить список слов из файла" onChange={handleFileUpload} tabIndex={-1}/>
+            {!inputText.trim() && <button type="button" className="vp-secondary" onClick={() => { handleTextChange(sample); if (topicTitle === 'Vocabulary Trainer' || !topicTitle.trim()) setTopicTitle('Travel vocabulary'); }}>Вставить пример</button>}
+            {inputText.trim() && <button type="button" className="vp-plain" onClick={() => handleTextChange('')}>Очистить список</button>}
           </div>
-        </div>
+          {fileError && <p role="alert" className="vp-error">{fileError}</p>}
+        </fieldset>
 
-        <div className="space-y-2">
-          <div className="flex justify-between items-center">
-            <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">Вставьте список слов:</label>
-            <label className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-extrabold cursor-pointer transition flex items-center gap-1.5">
-              📁 Загрузить файл (.txt / .tsv / .csv)
-              <input type="file" accept=".txt,.tsv,.csv" onChange={handleFileUpload} className="hidden" />
-            </label>
-          </div>
-          <textarea
-            rows="8"
-            value={inputText}
-            onChange={e => handleTextChange(e.target.value)}
-            placeholder={'Garment\tПредмет одежды\tWe speak about ourselves in the language of garments.\nBe liable to\tБыть склонным к...\tOthers are liable to judge quickly.'}
-            className="w-full p-4 border border-slate-200 rounded-2xl text-xs font-mono bg-slate-900 text-emerald-400 outline-none focus:ring-2 focus:ring-indigo-500 leading-relaxed"
-          />
-        </div>
+        <section className="vp-preview-panel" aria-labelledby="vp-preview-title">
+          <div className="vp-panel-heading"><span className="vp-number">02</span><h2 id="vp-preview-title">Что получится</h2></div>
+          <div className="vp-preview-count"><strong>{count}</strong><span>слов<br/>распознано</span><Layers size={31}/></div>
+          {(invalidCount > 0 || duplicateCount > 0) && <p role="status" className="vp-warning">{invalidCount > 0 ? `Строк не распознано: ${invalidCount}. Проверьте разделители и переводы. ` : ''}{duplicateCount > 0 ? `Повторяющихся пар пропущено: ${duplicateCount}.` : ''}</p>}
+          {overLimit && <p role="alert" className="vp-error">В одном тренажёре до {MAX_VOCAB_WORDS} слов. Разделите список: это ускорит загрузку и прохождение.</p>}
+          {count > 0 && !overLimit ? <>
+            <h3>Этапы тренировки</h3>
+            <ol className="vp-stage-list">{stages.map((stage, index) => <li key={stage.name}><span>{index + 1}</span><strong>{stage.name}</strong><small>{stage.count}</small></li>)}</ol>
+            {saveError && <p role="alert" className="vp-error">{saveError}</p>}
+            {!savedId && <button className="vp-primary vp-create" type="submit" disabled={locked || !count || overLimit || !topicTitle.trim()}>{saving ? 'Сохраняем…' : `Создать Vocab Trainer (${count})`} <ArrowRight size={19}/></button>}
+            <h3>Проверьте слова</h3>
+            <ul className="vp-preview-list">{(showAll ? words : words.slice(0, 7)).map((w, index) => <li key={index}><div><strong>{w.word}</strong><span>{w.translation}</span></div>{w.example && <small>{w.example}</small>}</li>)}</ul>
+            {count > 7 && <button type="button" className="vp-plain" onClick={() => setShowAll(value => !value)}>{showAll ? 'Свернуть список' : `Показать все ${count}`}</button>}
+          </> : !count && <div className="vp-preview-empty"><BookOpen size={29}/><p>Добавьте хотя бы одно слово с переводом. Здесь появятся этапы и предварительный просмотр.</p></div>}
+          {(!count || overLimit) && !savedId && <button className="vp-primary vp-create" type="submit" disabled>Создать Vocab Trainer ({count}) <ArrowRight size={19}/></button>}
+        </section>
+      </form>
 
-        {parsedWords.length > 0 && (
-          <div className="bg-indigo-50/80 p-4 rounded-2xl border border-indigo-100 space-y-3">
-            <div className="flex justify-between items-center flex-wrap gap-2">
-              <span className="text-xs font-extrabold text-indigo-900 uppercase">
-                Распознано слов: <strong className="text-indigo-600 text-sm">{parsedWords.length}</strong>
-              </span>
-              <span className="text-[11px] font-bold text-slate-500">
-                4 этапа: Карточки ➔ Пары ➔ Тест ➔ Контекстные пропуски
-              </span>
-            </div>
-
-            <div className="max-h-48 overflow-y-auto space-y-1.5 pr-2">
-              {parsedWords.map((w, idx) => (
-                <div key={idx} className="bg-white p-2.5 rounded-xl border border-indigo-100 flex justify-between items-center text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-[10px]">{idx + 1}</span>
-                    <strong className="text-slate-900">{w.word}</strong>
-                    <span className="text-slate-400">➔</span>
-                    <span className="text-indigo-700 font-medium">{w.translation}</span>
-                  </div>
-                  {w.example && <span className="text-slate-400 italic text-[11px] max-w-xs truncate">"{w.example}"</span>}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {generatedLink && (
-          <div className="bg-emerald-50 border-2 border-emerald-500 p-5 rounded-2xl space-y-3 animate-fade-in">
-            <div className="flex items-center gap-2 text-emerald-800 font-extrabold text-base">
-              <span>🎉</span>
-              <span>Vocab Trainer успешно создан и сохранён!</span>
-            </div>
-            <p className="text-xs text-slate-600">
-              Отправьте эту ссылку ученикам. Каждый ученик пройдёт 4 этапа, а результаты сохранятся в вашей библиотеке.
-            </p>
-            <div className="flex gap-2 items-center flex-wrap sm:flex-nowrap">
-              <input
-                type="text"
-                readOnly
-                value={generatedLink}
-                className="w-full p-3 bg-white border border-emerald-300 rounded-xl text-xs font-mono text-slate-800 font-bold"
-              />
-              <button
-                type="button"
-                onClick={copyToClipboard}
-                className="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-xs shadow-md transition cursor-pointer shrink-0"
-              >
-                📋 Копировать
-              </button>
-              <a
-                href={generatedLink}
-                target="_blank"
-                rel="noreferrer"
-                className="px-4 py-3 bg-slate-900 text-white font-bold rounded-xl text-xs shadow-md hover:bg-slate-800 shrink-0"
-              >
-                ▶ Тест
-              </a>
-            </div>
-          </div>
-        )}
-
-        {!generatedLink && (
-          <div className="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="px-5 py-2.5 border rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-            >
-              Отмена
-            </button>
-            <button
-              type="button"
-              onClick={handleCreateAndSave}
-              disabled={saving || parsedWords.length === 0}
-              className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-2xl text-sm shadow-md transition disabled:opacity-40 cursor-pointer"
-            >
-              {saving ? '⌛ Создание и сохранение...' : `⚡ Создать Vocab Trainer (${parsedWords.length} слов)`}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+      {savedId && <section className="vp-share-panel" aria-labelledby="vp-share-title">
+        <div className="vp-panel-heading"><span className="vp-number"><Check size={20}/></span><h2 id="vp-share-title">Тренажёр сохранён</h2></div>
+        <p>Две ссылки для разных сценариев. Тренировка личная: ответы не отправляются. Домашняя работа отправляет результат преподавателю после сдачи.</p>
+        <div className="vp-share-grid">{[
+          { label: 'Самостоятельная практика', value: generatedLink, icon: Play },
+          { label: 'Домашняя работа', value: homeworkLink, icon: Link }
+        ].map(({ label, value, icon: Icon }) => <article key={label} className="vp-share-link">
+          <h3><Icon size={18}/>{label}</h3>
+          <input readOnly aria-label={`Ссылка: ${label}`} value={value} onFocus={e => e.currentTarget.select()}/>
+          <div><button type="button" className="vp-secondary" onClick={() => copyToClipboard(value)}><Clipboard size={17}/> Копировать</button><a className="vp-secondary" href={value} target="_blank" rel="noreferrer">Открыть <ArrowRight size={16}/></a></div>
+        </article>)}</div>
+        <button type="button" className="vp-primary" onClick={() => { setSavedId(''); setSaveError(''); }}>Создать ещё один на основе списка <ArrowRight size={18}/></button>
+      </section>}
+    </section>
   );
 };

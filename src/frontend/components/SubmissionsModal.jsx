@@ -4,7 +4,7 @@ import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 export const SubmissionsModal = ({ lesson, onClose }) => {
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedSub, setSelectedSub] = useState(null);
@@ -37,19 +37,22 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
     return map;
   }, [fullLesson]);
 
-  const handleEvaluateOpenInput = async (blockId, prompt, studentText) => {
-    setEvaluatingBlockId(blockId);
+  const handleEvaluateOpenInput = async (key, prompt, studentText) => {
+    const allow = await confirm({ title: 'Запросить отзыв ИИ?', confirmText: 'Запросить отзыв',
+      message: 'Текст задания и ответ будут переданы модели, если это разрешено в настройках школы. Проверьте, что в них нет личных данных. Итоговую оценку ставит преподаватель.' });
+    if (!allow) return;
+    setEvaluatingBlockId(key);
     try {
       const data = await apiFetch('/api/homework/evaluate-open-input', {
-        method: 'POST',
+        method: 'POST', timeoutMs: 65000,
         body: JSON.stringify({
           prompt: prompt || 'Answer the open question:',
           studentText: studentText || '',
-          level: lesson.level || 'B1'
+          level: lesson.level || 'B1', allowHostedReview: true
         })
       });
-      setAiEvaluations(prev => ({ ...prev, [blockId]: data }));
-      toast.success('AI оценка готова!');
+      setAiEvaluations(prev => ({ ...prev, [key]: data }));
+      if (data?.status === 'reviewed') toast.success('Отзыв ИИ готов');
     } catch (e) {
       toast.error(e.message || 'Ошибка AI оценки');
     } finally {
@@ -79,7 +82,8 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
     if (isOpenInput) {
       const studentText = typeof val === 'object' ? (val.text || '') : String(val);
       const promptText = block.prompt || 'Письменное задание:';
-      const aiEval = aiEvaluations[blockId];
+      const key = JSON.stringify([lesson.id, selectedSub.id, blockId]);
+      const aiEval = aiEvaluations[key];
 
       return (
         <div key={idx} className="p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3 shadow-2xs">
@@ -92,11 +96,11 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
             </div>
             <button
               type="button"
-              disabled={evaluatingBlockId === blockId}
-              onClick={() => handleEvaluateOpenInput(blockId, promptText, studentText)}
+              disabled={!!evaluatingBlockId || !studentText.trim()}
+              onClick={() => handleEvaluateOpenInput(key, promptText, studentText)}
               className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-extrabold rounded-xl text-xs shadow-xs hover:opacity-95 transition cursor-pointer disabled:opacity-40 shrink-0"
             >
-              {evaluatingBlockId === blockId ? '⌛ AI оценивает...' : '✨ AI Оценка'}
+              {evaluatingBlockId === key ? 'ИИ читает…' : 'Отзыв ИИ'}
             </button>
           </div>
 
@@ -104,10 +108,13 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
             "{studentText || 'Ответ отсутствует'}"
           </div>
 
-          {aiEval && (
+          {aiEval?.status === 'manual_review' && (
+            <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{aiEval.feedback}</p>
+          )}
+          {aiEval?.status === 'reviewed' && (
             <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-2.5 animate-fade-in">
               <span className="text-xs font-extrabold text-purple-950 uppercase tracking-wider block">
-                ⭐ Оценка: {aiEval.rubricScore} / {aiEval.maxRubric} ({aiEval.cefrEstimate})
+                Мнение ИИ: {aiEval.rubricScore} / {aiEval.maxRubric} ({aiEval.cefrEstimate})
               </span>
               <p className="text-xs text-purple-900 font-medium leading-relaxed">{aiEval.feedback}</p>
               {aiEval.corrections?.length > 0 && (

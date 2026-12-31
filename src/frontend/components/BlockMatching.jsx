@@ -53,10 +53,10 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
   if (pairs.length === 0) return null;
 
   return (
-    <div className="bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 w-full min-w-0">
+    <div className="pe-task pe-matching bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4 w-full min-w-0">
       <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-2">
         <div className="space-y-1.5">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
+          <span className="pe-kicker inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
             <Link2 className="w-3 h-3" />
             <span>Pair Matching</span>
           </span>
@@ -77,10 +77,11 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
         </div>
       </div>
 
+      <span className="sr-only" role="status">{wrongPair ? "Пара не совпала. Попробуйте ещё раз." : selectedLeft ? "Выберите пару справа: "+selectedLeft : "Найдено пар: "+matched.length}</span>
       {matched.length > 0 && (
         <div className="space-y-1.5">
           {matched.map((m, idx) => (
-            <div key={idx} className="flex flex-col sm:flex-row sm:items-center justify-between px-3.5 py-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs sm:text-sm animate-fade-in">
+            <div key={idx} className="pe-matched flex flex-col sm:flex-row sm:items-center justify-between px-3.5 py-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs sm:text-sm animate-fade-in">
               <span className="font-bold text-emerald-950">{m.left}</span>
               <ArrowRight className="hidden sm:inline w-4 h-4 text-emerald-500 mx-2 shrink-0" />
               <span className="font-semibold text-emerald-800 text-left sm:text-right mt-0.5 sm:mt-0">{m.right}</span>
@@ -91,7 +92,8 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
 
       {!isCompleted && (
         <div className="grid grid-cols-2 gap-2.5 sm:gap-4 pt-1">
-          <div className="space-y-2">
+          <div className="pe-pair-col space-y-2">
+            <span className="pe-column-title">01 / Карточка</span>
             {leftItems.map((leftText) => {
               const isSelected = selectedLeft === leftText;
               return (
@@ -99,6 +101,7 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
                   key={leftText}
                   type="button"
                   onClick={() => handleLeftClick(leftText)}
+                  data-pe-pair="left" aria-pressed={isSelected}
                   className={`w-full p-3 min-h-[46px] text-left rounded-xl border font-semibold transition text-xs sm:text-sm flex items-center cursor-pointer break-words leading-snug ${
                     isSelected
                       ? 'bg-indigo-50 border-indigo-500 text-indigo-950 ring-2 ring-indigo-500/20'
@@ -111,12 +114,14 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
             })}
           </div>
 
-          <div className="space-y-2">
+          <div className="pe-pair-col space-y-2">
+            <span className="pe-column-title">02 / Пара</span>
             {unmatchedRightItems.map((rightText) => (
               <button
                 key={rightText}
                 type="button"
                 onClick={() => handleRightClick(rightText)}
+                data-pe-pair="right" data-wrong={wrongPair === rightText && !!selectedLeft}
                 className={`w-full p-3 min-h-[46px] text-left rounded-xl border font-semibold transition text-xs sm:text-sm flex items-center cursor-pointer break-words leading-snug ${
                   wrongPair === rightText && selectedLeft
                     ? 'bg-rose-50 border-rose-400 text-rose-900 animate-pulse'
@@ -131,7 +136,7 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
       )}
 
       {isCompleted && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex justify-between items-center flex-wrap gap-2">
+        <div role="status" className="pe-feedback p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex justify-between items-center flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             <span>All {pairs.length} pairs matched!</span>
@@ -143,7 +148,7 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
           </div>
           <button
             type="button"
-            onClick={handleReset}
+            onClick={handleReset} data-pe-action="reset"
             className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />

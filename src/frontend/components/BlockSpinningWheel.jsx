@@ -1,358 +1,211 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { playCorrectSound, triggerConfetti } from '../utils/sounds.js';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowDownRight, ArrowRight, Check, ChevronDown, Disc3, RotateCcw, Shuffle } from 'lucide-react';
+import { centeredWheelRotation, nextWheelItems, wheelSelectedIndex, wheelSpinTarget, wheelTextLines, wrapRotation } from '../utils/paperWheel.js';
 
-// Modern 2026 Tech & Creative Palette (Luminescent Indigo, Cyan, Violet, Emerald, Coral)
-const MODERN_WHEEL_PALETTE = [
-  '#4f46e5', // Deep Indigo
-  '#06b6d4', // Electric Cyan
-  '#7c3aed', // Radiant Purple
-  '#10b981', // Emerald Mint
-  '#f43f5e', // Neon Coral
-  '#0284c7', // Sky Blue
-  '#d946ef', // Magenta Glow
-  '#059669', // Deep Teal
-  '#f59e0b', // Warm Amber
-  '#6366f1'  // Bright Indigo
+const palette = [
+  { paper:'#e7d8b8', ink:'#202b3c' }, // old cream
+  { paper:'#2b489c', ink:'#fff8e6' }, // indigo print
+  { paper:'#d6ae61', ink:'#202b3c' }, // ochre
+  { paper:'#ae5044', ink:'#fff8e6' }, // vermilion
+  { paper:'#95ada4', ink:'#1c2a34' }, // sage
+  { paper:'#77637d', ink:'#fff8e6' }, // muted plum
 ];
-
-// Safe Web Audio API Singleton for tactile tick sounds
-let wheelAudioContextInstance = null;
-
-function getWheelAudioContext() {
-  if (typeof window === 'undefined') return null;
-  if (!wheelAudioContextInstance) {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (AudioCtx) wheelAudioContextInstance = new AudioCtx();
-  }
-  if (wheelAudioContextInstance && wheelAudioContextInstance.state === 'suspended') {
-    wheelAudioContextInstance.resume().catch(() => {});
-  }
-  return wheelAudioContextInstance;
+const XY=240, R=197;
+const point = (r,a) => [XY+r*Math.cos(a*Math.PI/180),XY+r*Math.sin(a*Math.PI/180)];
+const pstr = (r,a) => point(r,a).map(v=>v.toFixed(3)).join(' ');
+const record = n => String(n).padStart(2,'0');
+function colorFor(index,count) {
+  return palette[(index===count-1 && index>0 && index%palette.length===0 ? index-2 : index)%palette.length];
+}
+function wedgePath(r,start,end) {
+  if(end-start>=359.999) return `M ${pstr(r,0)} A ${r} ${r} 0 1 1 ${pstr(r,180)} A ${r} ${r} 0 1 1 ${pstr(r,360)} Z`;
+  return `M ${XY} ${XY} L ${pstr(r,start)} A ${r} ${r} 0 ${end-start>180?1:0} 1 ${pstr(r,end)} Z`;
+}
+function segmentText(text,count) {
+  if(count>22) return [];
+  const width=count<=3?16:count<=5?14:count<=8?12:count<=12?12:10;
+  return wheelTextLines(text,width,count<=8?3:1);
 }
 
-function playWheelTick() {
-  try {
-    const ctx = getWheelAudioContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+// A printed, indexed discussion dial. The pointer never rotates; any saved or
+// incoming result is rendered with the winning centre at exactly twelve.
+function PaperDisk({items,rotation,selected,spinning,rotorRef,onSpin,disabled}) {
+  const id=useId().replace(/:/g,'');
+  const count=items.length;
+  const arc=count?360/count:360;
+  const labelAngle=wrapRotation(rotation);
+  return <div className="pd-mount">
+    <div className="pd-register"><span>DISCUSSION INDEX</span><span>{record(count)} / TOPICS</span></div>
+    <div className="pd-disk-figure">
+      <svg viewBox="0 0 480 480" className="pd-disk" aria-hidden="true">
+        <defs>
+          <pattern id={id+'grain'} width="6" height="6" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="3" r=".48" fill="#19233b" opacity=".22"/><circle cx="4.7" cy="5.1" r=".35" fill="#fffdf3" opacity=".45"/>
+          </pattern>
+          <radialGradient id={id+'brass'}><stop offset="0" stopColor="#f8e1ae"/><stop offset=".75" stopColor="#c39b53"/><stop offset="1" stopColor="#8b6a36"/></radialGradient>
+        </defs>
+        {/* Cropped backing layers, rim with a separate binding, and paper rotor. */}
+        <circle cx="247" cy="250" r="220" fill="#3c3540"/>
+        <circle cx="244" cy="246" r="220" fill="#bba782" stroke="#262e40" strokeWidth="1.5"/>
+        <circle cx={XY} cy={XY} r="220" fill="#f3e7d0" stroke="#26303c" strokeWidth="2"/>
+        <circle cx={XY} cy={XY} r="214" fill="none" stroke="#9e9179" strokeWidth="1"/>
+        <g ref={rotorRef} transform={`rotate(${rotation} ${XY} ${XY})`}>
+          {items.map((item,index)=>{
+            const center=-90+index*arc,start=center-arc/2,end=center+arc/2;
+            const tone=colorFor(index,count);
+            const sector=wedgePath(R,start,end);
+            const liveAngle=wrapRotation(center + labelAngle);
+            const flip=liveAngle>90 && liveAngle<270;
+            const lines=segmentText(item,count);
+            const textSize=count<=5?16.8:count<=8?14.8:count<=12?13.8:12;
+            const textRadius=count===1?111:127;
+            const [numberX,numberY]=point(R-13,center+arc*.31);
+            const [textX,textY]=point(textRadius,center);
+            const labelTransform=count<=8?`translate(${textX} ${textY}) rotate(${-labelAngle})`:`rotate(${center} ${XY} ${XY}) translate(${XY+textRadius} ${XY}) rotate(${flip?180:0})`;
+            const lineHeight=textSize*1.14;
+            const textOffset=(lines.length-1)*lineHeight/2;
+            return <g key={index}>
+              <path d={sector} fill={tone.paper} stroke="#293142" strokeWidth={count>35?.55:1.15}/>
+              <path d={sector} fill={`url(#${id}grain)`} opacity=".47"/>
+              {lines.length>0&&<g transform={labelTransform} fill={tone.ink}>
+                <text className="pd-segment-label" fontSize={textSize} textAnchor="middle" dominantBaseline="middle">
+                  {lines.map((line,i)=><tspan x="0" y={i*lineHeight-textOffset} key={i}>{line}</tspan>)}
+                </text>
+              </g>}
+              {count<=44 && <g transform={`rotate(${center+90} ${XY} ${XY})`}>
+                <line x1={XY} y1={XY-R-14} x2={XY} y2={XY-R-8} stroke="#26303c" strokeWidth="1.3"/>
 
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(620, now);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.022);
-
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.025);
-  } catch (e) {}
-}
-
-export const BlockSpinningWheel = ({ block = {}, value = {}, onChange }) => {
-  const canvasRef = useRef(null);
-  const items = Array.isArray(value?.remaining) ? value.remaining : (block.items || []);
-  const [spinning, setSpinning] = useState(false);
-  const selectedItem = spinning ? '' : value?.selectedText || '';
-  const rotationAngleRef = useRef(0);
-  const lastTickIndexRef = useRef(-1);
-  const animationFrameRef = useRef(null);
-
-  useEffect(() => () => cancelAnimationFrame(animationFrameRef.current), []);
-
-  const numItems = items.length;
-  const arcSize = numItems > 0 ? (2 * Math.PI) / numItems : 0;
-
-  // Clean title to eliminate double emoji (🎡 🎡)
-  const rawTitle = block.title || 'Discussion Roulette';
-  const cleanTitle = rawTitle.replace(/^[🎡🎲🎯\s]+/gu, '').trim() || 'Discussion Roulette';
-
-  // Smart text wrapping for readability
-  const wrapTextToLines = (text, maxCharsPerLine = 13) => {
-    const words = String(text || '').split(' ');
-    const lines = [];
-    let currentLine = '';
-
-    words.forEach(word => {
-      if ((currentLine + ' ' + word).trim().length <= maxCharsPerLine) {
-        currentLine = (currentLine + ' ' + word).trim();
-      } else {
-        if (currentLine) lines.push(currentLine);
-        currentLine = word;
-      }
-    });
-    if (currentLine) lines.push(currentLine);
-
-    if (lines.length > 3) {
-      lines[2] = lines[2].slice(0, 10) + '...';
-      return lines.slice(0, 3);
-    }
-    return lines;
-  };
-
-  const drawWheel = useCallback((currentAngle) => {
-    const canvas = canvasRef.current;
-    if (!canvas || numItems === 0) return;
-    const ctx = canvas.getContext('2d');
-
-    // 2x Retina DPI Scaling for Ultra-Sharp Edges
-    const dpr = window.devicePixelRatio || 2;
-    const displaySize = 380;
-
-    if (canvas.width !== displaySize * dpr || canvas.height !== displaySize * dpr) {
-      canvas.width = displaySize * dpr;
-      canvas.height = displaySize * dpr;
-    }
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, displaySize, displaySize);
-
-    const center = displaySize / 2;
-    const outerRadius = center - 16;
-    const hubRadius = 38;
-
-    // 1. Sleek Outer Rim Shadow & Border
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(center, center, outerRadius + 6, 0, 2 * Math.PI);
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 6;
-    ctx.fill();
-    ctx.restore();
-
-    // 2. Wheel Slices with Subtle Shading & Thin Crisp Dividers
-    for (let i = 0; i < numItems; i++) {
-      const angle = currentAngle + i * arcSize;
-      const sliceColor = MODERN_WHEEL_PALETTE[i % MODERN_WHEEL_PALETTE.length];
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(center, center);
-      ctx.arc(center, center, outerRadius, angle, angle + arcSize);
-      ctx.lineTo(center, center);
-      ctx.fillStyle = sliceColor;
-      ctx.fill();
-
-      // Thin frosted white dividers
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-
-      // Slices Text Layout
-      const midAngle = angle + arcSize / 2;
-      const normalizedMid = (midAngle % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-      const isLeftHalf = normalizedMid > Math.PI / 2 && normalizedMid < (3 * Math.PI) / 2;
-
-      ctx.save();
-      ctx.translate(center, center);
-      ctx.rotate(midAngle);
-
-      const rawLabel = items[i];
-      const maxChars = numItems > 8 ? 10 : 13;
-      const textLines = wrapTextToLines(rawLabel, maxChars);
-      const fontSize = numItems > 8 ? 10 : 11.5;
-
-      ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-      ctx.shadowBlur = 4;
-
-      const lineHeight = fontSize + 3;
-      const totalHeight = (textLines.length - 1) * lineHeight;
-
-      if (isLeftHalf) {
-        ctx.rotate(Math.PI);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        const startX = -outerRadius + 18;
-
-        textLines.forEach((line, lineIdx) => {
-          const yPos = (lineIdx * lineHeight) - (totalHeight / 2);
-          ctx.fillText(line, startX, yPos);
-        });
-      } else {
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        const startX = outerRadius - 18;
-
-        textLines.forEach((line, lineIdx) => {
-          const yPos = (lineIdx * lineHeight) - (totalHeight / 2);
-          ctx.fillText(line, startX, yPos);
-        });
-      }
-
-      ctx.restore();
-    }
-
-    // 3. 2026 Brushed Titanium & Glassmorphic Center Hub
-    ctx.save();
-    // Outer glass ring
-    ctx.beginPath();
-    ctx.arc(center, center, hubRadius + 4, 0, 2 * Math.PI);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.2)';
-    ctx.shadowBlur = 10;
-    ctx.fill();
-
-    // Metallic inner core
-    ctx.beginPath();
-    ctx.arc(center, center, hubRadius - 4, 0, 2 * Math.PI);
-    const hubGradient = ctx.createLinearGradient(center - 30, center - 30, center + 30, center + 30);
-    hubGradient.addColorStop(0, '#4f46e5');
-    hubGradient.addColorStop(1, '#7c3aed');
-    ctx.fillStyle = hubGradient;
-    ctx.fill();
-
-    // Center icon
-    ctx.font = 'bold 16px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('✨', center, center);
-    ctx.restore();
-
-    // 4. Sleek Floating Laser-Cut Indicator Needle
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(center - 10, 2);
-    ctx.lineTo(center + 10, 2);
-    ctx.lineTo(center, 28);
-    ctx.closePath();
-    ctx.fillStyle = '#f43f5e';
-    ctx.shadowColor = 'rgba(244, 63, 94, 0.5)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 2;
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.restore();
-  }, [items, numItems, arcSize]);
-
-  useEffect(() => {
-    drawWheel(rotationAngleRef.current);
-  }, [drawWheel]);
-
-  const handleSpin = () => {
-    if (spinning || numItems === 0) return;
-    setSpinning(true);
-
-    const extraSpins = 6 + Math.random() * 4;
-    const targetAngle = rotationAngleRef.current + extraSpins * 2 * Math.PI + Math.random() * 2 * Math.PI;
-    const duration = 4200;
-    const startTime = performance.now();
-    const startAngle = rotationAngleRef.current;
-
-    const animateSpin = (currentTime) => {
-      const elapsed = currentTime - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-
-      // Smooth Quintic deceleration curve for realistic inertia
-      const easeOut = 1 - Math.pow(1 - progress, 5);
-      const currentAngle = startAngle + (targetAngle - startAngle) * easeOut;
-      rotationAngleRef.current = currentAngle;
-
-      drawWheel(currentAngle);
-
-      const currentNormalized = (currentAngle % (2 * Math.PI));
-      const currentSliceIdx = Math.floor((currentNormalized / arcSize)) % numItems;
-      if (currentSliceIdx !== lastTickIndexRef.current) {
-        lastTickIndexRef.current = currentSliceIdx;
-        playWheelTick();
-      }
-
-      if (progress < 1) {
-        animationFrameRef.current = requestAnimationFrame(animateSpin);
-      } else {
-        setSpinning(false);
-
-        const normalizedAngle = (2 * Math.PI - (currentAngle % (2 * Math.PI)) + 1.5 * Math.PI) % (2 * Math.PI);
-        const winningIndex = Math.floor(normalizedAngle / arcSize) % numItems;
-        const winner = items[winningIndex];
-
-        playCorrectSound();
-        triggerConfetti();
-        if (onChange) onChange({ selectedText: winner, winningIndex, remaining: items });
-      }
-    };
-
-    animationFrameRef.current = requestAnimationFrame(animateSpin);
-  };
-
-  const handleEliminateCurrent = () => {
-    if (!selectedItem || items.length <= 2) return;
-    const index = value?.winningIndex ?? items.indexOf(selectedItem);
-    onChange?.({remaining:items.filter((_,i)=>i!==index),selectedText:''});
-  };
-
-  return (
-    <div className="bg-white p-5 sm:p-8 rounded-3xl border border-slate-200/90 shadow-xs mb-6 space-y-5 sm:space-y-6 text-center w-full min-w-0 overflow-hidden">
-      {/* CLEAN SINGLE-EMOJI HEADER */}
-      <div>
-        <div className="flex items-center justify-center gap-2 mb-1.5">
-          <span className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 text-base shadow-2xs">
-            🎡
-          </span>
-          <h4 className="font-extrabold text-slate-900 text-lg sm:text-2xl tracking-tight leading-snug">
-            {cleanTitle}
-          </h4>
-        </div>
-        <p className="text-slate-500 text-xs sm:text-sm font-medium max-w-md mx-auto px-2">
-          {block.instruction || 'Spin the wheel and answer the selected question!'}
-        </p>
-      </div>
-
-      {/* RESPONSIVE RETINA WHEEL CANVAS */}
-      <div className="relative inline-flex items-center justify-center mx-auto w-full max-w-[320px] sm:max-w-[380px] aspect-square select-none">
-        <canvas
-          ref={canvasRef}
-          style={{ width: '100%', height: '100%', aspectRatio: '1 / 1' }}
-          className="drop-shadow-md rounded-full select-none block"
-        ></canvas>
-      </div>
-
-      {/* MODERN ACTION BUTTON */}
-      <div className="pt-1">
-        <button
-          type="button"
-          onClick={handleSpin}
-          disabled={spinning || numItems === 0}
-          className="w-full sm:w-auto px-10 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 active:scale-95 text-white font-extrabold rounded-2xl text-xs sm:text-sm shadow-md transition disabled:opacity-40 cursor-pointer"
-        >
-          {spinning ? '🌀 Spinning...' : '🎡 SPIN THE WHEEL'}
-        </button>
-      </div>
-
-      {/* 2026 FROSTED RESULT REVEAL CARD */}
-      {items.length < block.items?.length && !spinning && <button className="lib-tab" onClick={()=>onChange?.({})}>Вернуть все варианты</button>}
-      {selectedItem && (
-        <div className="p-5 sm:p-6 bg-gradient-to-br from-indigo-50/90 via-purple-50/70 to-pink-50/50 border-2 border-indigo-400/80 rounded-3xl space-y-3 max-w-xl mx-auto shadow-md animate-fade-in">
-          <span className="px-3.5 py-1 bg-indigo-600 text-white text-[10px] font-extrabold rounded-full uppercase tracking-wider inline-block shadow-2xs">
-            🎯 Selected Question
-          </span>
-          <p className="font-extrabold text-slate-900 text-base sm:text-xl leading-relaxed">
-            "{selectedItem}"
-          </p>
-          {block.eliminateMode && items.length > 2 && (
-            <button
-              type="button"
-              onClick={handleEliminateCurrent}
-              className="mt-1 px-3.5 py-1.5 bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 font-bold rounded-xl text-xs transition cursor-pointer shadow-2xs"
-            >
-              ✕ Remove this question from the wheel
-            </button>
-          )}
-        </div>
-      )}
+              </g>}
+              {count<=28&&<text className="pd-segment-no" transform={`translate(${numberX} ${numberY}) rotate(${-labelAngle})`} fill={tone.ink} textAnchor="middle" dominantBaseline="middle" fontSize={count>17?9:10.5}>{record(index+1)}</text>}
+            </g>
+          })}
+          {!count && <circle cx={XY} cy={XY} r={R} fill="#e7dfce" stroke="#26303c" strokeDasharray="3 5"/>}
+          <circle cx={XY} cy={XY} r={R} fill="none" stroke="#26303c" strokeWidth="1.8"/>
+          <circle cx={XY} cy={XY} r={R-4} fill="none" stroke="#fff9ed" strokeOpacity=".47" strokeWidth="1"/>
+          {/* Printed micro-engraving in the rim, independent of wedge count. */}
+          {Array.from({length:72},(_,i)=><line key={i} x1={XY} y1={XY-211} x2={XY} y2={XY-(i%6===0?201:206)} transform={`rotate(${i*5} ${XY} ${XY})`} stroke="#726b5d" strokeWidth={i%6===0?1.2:.65}/>)}
+        </g>
+        <circle cx={XY} cy={XY+3} r="53" fill="#222c3f" opacity=".72"/>
+        <circle cx={XY} cy={XY} r="51" fill="#f6eddc" stroke="#293142" strokeWidth="1.5"/>
+        <circle cx={XY} cy={XY} r="44" fill="none" stroke="#ab9a7e" strokeWidth=".7" strokeDasharray="2 3"/>
+        <circle cx={XY} cy={XY-15} r="5" stroke="#5d4b37" strokeWidth="1" fill={`url(#${id}brass)`}/>
+        <text x={XY} y={XY+11} className="pd-center-word" fontSize="18" textAnchor="middle" fill="#273447">{spinning?"...":disabled?"talk.":"spin."}</text>
+        <text x={XY} y={XY+25} className="pd-segment-no" fontSize="8.3" textAnchor="middle" fill="#6a5a46" letterSpacing=".12em">{disabled?"STUDIO":"НАЖАТЬ"}</text>
+        {/* Fixed pointer forms a brass-stud tab hinged on the mounted cover. */}
+        <path d="M225 5 H255 L250 37 L240 61 L230 37 Z" fill="#2c3442" transform="translate(2 3)"/>
+        <path d="M225 5 H255 L250 37 L240 61 L230 37 Z" fill="#b94d43" stroke="#26303c" strokeWidth="1.8"/>
+        <path d="M241 13 L249 13 L245 35 L240 49" stroke="#f4b39b" strokeOpacity=".8" fill="none" strokeWidth="1.1"/>
+        <circle cx="240" cy="17" r="4.8" fill={`url(#${id}brass)`} stroke="#493d36"/>
+      </svg>
+      <button type="button" title="Вращать диск вопросов" className="pd-disk-hit" aria-label="Вращать диск вопросов" disabled={disabled||spinning} onClick={onSpin}><span className="sr-only">Вращать диск вопросов</span></button>
     </div>
-  );
+    <div className="pd-mount-footer">
+      <span><span className="pd-live-dot"/> {spinning?'Вращение…':selected>=0?'Тема выбрана':count?'Готов к выбору':'Раунд завершён'}</span>
+      <span>PIN / 12:00</span>
+    </div>
+  </div>;
+}
+
+export const BlockSpinningWheel = ({block={},value={},onChange}) => {
+  const original=useMemo(()=>Array.isArray(block.items)?block.items.filter(item=>typeof item==='string'&&item.trim()):[],[block.items]);
+  const available=Array.isArray(value?.remaining)?value.remaining.filter(item=>typeof item==='string'&&item.trim()):original;
+  const selectedIndex=wheelSelectedIndex(available,value);
+  const noRepeat=block.eliminateMode!==false;
+  const [rotation,setRotation]=useState(()=>centeredWheelRotation(selectedIndex,available.length));
+  const [spin,setSpin]=useState(null);
+  const rotorRef=useRef(null), frame=useRef(null), transaction=useRef(null);
+  const onChangeRef=useRef(onChange);onChangeRef.current=onChange;
+  const roomKey=JSON.stringify([block.id,original,available,selectedIndex,value?.selectedText||'']);
+  const roomKeyRef=useRef(roomKey);roomKeyRef.current=roomKey;
+  // Restore the physical pointer from persisted/shared lesson answers.
+  useEffect(()=>{
+    if(transaction.current && transaction.current.roomKey!==roomKey){
+      cancelAnimationFrame(frame.current);transaction.current=null;setSpin(null);
+    }
+    setRotation(centeredWheelRotation(selectedIndex,available.length));
+  },[roomKey]);
+  useEffect(()=>()=>{cancelAnimationFrame(frame.current);transaction.current=null;},[]);
+
+  const items=spin?.items??available;
+  const next=nextWheelItems(available,selectedIndex,noRepeat);
+  const exhausted=next.length===0;
+  const inFlight=Boolean(spin);
+  const hasChanged=available.length!==original.length || selectedIndex>=0;
+  const completed=Math.max(0,original.length-available.length+(noRepeat&&selectedIndex>=0?1:0));
+  const displayedSelected=inFlight?-1:selectedIndex;
+  const title=String(block.title||'Диск для разговора').replace(/^[🎡🎲🎯\s]+/gu,'').trim()||'Диск для разговора';
+
+  function handleSpin(){
+    if(transaction.current || !onChangeRef.current || exhausted)return;
+    const items=[...next];
+    const start=available.length===items.length?wrapRotation(rotation):0;
+    const winningIndex=Math.min(items.length-1,Math.floor(Math.random()*items.length));
+    const final=centeredWheelRotation(winningIndex,items.length);
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const target=wheelSpinTarget(start,winningIndex,items.length,4);
+    const current={items,winningIndex,roomKey:roomKeyRef.current};
+    transaction.current=current;
+    setRotation(start);
+    setSpin(current);
+    function finish(){
+      if(transaction.current!==current||roomKeyRef.current!==current.roomKey)return;
+      transaction.current=null;
+      setRotation(final);setSpin(null);
+      if(rotorRef.current)rotorRef.current.setAttribute('transform',`rotate(${final} ${XY} ${XY})`);
+      onChangeRef.current?.({selectedText:items[winningIndex],winningIndex,remaining:items});
+    }
+    if(reduced||items.length===1){finish();return;}
+    const duration=2850, begin=performance.now();
+    function animate(now){
+      if(transaction.current!==current||roomKeyRef.current!==current.roomKey)return;
+      const progress=Math.min(1,(now-begin)/duration);
+      const ease=1-Math.pow(1-progress,3.8);
+      const angle=start+(target-start)*ease;
+      rotorRef.current?.setAttribute('transform',`rotate(${angle} ${XY} ${XY})`);
+      if(progress<1)frame.current=requestAnimationFrame(animate);
+      else finish();
+    }
+    frame.current=requestAnimationFrame(animate);
+  }
+  function removeCurrent(){
+    if(inFlight||selectedIndex<0)return;
+    onChangeRef.current?.({remaining:nextWheelItems(available,selectedIndex,true),selectedText:''});
+  }
+  function reset(){
+    if(inFlight)return;
+    onChangeRef.current?.({});
+  }
+
+  return <div className="pe-task pe-wheel pd-workshop">
+    <header className="pd-header">
+      <div><p className="pd-kicker"><Disc3 size={15} aria-hidden="true"/> ГОВОРЕНИЕ / ВЫБОР ТЕМЫ</p><h4>{title}</h4>
+        <p className="pd-instruction">{block.instruction || 'Выберите тему случайным образом и обсудите её с собеседником.'}</p></div>
+      <div className="pd-round-mark"><span>{noRepeat?'БЕЗ ПОВТОРОВ':'С ПОВТОРАМИ'}</span><strong>{record(inFlight?items.length:available.length)}<small> / {record(original.length)}</small></strong><span>ТЕМ В ДИСКЕ</span></div>
+    </header>
+    <div className="pd-layout">
+      <PaperDisk items={items} rotation={rotation} selected={displayedSelected} spinning={inFlight} rotorRef={rotorRef} onSpin={handleSpin} disabled={exhausted||!onChange}/>
+      <div className="pd-notes">
+        <article className={'pd-result '+(displayedSelected>=0?'pd-has-result':'')}>
+          <div className="pd-result-label"><span>КАРТОЧКА РАЗГОВОРА</span><ArrowDownRight size={17} aria-hidden="true"/></div>
+          <div role="status" aria-live="polite" aria-atomic="true" className="pd-result-body">
+            {inFlight?<><span className="pd-result-index">ВЫБИРАЕМ ТЕМУ</span><p className="pd-standby">Диск в движении</p></>
+             : displayedSelected>=0?<><span className="pd-result-index">ТЕМА № {record(displayedSelected+1)}</span><p className="pd-selected">{available[displayedSelected]}</p>{noRepeat&&exhausted&&<p className="pd-caption">Последняя тема раунда.</p>}</>
+             :<><span className="pd-result-index">{exhausted?'РАУНД ЗАВЕРШЁН':'СЛЕДУЮЩАЯ ТЕМА'}</span><p className="pd-standby">{exhausted?'Все темы пройдены':'Дайте слово случаю.'}</p><p className="pd-caption">{exhausted?'Верните исходный набор и начните новый раунд.':'После вращения здесь появится полный вопрос.'}</p></>}
+          </div>
+          <div className="pd-actions">
+            <button type="button" data-pe-action="primary" className="pd-spin" onClick={handleSpin} disabled={inFlight||exhausted||!onChange}><Shuffle size={17} aria-hidden="true"/>{inFlight?'Вращение…':displayedSelected>=0?'Следующая тема':'Крутить колесо'}<ArrowRight size={17} aria-hidden="true"/></button>
+            {displayedSelected>=0&&<button type="button" className="pd-remove" data-pe-action="reset" onClick={removeCurrent} aria-label="Убрать выпавшую тему"><Check size={15}/> Убрать тему</button>}
+            {hasChanged&&<button type="button" className="pd-reset" onClick={reset} disabled={inFlight}><RotateCcw size={14}/> Новый раунд</button>}
+          </div>
+        </article>
+        <details className="pd-index" open={items.length<=8}>
+          <summary><span>УКАЗАТЕЛЬ ТЕМ <b>{record(items.length)}</b></span><ChevronDown size={16} aria-hidden="true"/></summary>
+          {items.length>0?<ol className="pd-topic-list">
+            {items.map((item,i)=>{const tone=colorFor(i,items.length);return <li key={i} aria-current={i===displayedSelected?'true':undefined}><span className="pd-index-no" style={{background:tone.paper,color:tone.ink}}>{record(i+1)}</span><span>{item}</span>{i===displayedSelected&&<Check size={16} className="pd-index-check" aria-label="Выбрано"/>}</li>;})}
+          </ol>:<p className="pd-caption">В этом раунде не осталось тем.</p>}
+        </details>
+        {noRepeat&&<p className="pd-mode-note">{record(completed)} / {record(original.length)} · Тема, выпавшая сейчас, не повторится в следующем вращении.</p>}
+      </div>
+    </div>
+  </div>;
 };

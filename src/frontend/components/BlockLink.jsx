@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link2 } from 'lucide-react';
 
 export const BlockLink = ({ block = {} }) => {
   const [showModal, setShowModal] = useState(false);
@@ -46,20 +47,11 @@ export const BlockLink = ({ block = {} }) => {
             openResource(e);
           }
         }}
-        className="group relative bg-white hover:bg-slate-50/90 border border-slate-200/90 hover:border-indigo-300 rounded-3xl p-5 sm:p-6 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col sm:flex-row justify-between sm:items-center gap-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+        className="pe-resource group relative bg-white hover:bg-slate-50/90 border border-slate-200/90 hover:border-indigo-300 rounded-3xl p-5 sm:p-6 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col sm:flex-row justify-between sm:items-center gap-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
       >
         <div className="flex items-start gap-3.5 flex-1">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
-            <img
-              src={`https://www.google.com/s2/favicons?domain=${domain}&sz=64`}
-              alt="Site icon"
-              onError={(e) => {
-                e.target.style.display = 'none';
-                if (e.target.nextSibling) e.target.nextSibling.style.display = 'block';
-              }}
-              className="w-6 h-6 object-contain"
-            />
-            <span className="text-lg hidden">🔗</span>
+          <div className="pe-linkstamp w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden">
+            <Link2 aria-hidden="true" size={23}/>
           </div>
 
           <div className="space-y-1">
@@ -81,7 +73,7 @@ export const BlockLink = ({ block = {} }) => {
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-          <span className="px-4 py-2.5 bg-indigo-50 group-hover:bg-indigo-600 text-indigo-700 group-hover:text-white font-extrabold rounded-2xl text-xs transition shadow-2xs flex items-center gap-1.5">
+          <span className="pe-linkgo px-4 py-2.5 bg-indigo-50 group-hover:bg-indigo-600 text-indigo-700 group-hover:text-white font-extrabold rounded-2xl text-xs transition shadow-2xs flex items-center gap-1.5">
             <span>Open Link</span>
             <span className="text-xs">↗</span>
           </span>
@@ -99,11 +91,7 @@ export const BlockLink = ({ block = {} }) => {
           >
             <div className="bg-slate-50 px-6 py-3.5 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3 truncate pr-4">
-                <img
-                  src={`https://www.google.com/s2/favicons?domain=${domain}&sz=32`}
-                  alt=""
-                  className="w-5 h-5 rounded"
-                />
+                <Link2 aria-hidden="true" size={19}/>
                 <div className="truncate">
                   <h5 className="font-extrabold text-slate-900 text-xs sm:text-sm truncate">
                     {block.title || domain}

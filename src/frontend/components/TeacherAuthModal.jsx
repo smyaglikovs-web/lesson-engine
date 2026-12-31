@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { GraduationCap, KeyRound, Eye, EyeOff, ArrowLeft, User, BookOpen } from 'lucide-react';
+import { KeyRound, Eye, EyeOff, ArrowLeft, User, BookOpen } from 'lucide-react';
+
+import { StudioMark } from './TeacherHeader.jsx';
 
 export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSuccess, loginError, onCancel }) => {
   const [authMode, setAuthMode] = useState('login');
@@ -69,199 +71,62 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
 
   const handleLegacySubmit = async (e) => {
     e.preventDefault();
-    if (!password.trim()) return;
+    if (!password.trim() || !onLogin || loading) return;
+    setErrorMsg('');
     setLoading(true);
-    await onLogin(password.trim());
-    setLoading(false);
+    try { await onLogin(password.trim()); }
+    catch { setErrorMsg('Ошибка соединения с сервером'); }
+    finally { setLoading(false); }
   };
 
+  const legacy = authMode === 'legacy_password';
+  const register = authMode === 'register';
+  const authHeading = legacy ? 'Пароль школы' : register ? 'Создать аккаунт' : 'Вход в систему';
   return (
-    <div className="max-w-md mx-auto my-12 bg-white p-7 sm:p-9 rounded-3xl border border-slate-200/90 shadow-soft space-y-6 animate-slide-up">
-      <div className="text-center space-y-2">
-        <div className="w-14 h-14 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto shadow-2xs">
-          {authMode === 'legacy_password' ? <KeyRound className="w-6 h-6" /> : <GraduationCap className="w-7 h-7" />}
-        </div>
-        <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-          {authMode === 'legacy_password'
-            ? 'Мастер-пароль школы'
-            : authMode === 'register'
-            ? 'Создать аккаунт'
-            : 'Вход в систему'}
-        </h2>
-        <p className="text-slate-500 text-xs">
-          {authMode === 'legacy_password'
-            ? 'Быстрый вход для владельца платформы'
-            : 'Войдите со своим email и паролем для доступа к платформе'}
-        </p>
-      </div>
-
-      {authMode !== 'legacy_password' ? (
-        <form onSubmit={handleAccountSubmit} className="space-y-4">
-          <div className="flex p-1 bg-slate-100 rounded-xl text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => { setAuthMode('login'); setErrorMsg(''); }}
-              className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                authMode === 'login' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Вход
-            </button>
-            <button
-              type="button"
-              onClick={() => { setAuthMode('register'); setErrorMsg(''); }}
-              className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                authMode === 'register' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Регистрация
-            </button>
+    <section className="paper-auth" aria-labelledby="paper-auth-heading">
+      <header className="paper-auth-header">
+        <span className="paper-auth-brand">{legacy ? <KeyRound size={32}/> : <StudioMark/>} <span>Lesson Engine<small>language studio</small></span></span>
+        <h1 id="paper-auth-heading">{authHeading}</h1>
+        <p>{legacy ? 'Быстрый вход для владельца платформы' : register ? 'Создайте свой кабинет ученика или преподавателя.' : 'Войдите со своим email и паролем.'}</p>
+      </header>
+      {!legacy ? (
+        <form onSubmit={handleAccountSubmit} className="paper-auth-form" aria-busy={loading}>
+          <div className="paper-auth-switcher" role="group" aria-label="Способ входа">
+            <button type="button" aria-pressed={!register} onClick={() => {setAuthMode('login');setErrorMsg('');}}>Вход</button>
+            <button type="button" aria-pressed={register} onClick={() => {setAuthMode('register');setErrorMsg('');}}>Регистрация</button>
           </div>
-
-          {authMode === 'register' && (
-            <>
-              <div className="grid grid-cols-2 gap-2 text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setRole('student')}
-                  className={`p-2.5 rounded-xl border text-center transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                    role === 'student' ? 'bg-indigo-50 border-indigo-500 text-indigo-900' : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Я ученик</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRole('teacher')}
-                  className={`p-2.5 rounded-xl border text-center transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                    role === 'teacher' ? 'bg-indigo-50 border-indigo-500 text-indigo-900' : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Я учитель</span>
-                </button>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">Ваше имя</label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  placeholder="Анна Смирнова"
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none"
-                />
-              </div>
-            </>
-          )}
-
-          <div className="space-y-1">
-            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">Email</label>
-            <input
-              type="email"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="name@example.com"
-              autoComplete="email"
-              className="w-full px-4 py-3 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none"
-            />
+          {register && <>
+            <fieldset className="paper-auth-roles">
+              <legend>Ваш кабинет</legend>
+              <button type="button" aria-pressed={role==='student'} onClick={()=>setRole('student')}><User size={18}/>Я ученик</button>
+              <button type="button" aria-pressed={role==='teacher'} onClick={()=>setRole('teacher')}><BookOpen size={18}/>Я учитель</button>
+            </fieldset>
+            <label htmlFor="paper-auth-name">Ваше имя</label>
+            <input id="paper-auth-name" name="name" type="text" autoComplete="name" required value={name} onChange={e=>setName(e.target.value)} placeholder="Анна Смирнова"/>
+          </>}
+          <label htmlFor="paper-auth-email">Email</label>
+          <input id="paper-auth-email" name="email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@example.com"/>
+          <label htmlFor="paper-auth-password">Пароль</label>
+          <div className="paper-password">
+            <input id="paper-auth-password" name="password" type={showPassword?'text':'password'} autoComplete={register?'new-password':'current-password'} required value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••"/>
+            <button type="button" aria-label={showPassword?'Скрыть пароль':'Показать пароль'} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={20}/>:<Eye size={20}/>}</button>
           </div>
-
-          <div className="space-y-1">
-            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">Пароль</label>
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none pr-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {(errorMsg || loginError) && (
-            <p className="text-xs text-rose-600 font-bold bg-rose-50 px-3 py-2 rounded-xl border border-rose-200">
-              {errorMsg || 'Неверный пароль или email'}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-sm transition disabled:opacity-40 cursor-pointer"
-          >
-            {loading ? 'Обработка...' : authMode === 'register' ? 'Зарегистрироваться' : 'Войти'}
-          </button>
+          {(errorMsg || loginError) && <p role="alert" className="paper-error">{errorMsg || 'Неверный пароль или email'}</p>}
+          <button type="submit" className="paper-primary paper-auth-submit" disabled={loading}>{loading?'Обработка...':register?'Зарегистрироваться':'Войти'}</button>
         </form>
       ) : (
-        <form onSubmit={handleLegacySubmit} className="space-y-4">
-          <div className="space-y-1">
-            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Мастер-пароль преподавателя
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-4 py-3 bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 rounded-xl text-xs font-bold text-slate-900 outline-none"
-            />
-            {loginError && (
-              <p className="text-xs text-rose-600 font-bold pt-1">Неверный пароль</p>
-            )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading || !password.trim()}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-sm transition cursor-pointer"
-          >
-            {loading ? 'Проверка...' : 'Войти по паролю'}
-          </button>
+        <form onSubmit={handleLegacySubmit} className="paper-auth-form" aria-busy={loading}>
+          <label htmlFor="paper-auth-legacy">Мастер-пароль преподавателя</label>
+          <input id="paper-auth-legacy" name="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••" required/>
+          {(errorMsg || loginError) && <p role="alert" className="paper-error">{errorMsg || 'Неверный пароль'}</p>}
+          <button type="submit" className="paper-primary paper-auth-submit" disabled={loading||!password.trim()}>{loading?'Проверка...':'Войти по паролю'}</button>
         </form>
       )}
-
-      <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs">
-        {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="font-bold text-slate-400 hover:text-slate-700 cursor-pointer flex items-center gap-1"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Назад</span>
-          </button>
-        )}
-
-        {authMode === 'legacy_password' ? (
-          <button
-            type="button"
-            onClick={() => { setAuthMode('login'); setErrorMsg(''); }}
-            className="font-bold text-indigo-600 hover:underline cursor-pointer ml-auto"
-          >
-            Войти по Email
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => { setAuthMode('legacy_password'); setErrorMsg(''); }}
-            className="font-bold text-slate-400 hover:text-slate-700 cursor-pointer ml-auto flex items-center gap-1"
-          >
-            <KeyRound className="w-3 h-3" />
-            <span>Пароль школы</span>
-          </button>
-        )}
-      </div>
-    </div>
+      <footer className="paper-auth-footer">
+        {onCancel && <button type="button" onClick={onCancel}><ArrowLeft size={17}/>Назад</button>}
+        {legacy ? <button type="button" onClick={()=>{setAuthMode('login');setErrorMsg('');}}>Войти по Email</button>
+          : onLogin && <button type="button" onClick={()=>{setAuthMode('legacy_password');setErrorMsg('');}}><KeyRound size={16}/>Пароль школы</button>}
+      </footer>
+    </section>
   );
 };

@@ -1,0 +1,260 @@
+/* A learning notebook, not a second application shell. Native feedback colors,
+   grading, answer widgets, classroom controls and overlays stay unchanged. */
+.scrap-room {
+  --room-ink:#192441; --room-blue:#164cff; --room-yellow:#ffda39;
+  --room-tomato:#ff5b50; --room-mint:#79eaa0; --room-purple:#c9a0ff;
+  --room-paper:#fffaf0; --room-line:#26304b;
+  color:var(--room-ink);
+  overflow-x:clip;
+  background-color:#f5f0e2;
+  background-image:radial-gradient(#1725461c .8px,transparent .8px);
+  background-size:17px 17px;
+}
+.scrap-room :is(button,input,textarea,select,[tabindex]):focus-visible {outline:3px solid #1346da;outline-offset:3px}
+.scrap-topbar {background:#fffaf0;border-bottom:2px solid var(--room-line);box-shadow:0 3px 0 #19244112}
+.scrap-topbar h2 {font-size:clamp(13px,1.5vw,19px);font-weight:900;letter-spacing:-.02em;color:var(--room-ink)}
+.scrap-topbar > div:first-child {height:auto;min-height:64px;padding-block:9px}
+.scrap-topbar button:not(.scrap-finish) {min-height:36px;border-color:#26304b40}
+.scrap-topbar .scrap-finish {background:var(--room-mint);color:var(--room-ink);border:1.5px solid var(--room-ink);border-radius:8px;box-shadow:2px 3px 0 var(--room-ink);min-height:39px;font-weight:850}
+.scrap-topbar .scrap-finish:hover {background:#45dc83}
+.scrap-top-mark {position:relative;width:42px;height:40px;place-items:center;flex:0 0 42px;color:var(--room-ink)}
+.scrap-top-mark span:first-child {font:900 19px/1 Arial,sans-serif;background:var(--room-blue);color:white;padding:8px 7px;transform:rotate(-7deg);border:1px solid var(--room-ink);box-shadow:2px 2px var(--room-ink)}
+.scrap-top-mark span:last-child {position:absolute;right:-2px;bottom:0;background:var(--room-yellow);font-size:12px;padding:0 3px;transform:rotate(12deg);border:1px solid var(--room-ink)}
+.scrap-top-progress {height:4px;background:#d8d1c0}
+.scrap-top-progress > div {background:var(--room-blue);border-right:4px solid var(--room-yellow)}
+.scrap-rail {width:268px;border-right:2px solid #26304b;background:#ffdc4c;padding:18px 15px}
+.scrap-rail .sticky {top:86px;padding:0 3px 5px}
+.scrap-mobile-rail {background:#ffde4e;border-right:2px solid var(--room-ink);max-width:320px}
+.scrap-mobile-rail .scrap-rail-brand {display:none}
+.scrap-rail-brand {display:flex;align-items:center;gap:12px;margin:3px 0 14px}
+.scrap-rail-mark {display:grid;place-items:center;width:39px;height:39px;min-width:39px;background:var(--room-blue);color:white;transform:rotate(-5deg);box-shadow:3px 3px var(--room-ink);border:1px solid var(--room-ink)}
+.scrap-rail-brand strong,.scrap-rail-brand small {display:block}
+.scrap-rail-brand strong {font-size:15px;font-weight:900;line-height:1.1}
+.scrap-rail-brand small {font-size:11px;margin-top:3px;font-weight:700}
+.scrap-rail-inner>div:first-child {display:grid;gap:14px}
+.scrap-rail-inner>div:first-child>* {margin:0}
+.scrap-rail-sheet {position:relative;background:var(--room-paper);padding:12px 9px;border:1px solid var(--room-ink);box-shadow:3px 3px 0 #26304b;transform:none;border-radius:6px 6px 3px 3px}
+.scrap-rail-sheet::before {content:"";position:absolute;pointer-events:none;top:-7px;right:13px;width:47px;height:14px;background:#fff9b4b8;transform:rotate(8deg);border-left:1px dashed #75613780;border-right:1px dashed #75613780}
+.scrap-rail-sheet .text-slate-400 {color:#625c66}
+.scrap-rail-sheet .scrap-slide-button {min-height:40px;padding:7px 8px;border-color:#b7b2aa}
+.scrap-slide-button[aria-current=step] {background:var(--room-blue);border-color:#162c9c;color:white;box-shadow:1px 2px #162c9c}
+.scrap-slide-button[aria-current=step] .bg-indigo-600 {background:var(--room-yellow);color:var(--room-ink)}
+.scrap-slide-button:not([aria-current]) {background:#f3ecd9;color:var(--room-ink)}
+.scrap-participants {background:#f0e5ff}
+.scrap-participants>button {background:var(--room-blue);color:white;border-color:#172d9b;box-shadow:1px 2px #172d9b}
+.scrap-participants>button:hover {background:#1035c5}
+.scrap-xp {background:#ffdcd6;min-height:49px;gap:4px}
+.scrap-xp .text-indigo-700 {color:var(--room-ink)}
+.scrap-rail-tools {background:#ebfff0;margin-bottom:3px}
+.scrap-workspace {max-width:1060px;padding:clamp(14px,2.4vw,36px);padding-bottom:115px;justify-content:flex-start;align-self:flex-start;min-width:0}
+.scrap-hero {background:var(--room-blue);color:white;position:relative;display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);align-items:center;min-height:194px;border:2px solid var(--room-ink);border-radius:6px 7px 0 0;padding:24px clamp(20px,3vw,40px) 25px;box-shadow:5px 6px 0 var(--room-ink);isolation:isolate;overflow:visible;margin:0 6px 32px 0}
+.scrap-hero::before {content:"";position:absolute;z-index:-1;inset:auto 0 -7px 0;height:12px;background:var(--room-blue);clip-path:polygon(0 0,100% 0,100% 30%,98% 90%,95% 35%,93% 85%,90% 30%,87% 90%,84% 40%,80% 95%,77% 35%,73% 80%,69% 30%,65% 100%,61% 40%,57% 90%,53% 35%,48% 95%,44% 40%,40% 90%,36% 30%,32% 100%,28% 42%,24% 83%,20% 30%,16% 90%,12% 35%,8% 100%,4% 32%,0 90%);}
+.scrap-hero::after {content:"";position:absolute;z-index:-1;inset:0;background:radial-gradient(#fff4 1px,transparent 1px);background-size:13px 13px;pointer-events:none;mask-image:linear-gradient(90deg,transparent 25%,black)}
+.scrap-hero-copy {min-width:0;position:relative;z-index:2}
+.scrap-hero-tags {display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:11px}
+.scrap-type-tag,.scrap-level {display:inline-flex;align-items:center;color:var(--room-ink);font-size:11px;font-weight:850;border:1px solid var(--room-ink);text-transform:uppercase;letter-spacing:.045em;padding:5px 9px;background:var(--room-yellow);box-shadow:2px 2px var(--room-ink);transform:rotate(-2deg)}
+.scrap-type-tag span {margin-right:5px;font-size:13px}
+.scrap-level {background:var(--room-mint);transform:rotate(4deg);font-size:13px}
+.scrap-hero-index {text-transform:uppercase;font-size:10px;font-weight:850;letter-spacing:.15em;margin:4px 0}
+.scrap-hero-index span {color:var(--room-yellow);padding:0 2px}
+.scrap-hero h1 {font-size:clamp(28px,4.0vw,50px);font-weight:950;line-height:1.04;letter-spacing:-.048em;overflow-wrap:anywhere;margin:4px 0 5px;color:#fffaf0;text-wrap:balance}
+.scrap-topic {color:#fff;font-size:13px;font-weight:650;line-height:1.4}
+.scrap-step-track {display:flex;gap:4px;margin-top:13px;flex-wrap:wrap}
+.scrap-step-track span {height:7px;width:18px;border:1px solid #fff9;border-radius:10px;background:#ffffff24}
+.scrap-step-track span[data-step=current] {width:35px;background:var(--room-yellow);border-color:var(--room-yellow)}
+.scrap-step-track span[data-step=past] {background:var(--room-mint);border-color:var(--room-mint)}
+.scrap-art {width:100%;max-width:300px;align-self:center;justify-self:end;overflow:visible;pointer-events:none}
+.scrap-lessons {display:grid;min-height:0;gap:25px}
+.scrap-lessons>* {margin-top:0!important;margin-bottom:0!important}
+.scrap-lesson-block {min-width:0;position:relative}
+.scrap-lesson-block[data-block=heading] {margin-top:6px!important}
+.scrap-lesson-block[data-block=heading] :is(h1,h2,h3) {display:inline;box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:3px 8px;color:var(--room-ink);background:var(--room-yellow);font-weight:900;letter-spacing:-.03em;line-height:1.52}
+.scrap-lesson-block[data-block=text]:not(:has(.lesson-exercise)) {background:var(--room-paper);border:1px solid #26304b;box-shadow:3px 4px #bcb4a2;padding:17px 20px;transform:rotate(-.18deg)}
+.scrap-lesson-block[data-block=text]:not(:has(.lesson-exercise))::before {content:"";position:absolute;pointer-events:none;width:79px;height:18px;top:-9px;right:22px;background:#ffe45fb8;transform:rotate(4deg);clip-path:polygon(0 0,100% 0,95% 24%,100% 50%,95% 77%,100% 100%,0 100%,3% 70%,0 50%,4% 30%)}
+.scrap-lesson-block[data-block=text] .leading-\[1\.75\] {margin-bottom:0;color:var(--room-ink);font-size:16px;line-height:1.65}
+.scrap-lesson-block[data-block=teacher_notes] {background:#fff09d;box-shadow:3px 4px var(--room-ink);border:1px solid var(--room-ink);border-radius:2px 3px 11px 3px;padding:0 9px;transform:rotate(.4deg)}
+.scrap-lesson-block[data-block=teacher_notes]>div {border:0;background:none;margin-top:9px;margin-bottom:9px;box-shadow:none}
+.scrap-room .lesson-exercise {--tone:#c9a0ff;--soft:#fff7ff;--tone-deep:#311d60;--studio-ink:var(--room-ink);position:relative;border-radius:5px;box-shadow:4px 5px 0 var(--room-ink);background:#fffaf0;border:1.5px solid var(--room-ink);gap:0;isolation:isolate}
+.scrap-room .lesson-exercise[data-tone=peach] {--tone:#ffb1a2;--soft:#fffaf0}
+.scrap-room .lesson-exercise[data-tone=lime] {--tone:#87ed95;--soft:#fffaf0}
+.scrap-room .lesson-exercise[data-tone=coral] {--tone:#ff7f72;--soft:#fffaf0}
+.scrap-room .scrap-lesson-block[data-block=flashcards] .lesson-exercise {--tone:var(--room-yellow)}
+.scrap-room .lesson-exercise::before {content:"";position:absolute;z-index:2;top:-8px;right:24px;width:67px;height:15px;background:#ffffffb3;box-shadow:0 1px #19244138;transform:rotate(6deg);pointer-events:none;clip-path:polygon(0 0,100% 0,95% 26%,100% 53%,96% 78%,100% 100%,0 100%,3% 67%,0 39%,4% 16%)}
+.scrap-room .lesson-exercise-meta {min-height:41px;border-radius:3px 3px 0 0;border:0;border-bottom:1px solid var(--room-ink);background:var(--tone);padding:6px 15px;position:relative}
+.scrap-room .lesson-exercise-meta::after {content:"";width:20px;height:20px;background:#ffffff7a;border:1px solid #19244151;transform:rotate(12deg);position:absolute;right:11px;top:10px;pointer-events:none}
+.scrap-room .lesson-exercise-number {border-radius:2px;background:var(--room-ink);color:#fff;font-size:15px;padding:5px 8px;transform:rotate(-2deg);box-shadow:1px 2px #19244144}
+.scrap-room .lesson-exercise-label {color:var(--room-ink);font-size:12px;font-weight:900;letter-spacing:.065em;text-transform:uppercase}
+.scrap-room .lesson-exercise-body>div:first-child {background:#fffaf0;border:none;border-radius:0 0 3px 3px;box-shadow:none;padding:17px 19px}
+.scrap-room .lesson-exercise-body h4 {font-size:clamp(17px,2vw,21px);line-height:1.28;color:var(--room-ink);font-weight:850}
+.scrap-room .lesson-exercise-body .text-slate-400 {color:#625c66}
+.scrap-room .lesson-exercise-body .studio-flashcard-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:15px;padding:8px 4px 6px}
+.scrap-room .studio-flip-card {min-height:160px!important;border:1.5px solid var(--room-ink)!important;border-radius:4px 6px 4px 4px!important;box-shadow:3px 4px 0 var(--room-ink)!important;position:relative;overflow-wrap:anywhere}
+.scrap-room .studio-flip-card:nth-child(4n+1):not([aria-pressed=true]) {background:#ffdb39!important;transform:rotate(-1.5deg)}
+.scrap-room .studio-flip-card:nth-child(4n+2):not([aria-pressed=true]) {background:#8ee9a3!important;transform:rotate(1.2deg)}
+.scrap-room .studio-flip-card:nth-child(4n+3):not([aria-pressed=true]) {background:#c9a0ff!important;transform:rotate(-.9deg)}
+.scrap-room .studio-flip-card:nth-child(4n):not([aria-pressed=true]) {background:#ffad98!important;transform:rotate(1deg)}
+.scrap-room .studio-flip-card[aria-pressed=true] {background:#164cff!important}
+.scrap-room .studio-flip-card:hover {transform:translateY(-2px)}
+.scrap-room .studio-flip-card::after {content:"";position:absolute;right:-1px;bottom:-1px;border-top:11px solid #1924413d;border-right:11px solid #fffaf0;pointer-events:none}
+.scrap-room .lesson-exercise-body :is(input:not([type=checkbox],[type=radio]),select,textarea) {border-color:#786c75;background-color:#fffdf6}
+.scrap-notepad {background:#fff09c;border:1px solid var(--room-ink);border-radius:4px;box-shadow:4px 4px var(--room-ink)}
+.scrap-notepad textarea {background:#fff8ce;color:var(--room-ink);border-color:#807545}
+.scrap-page-nav {margin-top:25px;border:0;padding:14px 0}
+.scrap-page-nav>button {min-height:42px;border:1px solid var(--room-ink);border-radius:5px;box-shadow:2px 3px var(--room-ink);background:var(--room-paper);color:var(--room-ink);font-weight:850}
+.scrap-page-nav>button:last-child {background:var(--room-yellow)}
+.scrap-page-nav>button:not(:disabled):hover {background:var(--room-mint)}
+.scrap-page-nav>button:disabled {opacity:.55;box-shadow:none}
+.scrap-dock {background:var(--room-ink);border:1.5px solid #10182d;border-radius:9px;box-shadow:3px 5px #10182db0;bottom:12px;padding:8px}
+.scrap-dock button {min-width:34px;min-height:34px;border-radius:5px}
+.scrap-dock button:nth-child(1){background:#ffffff18}
+.scrap-dock button:hover {background:#ffffff35}
+.scrap-entry,.scrap-complete {background:var(--room-paper);border:2px solid var(--room-ink);border-radius:5px;box-shadow:7px 8px 0 var(--room-ink)}
+.scrap-entry>button {background:var(--room-blue);border:1px solid var(--room-ink);border-radius:5px;box-shadow:2px 3px var(--room-ink)}
+@media(max-width:1023px) {
+  .scrap-rail {width:222px;padding:15px 9px}
+  .scrap-rail-brand strong {font-size:13px}
+  .scrap-workspace {padding:18px 20px 107px}
+  .scrap-hero {padding:20px 18px;min-height:160px;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+  .scrap-hero h1 {font-size:clamp(25px,3.8vw,40px)}
+}
+@media(max-width:639px) {
+  .scrap-topbar > div:first-child {min-height:60px;gap:6px;padding:7px 10px}
+  .scrap-topbar > div:first-child>div:last-child {gap:6px}
+  .scrap-topbar .scrap-finish {min-height:36px;padding:8px}
+  .scrap-topbar h2 {font-size:13px;line-height:1.15}
+  .scrap-topbar button:not(.scrap-finish) {min-height:34px;padding-inline:8px}
+  .scrap-workspace {padding:14px 13px 105px}
+  .scrap-hero {grid-template-columns:minmax(0,1fr) minmax(76px,.52fr);gap:5px;padding:16px 13px;min-height:144px;margin-right:4px;margin-bottom:22px;box-shadow:3px 4px var(--room-ink)}
+  .scrap-hero h1 {font-size:clamp(25px,7vw,35px);text-wrap:normal}
+  .scrap-type-tag,.scrap-level{font-size:9px;padding:4px 6px;letter-spacing:0}
+  .scrap-hero-tags {gap:5px;margin-bottom:8px}
+  .scrap-hero-index {font-size:9px;letter-spacing:.08em}
+  .scrap-topic {font-size:11px}
+  .scrap-art {width:110%;max-width:125px;margin-left:-6px}
+  .scrap-lesson-block[data-block=text]:not(:has(.lesson-exercise)) {padding:14px}
+  .scrap-lesson-block[data-block=text] .leading-\[1\.75\] {font-size:15px}
+  .scrap-lessons {gap:21px}
+  .scrap-room .lesson-exercise {box-shadow:3px 4px var(--room-ink)}
+  .scrap-room .lesson-exercise-body>div:first-child {padding:13px 12px}
+  .scrap-room .lesson-exercise-body .studio-flashcard-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:13px}
+  .scrap-room .studio-flip-card {min-height:150px!important;padding:12px}
+  .scrap-rail-tools{padding-block:8px}
+}
+@media(max-width:360px) {
+  .scrap-hero {grid-template-columns:minmax(0,1fr) 76px}
+  .scrap-art {width:94px}
+  .scrap-topbar>div:first-child>div:first-child .text-\[11px\] {font-size:10px;gap:3px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .scrap-room * {animation-duration:0.01ms!important;transition-duration:0.01ms!important;scroll-behavior:auto!important}
+}
+/* The reading sheet itself is the paper; avoid an unnecessary inset white card. */
+.scrap-lesson-block[data-block=text]:not(:has(.lesson-exercise)) .leading-\[1\.75\] > .bg-white {background:transparent;border:0;padding:0;border-radius:0}
+@media(min-width:640px) { .scrap-art {max-height:174px} }
+.scrap-lesson-block[data-block=text]:not(:has(.lesson-exercise)) {transform:none}
+.scrap-room .studio-flip-card button {min-width:32px;min-height:32px}
+.scrap-room .studio-flip-card[aria-pressed=true] button:not(.bg-amber-400) {background:#fffaf0;color:var(--room-ink);border-color:#fffaf0}
+@media(max-width:639px) {.scrap-room .studio-flip-card button {min-width:34px;min-height:34px}}
+
+/* Explicit lesson navigation, including a mobile-friendly broadcast action. */
+.scrap-sync-callout {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;background:#ffe993;border:1.5px solid var(--room-ink);box-shadow:3px 4px var(--room-ink);border-radius:5px;color:var(--room-ink)}
+.scrap-sync-callout strong,.scrap-follow-teacher strong {font-size:14px;font-weight:850}
+.scrap-sync-callout p,.scrap-follow-teacher p {font-size:12px;line-height:1.5;margin:2px 0 0;color:#433e42}
+.scrap-sync-callout button,.scrap-follow-teacher button {min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;background:var(--room-blue);border:1px solid var(--room-ink);box-shadow:2px 3px var(--room-ink);border-radius:5px;color:#fff;padding:6px 12px;font-size:12px;font-weight:800}
+.scrap-follow-teacher button {background:var(--room-yellow);color:var(--room-ink)}
+.scrap-sync-callout button:disabled,.scrap-follow-teacher button:disabled {opacity:.55;box-shadow:none}
+.scrap-room .scrap-page-nav {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:15px 0;margin-top:22px;border:0}
+.scrap-room .scrap-page-nav>button {display:flex;gap:5px;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;font-size:13px}
+.scrap-page-markers {display:flex;justify-content:center;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px;font-weight:750}
+.scrap-page-markers button {min-height:36px;min-width:36px;border:1px solid #827a6b;background:#fffaf0;color:var(--room-ink);font-weight:750;border-radius:4px}
+.scrap-page-markers button[aria-current=step] {background:var(--room-blue);color:white;border-color:var(--room-ink);box-shadow:1px 2px var(--room-ink)}
+.scrap-page-markers button:is(:hover,:focus-visible):not([aria-current]) {background:#ffe993}
+.scrap-follow-teacher {grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:13px 14px;border:1px solid var(--room-ink);background:#fffaf0;border-radius:5px;color:var(--room-ink);box-shadow:2px 3px #d1c8b3}
+.scrap-follow-teacher>div {flex:1}
+.scrap-room .scrap-rail-sheet .scrap-slide-button {min-height:44px}
+.scrap-room .scrap-topbar .scrap-finish:disabled,.scrap-room .scrap-topbar button:disabled {cursor:wait;opacity:.6}
+@media(max-width:639px) {
+  .scrap-sync-callout {flex-wrap:wrap;padding:12px}
+  .scrap-sync-callout button {width:100%}
+  .scrap-page-markers button {min-width:28px;min-height:34px}
+  .scrap-page-markers button:has(~button:nth-child(5)),.scrap-page-markers button:nth-child(n+5) {display:none}
+  .scrap-follow-teacher {flex-wrap:wrap}
+  .scrap-follow-teacher button {width:100%}
+  .scrap-room .scrap-page-nav>button {padding:8px 10px}
+}
+.scrap-preview-callout {background:#dcecff}
+.scrap-page-summary {display:none}
+@media(max-width:639px) {
+  .scrap-page-markers button {display:none}
+  .scrap-page-summary {display:inline}
+}
+.scrap-sidebar-sync {width:100%;min-height:44px;align-items:center;justify-content:center;gap:6px;padding:8px 10px;background:var(--room-blue);color:white;border:1px solid var(--room-ink);box-shadow:2px 3px var(--room-ink);border-radius:5px;font-size:12px;font-weight:800}
+@media(max-width:767px) {.scrap-sidebar-sync{display:flex}}
+.scrap-sidebar-sync:disabled {opacity:.55;box-shadow:none}
+.scrap-dock .paper-reaction-button {min-width:44px;min-height:44px;padding:2px;background:transparent}
+.scrap-dock .paper-reaction-button:hover {background:#fff1b1}
+.scrap-dock .paper-reaction-button:focus-visible {outline-color:#ffdf4a}
+.scrap-sound-button {display:grid;place-items:center;min-width:39px;min-height:39px;border:1px solid #26304b40;border-radius:8px;background:#fffaf0;color:var(--room-ink)}
+.scrap-sound-button[aria-pressed=true] {background:#fce0d4}
+.scrap-sound-button:hover {background:#ffe993}
+.scrap-dock button:disabled {opacity:.55;cursor:wait}
+@media(max-width:639px) {
+  .scrap-sound-button {min-width:34px;min-height:34px}
+  .scrap-dock {gap:4px;padding:6px}
+  .scrap-dock .paper-reaction-button {min-width:41px;min-height:41px}
+}
+@media(prefers-reduced-motion:reduce) {.scrap-room .scrap-reaction-particle {animation:none!important;opacity:1}}
+
+/* Adult-friendly paper palette: color marks a meaningful activity family.
+   Saturated green is reserved for small feedback cues, not full-width sheets. */
+.scrap-room {--room-mint:#bfd3b7}
+.scrap-level {background:#dce7cf}
+.scrap-topbar .scrap-finish {background:#efcf85}
+.scrap-topbar .scrap-finish:hover {background:#f8df9f}
+.scrap-rail,.scrap-mobile-rail {background:#ffe27c}
+.scrap-room .lesson-exercise[data-tone=peach] {--tone:#ead0bd}
+.scrap-room .lesson-exercise[data-tone=lime] {--tone:#d8e2d0}
+.scrap-room .lesson-exercise[data-tone=coral] {--tone:#e8c2bb}
+.scrap-room .lesson-exercise[data-tone=lavender] {--tone:#ded3ec}
+.scrap-room .scrap-lesson-block[data-block=flashcards] .lesson-exercise {--tone:#f0d79d}
+.scrap-room .scrap-lesson-block[data-block=multiple_choice] .lesson-exercise,
+.scrap-room .scrap-lesson-block[data-block=inline_select] .lesson-exercise {--tone:#ded3ec}
+.scrap-room .scrap-lesson-block[data-block=gap_fill] .lesson-exercise,
+.scrap-room .scrap-lesson-block[data-block=gap_fill_bank] .lesson-exercise {--tone:#d2e0eb}
+.scrap-room .scrap-lesson-block[data-block=sentence_reorder] .lesson-exercise,
+.scrap-room .scrap-lesson-block[data-block=text] .lesson-exercise {--tone:#e9d8b8}
+.scrap-room .scrap-lesson-block[data-block=matching] .lesson-exercise,
+.scrap-room .scrap-lesson-block[data-block=categorization] .lesson-exercise {--tone:#cddcc9}
+.scrap-room .scrap-lesson-block[data-block=spinning_wheel] .lesson-exercise,
+.scrap-room .scrap-lesson-block[data-block=open_input] .lesson-exercise {--tone:#e9c9b9}
+.scrap-room .studio-flip-card:nth-child(4n+1):not([aria-pressed=true]) {background:#f0d79d!important}
+.scrap-room .studio-flip-card:nth-child(4n+2):not([aria-pressed=true]) {background:#d1dfc8!important}
+.scrap-room .studio-flip-card:nth-child(4n+3):not([aria-pressed=true]) {background:#daccf0!important}
+.scrap-room .studio-flip-card:nth-child(4n):not([aria-pressed=true]) {background:#eec6b2!important}
+
+/* Ink is used as an illustration detail, not a thick border around every
+   control. The desktop reads as layered printed sheets with soft lift. */
+.scrap-hero {border:1px solid #2444ac;border-radius:13px 15px 3px 4px;box-shadow:4px 5px 0 #b6bedb,0 13px 25px #26304b1a}
+.scrap-hero-copy .scrap-type-tag,.scrap-hero-copy .scrap-level {border-color:#233c644f;border-radius:4px;box-shadow:1px 2px #17274840}
+.scrap-topbar {border-bottom:1px solid #d5ccbd;box-shadow:0 3px 16px #27334c12}
+.scrap-rail,.scrap-mobile-rail {border-right:1px solid #c7b678}
+.scrap-rail-mark,.scrap-top-mark span:first-child {border-color:#21396560;border-radius:5px;box-shadow:2px 3px #25365a4f}
+.scrap-rail-sheet {border-color:#b9ad91;border-radius:10px 11px 8px 9px;box-shadow:2px 3px #c7b7856b,0 4px 10px #2c324015}
+.scrap-rail-sheet .scrap-slide-button {border-color:#b7afa0}
+.scrap-slide-button[aria-current=step] {border-color:#163a9f;box-shadow:1px 2px #1a338e50}
+.scrap-rail-sheet .scrap-slide-button:not([aria-current]) {border-color:#d6cdbd}
+.scrap-room .lesson-exercise {border:1px solid #bcb3a5;border-radius:12px;box-shadow:3px 4px 0 #d9d2c3,0 10px 22px #26304b12}
+.scrap-room .lesson-exercise-meta {border-bottom:1px solid #26304b25;border-radius:11px 11px 0 0}
+.scrap-room .lesson-exercise-number {border-radius:4px;box-shadow:1px 1px #19244130}
+.scrap-room .lesson-exercise-body>div:first-child {border-radius:0 0 11px 11px}
+.scrap-room .studio-flip-card {border:1px solid #5b556868!important;border-radius:9px 11px 8px 10px!important;box-shadow:3px 4px 0 #5c536a35,0 8px 16px #30304a15!important}
+.scrap-lesson-block[data-block=text]:not(:has(.lesson-exercise)),.scrap-lesson-block[data-block=teacher_notes] {border:1px solid #c5baa4;box-shadow:3px 4px 0 #d9d2c3,0 9px 18px #26304b0e;border-radius:7px 8px 5px 9px}
+.scrap-notepad,.scrap-sync-callout,.scrap-follow-teacher {border:1px solid #b9ad91;box-shadow:2px 3px 0 #d7cdba,0 7px 18px #26304b12;border-radius:9px}
+.scrap-topbar .scrap-finish,.scrap-sync-callout button,.scrap-sidebar-sync,.scrap-follow-teacher button,.scrap-room .scrap-page-nav>button {border-color:#27344c65;border-radius:8px;box-shadow:1px 2px 0 #28354c38,0 3px 7px #26304b10}
+.scrap-page-markers button {border-color:#c0b5a3;border-radius:7px}
+.scrap-dock {background:#fffaf0;border:1px solid #b0a694;box-shadow:0 7px 24px #17243b2a;border-radius:13px;color:var(--room-ink)}
+.scrap-dock>button {background:#e8e2d7;color:var(--room-ink);border:1px solid #b9ad91;box-shadow:0 2px 3px #26304b0e;border-radius:8px}
+.scrap-dock>button:hover {background:#f0d79d}
+.scrap-dock>button[aria-label="Доска"].bg-amber-400 {background:#f0d79d;color:var(--room-ink)}
+.scrap-dock>button[aria-label="Заметки"].bg-indigo-500 {background:#d9cdef;color:var(--room-ink)}
+.scrap-dock>div.w-px {background:#ddd3bf}

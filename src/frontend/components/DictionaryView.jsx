@@ -1,263 +1,162 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, BookOpen, LayoutGrid, List, RotateCw, Search, Trash2, Volume2, X, Zap } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
+import { normalizeVocabWords } from '../utils/vocabParser.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
+import './vocabulary-paper.css';
+
+const text = value => typeof value === 'string' ? value.trim() : '';
 
 export const DictionaryView = ({ onLaunchTrainer, onBack }) => {
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
   const [words, setWords] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState('loading');
+  const [attempt, setAttempt] = useState(0);
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('recent');
+  const [translatedOnly, setTranslatedOnly] = useState(false);
   const [viewMode, setViewMode] = useState('flashcards');
   const [flippedMap, setFlippedMap] = useState({});
-
-  const fetchDictionary = async () => {
-    setLoading(true);
-    try {
-      const studentId = localStorage.getItem('ls_student_id') || '';
-      const data = await apiFetch(`/api/dictionary?studentId=${encodeURIComponent(studentId)}`);
-      setWords(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [deleting, setDeleting] = useState(null);
+  const searchRef = useRef(null);
 
   useEffect(() => {
-    fetchDictionary();
+    let current = true;
+    setStatus('loading');
+    setWords([]);
+    setFlippedMap({});
+    const studentId = localStorage.getItem('ls_student_id') || '';
+    apiFetch(`/api/dictionary?studentId=${encodeURIComponent(studentId)}`)
+      .then(data => {
+        if (!Array.isArray(data)) throw Error('Invalid dictionary');
+        if (current) { setWords(data.filter(item => item && text(item.word))); setStatus('ready'); }
+      })
+      .catch(() => { if (current) setStatus('error'); });
+    return () => { current = false; };
+  }, [attempt]);
+
+  useEffect(() => () => {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
 
-  const handleDeleteWord = async (id, e) => {
-    if (e) e.stopPropagation();
+  const handleDeleteWord = async item => {
+    const allow = await confirm({ title: 'Удалить слово?', message: `«${text(item.word)}» исчезнет из твоего словаря.`, confirmText: 'Удалить', danger: true });
+    if (!allow) return;
+    setDeleting(item.id);
     try {
       const studentId = localStorage.getItem('ls_student_id') || '';
-      await apiFetch(`/api/dictionary/${id}?studentId=${encodeURIComponent(studentId)}`, {
-        method: 'DELETE'
-      });
-      setWords(prev => prev.filter(w => w.id !== id));
+      await apiFetch(`/api/dictionary/${encodeURIComponent(item.id)}?studentId=${encodeURIComponent(studentId)}`, { method: 'DELETE' });
+      setWords(prev => prev.filter(w => w.id !== item.id));
+      setFlippedMap(prev => { const next = { ...prev }; delete next[item.id]; return next; });
       toast.success('Слово удалено из словаря');
-    } catch {
-      toast.error('Ошибка удаления слова');
+    } catch { toast.error('Не удалось удалить слово. Повтори попытку.'); }
+    finally { setDeleting(null); }
+  };
+
+  const speakText = word => {
+    if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) {
+      toast.info('В этом браузере нет встроенной озвучки.');
+      return;
     }
-  };
-
-  const handleCardToggle = (id) => {
-    setFlippedMap(prev => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const speakText = (text, lang = 'en-US') => {
-    if ('speechSynthesis' in window && text) {
+    try {
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = lang;
+      const utterance = new SpeechSynthesisUtterance(word);
+      utterance.lang = 'en-US';
       utterance.rate = 0.9;
+      utterance.onerror = e => { if (!['interrupted', 'canceled'].includes(e.error)) toast.info('Не удалось воспроизвести произношение.'); };
       window.speechSynthesis.speak(utterance);
-    }
+    } catch { toast.info('Не удалось воспроизвести произношение.'); }
   };
 
-  const filteredWords = words.filter(w =>
-    !search ||
-    w.word.toLowerCase().includes(search.toLowerCase().trim()) ||
-    (w.translation && w.translation.toLowerCase().includes(search.toLowerCase().trim()))
+  const filteredWords = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    const result = words.filter(w => (!translatedOnly || text(w.translation)) &&
+      (!query || [w.word, w.translation, w.example].some(value => text(value).toLocaleLowerCase().includes(query))));
+    return sort === 'alphabetical' ? result.sort((a,b) => text(a.word).localeCompare(text(b.word), 'en', { sensitivity: 'base' })) : result;
+  }, [words, search, translatedOnly, sort]);
+
+  const trainingWords = useMemo(() => normalizeVocabWords(filteredWords), [filteredWords]);
+  const clearFilters = () => { setSearch(''); setTranslatedOnly(false); searchRef.current?.focus(); };
+  const filterActive = Boolean(search.trim() || translatedOnly);
+
+  const wordActions = item => (
+    <div className="vp-word-actions">
+      <button type="button" className="vp-icon-button" aria-label={`Прослушать ${text(item.word)}`} title="Прослушать произношение"
+        onClick={() => speakText(item.word)}><Volume2 size={19} aria-hidden="true"/></button>
+      {item.id && <button type="button" className="vp-icon-button vp-delete" aria-label={`Удалить ${text(item.word)} из словаря`}
+        title="Удалить из словаря" disabled={deleting !== null} onClick={() => handleDeleteWord(item)}><Trash2 size={18} aria-hidden="true"/></button>}
+    </div>
   );
 
-  const handleStartTrainer = () => {
-    if (words.length === 0) return;
-    if (onLaunchTrainer) onLaunchTrainer(words);
-  };
-
   return (
-    <div className="space-y-6 max-w-5xl mx-auto w-full min-w-0">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-3xl border border-slate-200/90 shadow-2xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">⭐</span>
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Мой Личный Словарь</h2>
-          </div>
-          <p className="text-slate-500 text-xs mt-1">
-            Слова, сохраненные с уроков. Нажмите на карточку для переворота или 🔊 для аудио.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="px-4 py-2 border border-slate-200 text-slate-700 font-bold rounded-2xl text-xs hover:bg-slate-50 cursor-pointer"
-            >
-              ← Назад
-            </button>
-          )}
-
-          <div className="flex p-1 bg-slate-100 rounded-xl text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => setViewMode('flashcards')}
-              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                viewMode === 'flashcards' ? 'bg-white text-indigo-700 shadow-2xs font-extrabold' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              🎴 Карточки
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                viewMode === 'list' ? 'bg-white text-indigo-700 shadow-2xs font-extrabold' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              📋 Список
-            </button>
-          </div>
-
-          <button
-            type="button"
-            disabled={words.length === 0}
-            onClick={handleStartTrainer}
-            className="px-5 py-2.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white font-extrabold rounded-2xl text-xs shadow-md transition disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
-          >
-            <span>⚡ Vocab Trainer ({words.length})</span>
+    <section className="vp-root vp-dictionary" aria-labelledby="dictionary-title">
+      <header className="vp-dictionary-hero">
+        <div className="vp-dictionary-copy">
+          {onBack && <button type="button" className="vp-back vp-back--light" onClick={onBack}><ArrowLeft size={16}/> Назад</button>}
+          <span className="vp-tape">МОЯ КОЛЛЕКЦИЯ</span>
+          <h1 id="dictionary-title">Мой словарь.</h1>
+          <p>Слова с уроков: переворачивай карточки и слушай произношение.</p>
+          <button type="button" className="vp-primary vp-primary--sun" disabled={!trainingWords.length || status !== 'ready' || !onLaunchTrainer} onClick={() => onLaunchTrainer(trainingWords)}>
+            <Zap size={19} aria-hidden="true"/> Vocab Trainer ({trainingWords.length}) <ArrowRight size={19} aria-hidden="true"/>
           </button>
+          {status === 'ready' && <p className="vp-training-note">{filterActive ? 'Найденные слова с переводом.' : 'Все слова с переводом.'} Результат личный.</p>}
         </div>
-      </div>
-
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-2">
-        <span className="text-slate-400 pl-2">🔍</span>
-        <input
-          type="text"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Поиск по сохраненным словам и переводам..."
-          className="w-full text-xs font-medium text-slate-800 outline-none bg-transparent"
-        />
-      </div>
-
-      {loading ? (
-        <div className="text-center py-16 text-slate-400 font-bold">Загрузка вашего словаря...</div>
-      ) : filteredWords.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-3">
-          <span className="text-4xl block">📖</span>
-          <p className="font-extrabold text-slate-700">Словарь пуст</p>
-          <p className="text-slate-400 text-xs max-w-sm mx-auto">
-            Выделяйте незнакомые слова в текстах или нажимайте звездочку (⭐) на карточках в любом уроке!
-          </p>
+        <div className="vp-index-art" aria-hidden="true">
+          <span className="vp-index-page"/>
+          <span className="vp-index-paper">Aa<span>YOUR WORDS</span></span>
+          <span className="vp-index-sticker">→</span>
         </div>
-      ) : viewMode === 'flashcards' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-          {filteredWords.map((item) => {
-            const isFlipped = Boolean(flippedMap[item.id]);
-            const targetText = isFlipped ? (item.translation || 'Перевод') : item.word;
+      </header>
 
-            return (
-              <div
-                key={item.id}
-                tabIndex={0}
-                role="button"
-                onClick={() => handleCardToggle(item.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleCardToggle(item.id);
-                  }
-                }}
-                className="min-h-[180px] rounded-3xl p-5 flex flex-col justify-between transition-all duration-300 cursor-pointer select-none focus:outline-none focus:ring-2 focus:ring-indigo-500/40 shadow-xs hover:shadow-md hover:-translate-y-0.5 border relative"
-                style={{
-                  backgroundColor: isFlipped ? '#4f46e5' : '#ffffff',
-                  borderColor: isFlipped ? '#4338ca' : '#e2e8f0',
-                  color: isFlipped ? '#ffffff' : '#0f172a'
-                }}
-              >
-                <div className="w-full flex justify-between items-center text-xs">
-                  <span className={`font-extrabold uppercase tracking-wider text-[10px] px-2 py-0.5 rounded-md ${
-                    isFlipped ? 'bg-indigo-700 text-indigo-100' : 'bg-slate-100 text-slate-600'
-                  }`}>
-                    {isFlipped ? 'Перевод' : 'Слово'}
-                  </span>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      title="Прослушать произношение"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        speakText(item.word);
-                      }}
-                      className={`w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer text-sm ${
-                        isFlipped
-                          ? 'bg-indigo-700/80 hover:bg-indigo-600 text-white'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
-                      }`}
-                    >
-                      🔊
-                    </button>
-                    <button
-                      type="button"
-                      title="Удалить из словаря"
-                      onClick={(e) => handleDeleteWord(item.id, e)}
-                      className={`w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer text-xs font-bold ${
-                        isFlipped
-                          ? 'bg-indigo-700/80 hover:bg-rose-500 text-white'
-                          : 'bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200'
-                      }`}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-
-                <div className="my-auto py-3 text-center px-1">
-                  <p className="text-lg sm:text-xl font-extrabold leading-snug tracking-tight break-words">
-                    {targetText}
-                  </p>
-                </div>
-
-                {item.example ? (
-                  <div className={`text-[11px] leading-relaxed pt-2 border-t ${
-                    isFlipped ? 'border-indigo-400/40 text-indigo-100' : 'border-slate-100 text-slate-500'
-                  }`}>
-                    <p className="italic font-medium line-clamp-2">"{item.example}"</p>
-                  </div>
-                ) : (
-                  <div className="h-1" />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="divide-y divide-slate-100">
-            {filteredWords.map((item) => (
-              <div key={item.id} className="p-4 hover:bg-slate-50 transition flex justify-between items-center gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2.5">
-                    <strong className="text-slate-900 text-sm font-extrabold">{item.word}</strong>
-                    <button
-                      type="button"
-                      onClick={() => speakText(item.word)}
-                      className="text-slate-400 hover:text-indigo-600 text-xs cursor-pointer"
-                    >
-                      🔊
-                    </button>
-                    <span className="text-slate-300">➔</span>
-                    <span className="text-indigo-700 font-bold text-xs">{item.translation}</span>
-                  </div>
-                  {item.example && <p className="text-[11px] text-slate-500 italic">"{item.example}"</p>}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={(e) => handleDeleteWord(item.id, e)}
-                  className="p-1.5 text-slate-300 hover:text-rose-600 rounded-lg text-xs font-bold transition cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+      <div className="vp-toolbar">
+        <div className="vp-toolbar-search">
+          <label htmlFor="dictionary-search">Поиск по словарю</label>
+          <div className="vp-search-field"><Search size={20} aria-hidden="true"/><input ref={searchRef} id="dictionary-search" value={search} onChange={e => setSearch(e.target.value)}
+            type="search" placeholder="Слово, перевод или пример"/>
+            {search && <button type="button" className="vp-icon-button" aria-label="Очистить поиск" onClick={() => { setSearch(''); searchRef.current?.focus(); }}><X size={18}/></button>}
           </div>
         </div>
-      )}
-    </div>
+        <div className="vp-sort">
+          <label htmlFor="dictionary-sort">Порядок</label>
+          <select id="dictionary-sort" value={sort} onChange={e => setSort(e.target.value)}><option value="recent">Сначала новые</option><option value="alphabetical">По алфавиту</option></select>
+        </div>
+        <div role="group" aria-label="Вид словаря" className="vp-segments">
+          <button type="button" aria-pressed={viewMode === 'flashcards'} onClick={() => setViewMode('flashcards')}><LayoutGrid size={18}/> Карточки</button>
+          <button type="button" aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}><List size={18}/> Список</button>
+        </div>
+        <label className="vp-checkbox"><input type="checkbox" checked={translatedOnly} onChange={e => setTranslatedOnly(e.target.checked)}/> Только с переводом</label>
+      </div>
+
+      {status === 'loading' ? <div role="status" className="vp-empty">Загрузка словаря…</div>
+       : status === 'error' ? <div role="alert" className="vp-empty"><div><h2>Словарь не загрузился</h2><p>Не получилось получить данные. Проверь соединение и повтори.</p></div><button type="button" className="vp-secondary" onClick={() => setAttempt(n => n + 1)}>Повторить <RotateCw size={17}/></button></div>
+       : <>
+         <div className="vp-section-heading"><h2>Мои слова</h2><span role="status">{filterActive ? `Найдено: ${filteredWords.length} из ${words.length}` : `В коллекции: ${words.length}`}{words.length === 200 ? ' · последние 200' : ''}</span></div>
+         {!filteredWords.length ? <div className="vp-empty">
+           <span className="vp-empty-icon" aria-hidden="true"><BookOpen size={29}/></span>
+           <div><h2>{words.length && filterActive ? 'Ничего не найдено' : 'Здесь будет первое слово'}</h2><p>{words.length && filterActive ? 'Измени запрос или сбрось фильтры.' : 'Добавляй незнакомые слова из текстов и карточек урока.'}</p></div>
+           {words.length > 0 && filterActive ? <button type="button" className="vp-secondary" onClick={clearFilters}>Сбросить фильтры <X size={17}/></button> : null}
+         </div>
+         : <div className={viewMode === 'flashcards' ? 'vp-flash-grid' : 'vp-word-list'}>
+            {filteredWords.map(item => {
+              const flipped = Boolean(flippedMap[item.id]);
+              const word = text(item.word), translation = text(item.translation);
+              return <article key={item.id} className={viewMode === 'flashcards' ? 'vp-word-card' : 'vp-word-row'} data-flipped={flipped}>
+                {viewMode === 'flashcards' ? <>
+                  <div className="vp-card-meta"><span className="vp-tag">{flipped ? 'Перевод' : 'Слово'}</span>{wordActions(item)}</div>
+                  <button type="button" className="vp-flip" aria-pressed={flipped} aria-label={`${word}: ${flipped ? translation || 'перевода нет' : 'показать перевод'}`}
+                    onClick={() => setFlippedMap(prev => ({ ...prev, [item.id]: !prev[item.id] }))}>
+                    <strong>{flipped ? translation || 'Перевода пока нет' : word}</strong>
+                    <span><RotateCw size={14} aria-hidden="true"/> {flipped ? 'Показать слово' : 'Перевернуть карточку'}</span>
+                  </button>
+                  {text(item.example) && <p className="vp-example">{text(item.example)}</p>}
+                </> : <>
+                  <div className="vp-row-copy"><strong>{word}</strong><p>{translation || 'Перевода пока нет'}</p>{text(item.example) && <p className="vp-example">{text(item.example)}</p>}</div>
+                  {wordActions(item)}
+                </>}
+              </article>;
+            })}
+         </div>}
+       </>}
+    </section>
   );
 };
