@@ -31,7 +31,7 @@ try:
    assert page.evaluate('(keys)=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)]))',list(old))==old
   def mode_buttons():return page.get_by_role('group',name='Способ создания урока').get_by_role('button')
   def mode_enabled():
-   assert mode_buttons().count()==4
+   expect(mode_buttons()).to_have_count(4)
    for button in mode_buttons().all():
     expect(button).to_be_enabled();assert button.evaluate('(el)=>getComputedStyle(el).cursor')=='pointer'
   def shelf(title):
@@ -46,7 +46,7 @@ try:
   for name in ['Быстрая AI тема','PDF / Учебник','Lego Конструктор','JSON']:
    entry(True);mode_enabled();page.get_by_role('button',name=name,exact=True).click();mode_enabled();expect(page.get_by_role('button',name=name,exact=True)).to_have_attribute('aria-pressed','true');unchanged()
    if name=='Быстрая AI тема':
-    group=page.get_by_role('group',name='Способ AI генерации');assert group.get_by_role('button').count()==3
+    group=page.get_by_role('group',name='Способ AI генерации');expect(group.get_by_role('button')).to_have_count(3)
     for b in group.get_by_role('button').all():expect(b).to_be_enabled();b.click()
     page.get_by_role('button',name=re.compile('Стартовый план')).click()
     expect(page.get_by_role('checkbox',name=re.compile('Разрешаю отправить тему'))).not_to_be_checked()

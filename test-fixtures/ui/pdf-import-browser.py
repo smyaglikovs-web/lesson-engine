@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix='pdf-import-qa-') as tmp:
             file_input.set_input_files(str(scanned))
             expect(page.get_by_text('Первые 6 страниц подготовлены', exact=False)).to_be_visible()
             expect(page.get_by_alt_text(re.compile('Скан страницы'))).to_have_count(6)
-            assert '6 стр.' in text_box.input_value()
+            assert not re.sub(r'--- PAGE \d+ ---','',text_box.input_value()).strip(), 'A raster scan must not invent OCR text'
             assert page.get_by_alt_text('Скан страницы 1', exact=True).evaluate(
                 '(img) => img.complete && img.naturalWidth > 0 && img.src.startsWith("data:image/jpeg")')
             print('PASS: bitmap-only scanned PDF renders first six pages as local JPEGs')
@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix='pdf-import-qa-') as tmp:
             file_input.set_input_files(str(invalid))
             expect(page.get_by_role('alert').filter(has_text='Не удалось прочитать файл')).to_be_visible()
             assert before == (text_box.input_value(), preview.get_attribute('src'))
-            assert not page.locator('.lego-ai-consent input').is_checked()
+            assert not any(box.is_checked() for box in page.locator('.lego-ai-consent input').all()), 'No implicit hosted consent'
             assert any('pdf.worker' in w and w.startswith(url + '/') for w in workers), workers
             assert not any('pdf.js' in x or 'pdfjs' in x for x in external), external
             assert any('pdfImport-' in x for x in requested), requested
