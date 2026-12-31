@@ -412,3 +412,12 @@
 .vs-topic-progress progress::-webkit-progress-bar { background:#ded4e9; }
 .vs-topic-progress progress::-webkit-progress-value { background:#5445b3; border-radius:99px; }
 .vs-topic-progress progress::-moz-progress-bar { background:#5445b3; border-radius:99px; }
+
+/* A short, factual provider route, distinct from the words' review list. */
+.vs-provider-plan { display:grid; gap:.3rem; padding:.63rem .76rem; border:1px solid #d5c7e4; background:#fffaf0; color:#51466c; border-radius:.62rem .75rem .65rem .72rem; }
+.vs-provider-plan strong { color:#473981; font-size:.87rem; overflow-wrap:anywhere; }
+.vs-provider-plan span { font-size:.79rem; line-height:1.45; color:#655c66; }
+.vs-provider-trace,.vs-provider-results { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .55rem; min-width:0; color:#5f536a; font-size:.78rem; }
+.vs-provider-trace>span,.vs-provider-results>span { display:inline-flex; gap:.3rem; flex-wrap:wrap; max-width:100%; align-items:baseline; background:#fffaf0; border:1px solid #d7cce3; border-radius:.46rem .58rem .48rem .56rem; padding:.38rem .55rem; }
+.vs-provider-trace strong,.vs-provider-results strong { font-weight:690; color:#473981; }
+.vs-provider-results>span { background:#e9dfef; }
