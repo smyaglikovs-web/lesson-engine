@@ -34,7 +34,7 @@ test('compact primary matches verified Playground request settings; safe HTTP st
 
 test('explicit topic-only CF fallback is one fail-fast bounded Gemma call, same strict native validation and truthful provider',async t=>{
   const fetch=t.mock.method(globalThis,'fetch',async()=>new Response('synthetic Groq failure',{status:400}));
-  const cf=t.mock.fn(async(model,params,options)=>{assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(params.max_tokens,850);assert.deepEqual(params.chat_template_kwargs,{enable_thinking:false});assert.deepEqual(options,{rejectIfBusy:true});return cfFixture(actual);});
+  const cf=t.mock.fn(async(model,params,options)=>{assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(params.max_completion_tokens,850);assert.deepEqual(params.chat_template_kwargs,{enable_thinking:false});assert.deepEqual(params.response_format,{type:'json_object'});assert.equal(params.store,false);assert.deepEqual(options,{rejectIfBusy:true});return cfFixture(actual);});
   const e={...env,AI:{run:cf}};const r=await request(e,{...input,allowCloudflareFallback:true},'teacher','fallback-owner');
   assert.equal(r.status,200,r.data.error);assert.equal(r.data.provider,'cloudflare');assert.equal(r.data.isFallback,true);assert.match(r.data.note,/резерв Cloudflare/);
   const draft=prepareLesson(JSON.parse(r.data.jsonText)),read=draft.pages[0].blocks.find(b=>b.type==='text');assert.equal(read.text,actual.r);assert.equal(r.data.audioDraft.block.transcript,read.text);
@@ -52,7 +52,7 @@ test('source, private mode, withheld consent or unverified billing never cross t
 
 test('explicit ordinary full lesson fallback never inflates Groq, allows one CF call, labels actual CF failure',async t=>{
   const fetch=t.mock.method(globalThis,'fetch',()=>{throw Error('no Groq or OR for 3600 tokens');});let result=fullA1ProviderFixture();
-  const cf=t.mock.fn(async(model,params,options)=>{assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(params.max_tokens,3500);assert.deepEqual(options,{rejectIfBusy:true});return cfFixture(result);});
+  const cf=t.mock.fn(async(model,params,options)=>{assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(params.max_completion_tokens,3500);assert.deepEqual(options,{rejectIfBusy:true});return cfFixture(result);});
   const e={...env,AI:{run:cf}},p={...input,mode:'full'};
   const good=await generateFullLessonWithAI(e,{...p,allowCloudflareFallback:true});assert.equal(good.success,true);assert.equal(good.provider,'cloudflare');assert.equal(JSON.parse(good.jsonText).pages.length,4);
   const no=await generateFullLessonWithAI(e,{...p,allowCloudflareFallback:false});assert.ok(no.error);
@@ -88,4 +88,23 @@ test('PDF suggestion with invented key, rewritten source or fabricated evidence 
   let value;const fetch=t.mock.method(globalThis,'fetch',async()=>response(value));
   for(const raw of [{...suggestion,correct:1},{...suggestion,source:'invented replacement'},{...suggestion,quote:'This fact is absent'},{cannot_fit:true}]){value=raw;const r=await buildPdfStarter(env,pdfInput);assert.equal(r.code,'invalid_pdf_starter');assert.equal(r.jsonText,undefined);}
   assert.equal(fetch.mock.callCount(),4);
+});
+
+test('Gemma JSON mode accepts documented completion and binding envelopes only; strict draft keys and evidence remain required',async t=>{
+  const fetch=t.mock.method(globalThis,'fetch',async()=>new Response('synthetic Groq failure',{status:400}));
+  let value;
+  const cf=t.mock.fn(async(model,p,options)=>{
+    assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.deepEqual(p.response_format,{type:'json_object'});
+    assert.equal(p.max_completion_tokens,850);assert.equal(p.store,false);assert.equal(p.stream,false);
+    assert.deepEqual(options,{rejectIfBusy:true});return value;
+  });
+  const e={...env,AI:{run:cf}}, payload={...input,allowCloudflareFallback:true};
+  for(const envelope of [cfFixture(actual),{success:true,result:cfFixture(actual)},{response:actual},{response:JSON.stringify(actual)}]){
+    value=envelope;const r=await generateCompactScaffold(e,payload);assert.equal(r.success,true,r.error);assert.equal(r.provider,'cloudflare');
+    const draft=prepareLesson(JSON.parse(r.jsonText));assert.equal(draft.pages[0].blocks.find(b=>b.type==='text').text,actual.r);
+  }
+  for(const envelope of [actual,{unexpected:actual},{response:{choices:cfFixture(actual).choices}},{choices:[{finish_reason:'length',message:{content:JSON.stringify(actual)}}]},{choices:[{finish_reason:'tool_calls',message:{content:JSON.stringify(actual)}}]},{response:{...actual,q:[...actual.q.slice(0,3),'This is not in the text.']}},{response:{...actual,unrequested:true}}]){
+    value=envelope;const r=await generateCompactScaffold(e,payload);assert.equal(r.success,undefined);assert.equal(r.jsonText,undefined);assert.equal(r.diagnostic.kind,'invalid_response');
+  }
+  assert.equal(fetch.mock.callCount(),11);assert.equal(cf.mock.callCount(),11);
 });
