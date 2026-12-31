@@ -49,21 +49,6 @@ function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
 
-async function getTeacherStudentNames(env, teacherId) {
-  if (!env.DB || !teacherId) return [];
-  try {
-    const { results } = await env.DB.prepare(`
-      SELECT DISTINCT student_name
-      FROM homework_submissions
-      WHERE lesson_id IN (SELECT id FROM lessons WHERE teacher_id = ?)
-    `).bind(teacherId).all();
-    return (results || []).map(r => r.student_name).filter(Boolean);
-  } catch (err) {
-    console.error('getTeacherStudentNames error:', err);
-    return [];
-  }
-}
-
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -305,19 +290,16 @@ export default {
       // STUDENT HOMEWORK HISTORY
       // ---------------------------------------------------------------------
       if (path === '/api/student/history' && method === 'GET') {
-        const studentName = (url.searchParams.get('studentName') || userContext?.name || '').trim();
-        const studentId = (userContext?.id || '').trim();
-        if (!studentName && !studentId) return jsonResponse([]);
+        if (!userContext?.id) return jsonResponse({ error: 'Требуется вход в аккаунт' }, 401);
 
         const { results } = await env.DB.prepare(`
           SELECT h.*, l.title as lesson_title, l.level as lesson_level
           FROM homework_submissions h
           LEFT JOIN lessons l ON h.lesson_id = l.id
-          WHERE (h.student_id != '' AND h.student_id = ?)
-             OR LOWER(TRIM(h.student_name)) = LOWER(?)
+          WHERE h.student_id = ?
           ORDER BY h.created_at DESC
           LIMIT 100
-        `).bind(studentId, studentName).all();
+        `).bind(userContext.id).all();
 
         return jsonResponse(results || []);
       }
@@ -520,28 +502,20 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
       // ---------------------------------------------------------------------
       if (path === '/api/students' && method === 'GET') {
         if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
-        const allStudents = await getStudentsDirectory(env);
-        const isRegularTeacher = userContext?.role === 'teacher' && !isMasterUser;
-
-        if (isRegularTeacher && userContext?.id) {
-          const allowedNames = await getTeacherStudentNames(env, userContext.id);
-          if (!allowedNames || allowedNames.length === 0) return jsonResponse([]);
-          const nameSet = new Set(allowedNames);
-          return jsonResponse((allStudents || []).filter(s => nameSet.has(s.name)));
-        }
-
-        return jsonResponse(allStudents || []);
+        if (!isMasterUser && !userContext?.id) return jsonResponse({ error: 'Требуется вход' }, 403);
+        const students = await getStudentsDirectory(env, isMasterUser ? null : userContext.id);
+        return jsonResponse(students);
       }
 
       if (path.startsWith('/api/homework/') && method === 'GET') {
         if (!isTeacherAuthorized) return jsonResponse({ error: 'Доступ запрещен: требуется вход' }, 403);
         const lessonId = path.split('/')[3];
 
-        if (!isMasterUser && userContext?.id) {
+        if (!isMasterUser) {
           const lesson = await env.DB.prepare('SELECT teacher_id FROM lessons WHERE id = ?')
             .bind(lessonId)
             .first();
-          if (lesson && lesson.teacher_id && lesson.teacher_id !== userContext.id && lesson.teacher_id !== 'master_owner') {
+          if (!userContext?.id || !lesson || lesson.teacher_id !== userContext.id) {
             return jsonResponse({ error: 'Доступ запрещен к чужому уроку' }, 403);
           }
         }
@@ -552,8 +526,17 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
 
       if (path === '/api/homework/submit' && method === 'POST') {
         const payload = await request.json();
-        if (userContext?.id && !payload.studentId) {
+        if (userContext?.id) {
+          // Account identity comes from the session, not the device or a display name.
           payload.studentId = userContext.id;
+          payload.studentName = userContext.name || 'Student';
+        } else {
+          if (request.headers.has('Authorization')) {
+            return jsonResponse({ error: 'Войдите снова, чтобы сохранить работу в своём профиле.' }, 401);
+          }
+          // Preserve existing guest device IDs without allowing a guest to claim an account.
+          payload.studentId = typeof payload.studentId === 'string' && /^stu_[a-z0-9_]{1,90}$/.test(payload.studentId)
+            ? payload.studentId : '';
         }
         const res = await submitHomework(env, payload);
         return jsonResponse(res, res.error ? 422 : 200);
