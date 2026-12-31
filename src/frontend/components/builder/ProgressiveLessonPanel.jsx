@@ -58,7 +58,7 @@ export function ProgressiveLessonPanel({run,input,onDurationChange,onAccept,onEx
         <span data-over={utf8Bytes(input.context.trim())>600}>Контекст: {utf8Bytes(input.context.trim())}/600 байт</span>
         <span data-over={utf8Bytes(input.text.trim())>2500}>Материал: {utf8Bytes(input.text.trim())}/2500 байт</span>
       </div>
-      <p className="creation-help">Лимиты бесплатного режима считаются в байтах UTF-8. Для длинного материала выберите обычную генерацию.</p>
+      <p className="creation-help">Лимиты бесплатного режима считаются в байтах UTF-8. Для длинного исходника выберите фрагмент PDF или добавьте материал отдельными блоками LEGO. Полный режим требует подходящего провайдера.</p>
       {sourceNote}
     </div>}
     {job && <div className="progressive-source">

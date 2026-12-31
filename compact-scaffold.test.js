@@ -72,9 +72,9 @@ test('scaffold stays teacher-only and explicitly free Groq, quota returns honest
 test('real synthetic Groq A1 compact email (41 words) passes genre-sensitive starter rule with exact audio script and grounded native key',async t=>{
   const actual={"h":["Reading: A New Time","Comprehension Check","Next Practice"],"r":"Hi Anna,\n\nI am sorry. I cannot come to the meeting at 2:00 PM. I have a doctor's visit.\n\nCan we change the time? I can come at 4:00 PM. Is that okay for you?\n\nPlease let me know.\n\nThanks,\nBen","q":["What time can Ben come to the meeting?",["2:00 PM","4:00 PM","1:00 PM"],1,"I can come at 4:00 PM."]};
   assert.equal(actual.r.trim().split(/\s+/u).length,41);
-  const f=t.mock.method(globalThis,'fetch',async(url,r)=>{const b=JSON.parse(r.body);assert.match(b.messages[0].content,/30–120 acceptable/);assert.match(b.messages[0].content,/short email, dialogue/);assert.equal(b.max_completion_tokens,850);return response(actual);});
+  const f=t.mock.method(globalThis,'fetch',async(url,r)=>{const b=JSON.parse(r.body);assert.match(b.messages[0].content,/32–90 expected/);assert.match(b.messages[0].content,/explicitly requested functional genre/);assert.equal(b.max_completion_tokens,850);return response(actual);});
   const e={...env,DB},actor='synthetic-real-email-owner',before=(await request(e,undefined,'teacher',actor,'/api/lessons')).data;
-  const r=await request(e,payload,'teacher',actor);assert.equal(r.status,200,r.data.error);
+  const r=await request(e,{...payload,context:'Read a short email as a functional teaching example'},'teacher',actor);assert.equal(r.status,200,r.data.error);
   const lesson=verifyDraft(r.data,actual.r);assert.match(lesson.pages[0].blocks.find(b=>b.type==='text').text,/^Hi Anna,\n\n/);assert.match(lesson.pages[0].blocks.find(b=>b.type==='text').text,/Thanks,\nBen$/);
   assert.deepEqual((await request(e,undefined,'teacher',actor,'/api/lessons')).data,before);
   const saved=await request(e,lesson,'teacher',actor,'/api/lessons');assert.equal(saved.status,200);
