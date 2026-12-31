@@ -1,12 +1,16 @@
+import { numericChoiceIndex, categoryExpectedIndex, categoryPlacementIndex } from '../utils/grading.js';
 import React, { useState } from 'react';
 import { FolderKanban, FolderOpen, CheckCircle2, RotateCcw, X } from 'lucide-react';
 
 export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
-  const categories = block.categories || ['Category 1', 'Category 2'];
-  const items = Array.isArray(block.items) ? block.items : [];
-
-  const placements = value?.placements || {};
-  const submitted = Boolean(value?.submitted);
+  const categories=Array.isArray(block.categories)?block.categories:['Category 1','Category 2'];
+  const items=Array.isArray(block.items)?block.items.filter(it=>it&&typeof it==='object'):[];
+  const placements=value?.placements&&typeof value.placements==='object'&&!Array.isArray(value.placements)?value.placements:{};
+  const placement=it=>categoryPlacementIndex(placements,it.id,categories.length);
+  const expected=it=>categoryExpectedIndex(it,block.categories);
+  const scored=items.filter(it=>expected(it)!==null);
+  const isComplete=items.length>0&&items.every(it=>placement(it)!==null);
+  const submitted=Boolean(value?.submitted)&&isComplete;
   const [selectedItemId, setSelectedItemId] = useState(null);
 
   const [dragItemId, setDragItemId] = useState(null);
@@ -18,7 +22,7 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
   const endDrag = () => { setDragItemId(null);setHoverFolder(null); };
 
   const handleAssignCategory = (catIdx,itemId=selectedItemId) => {
-    if (submitted || itemId == null || !items.some(it=>it.id===itemId) || !onChange) return;
+    if(submitted||itemId==null||!items.some(it=>it.id===itemId)||!onChange||numericChoiceIndex(catIdx)===null||catIdx>=categories.length)return;
     onChange({ placements: { ...placements, [itemId]: catIdx }, submitted: false });
     setSelectedItemId(null);
   };
@@ -41,11 +45,7 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
 
   if (items.length === 0) return null;
 
-  const isComplete = Object.keys(placements).length === items.length;
-  let correctCount = 0;
-  items.forEach(it => {
-    if (placements[it.id] === it.categoryIndex) correctCount++;
-  });
+  const correctCount=scored.filter(it=>placement(it)===expected(it)).length;
 
   return (
     <div className="pe-task pe-sort bg-white p-5 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
@@ -60,12 +60,13 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
       </div>
 
       <p className="pe-hint">Перетащите слово в папку или нажмите сначала слово, затем название папки.</p>
+      {scored.length<items.length&&<p className="pe-hint">Некоторые слова не имеют ключа. Их проверяет преподаватель; они не учитываются в автоматической оценке.</p>}
       <div className="pe-banktray flex flex-wrap gap-2 p-3.5 bg-slate-50 rounded-xl border border-slate-200/90 min-h-14 items-center">
-        {items.filter(it => placements[it.id] === undefined).length === 0 ? (
+        {items.filter(it => placement(it)===null).length === 0 ? (
           <span className="text-slate-400 text-xs italic">Все слова распределены!</span>
         ) : (
           items.map(it => {
-            if (placements[it.id] !== undefined) return null;
+            if (placement(it)!==null) return null;
             const isSelected = selectedItemId === it.id;
             return (
               <button
@@ -93,7 +94,7 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
           <div
             key={catIdx}
             data-pe-folder="" data-active={hoverFolder===catIdx}
-            onDragOver={e=>{if(dragItemId!=null&&!submitted){e.preventDefault();e.dataTransfer.dropEffect='move';setHoverFolder(catIdx);}}}
+            onDragEnter={e=>{if(dragItemId!=null&&!submitted)e.preventDefault();}} onDragOver={e=>{if(dragItemId!=null&&!submitted){e.preventDefault();e.dataTransfer.dropEffect='move';setHoverFolder(catIdx);}}}
             onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setHoverFolder(null);}}
             onDrop={e=>{e.preventDefault();if(dragItemId!=null)handleAssignCategory(catIdx,dragItemId);endDrag();}}
             className={`p-4 rounded-xl border-2 transition min-h-36 flex flex-col justify-between ${
@@ -116,11 +117,11 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              {items.filter(it => placements[it.id] === catIdx).map(it => {
-                const isItemCorrect = it.categoryIndex === catIdx;
+              {items.filter(it => placement(it)===catIdx).map(it => {
+                const keyKnown=expected(it)!==null, isItemCorrect=expected(it)===catIdx;
                 let tagStyle = 'px-3 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1 transition ';
                 if (submitted) {
-                  tagStyle += isItemCorrect
+                  tagStyle += !keyKnown?'bg-slate-50 border-slate-300 text-slate-700':isItemCorrect
                     ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
                     : 'bg-rose-50 border-rose-400 text-rose-900';
                 } else {
@@ -130,14 +131,14 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
                 return (
                   <button type="button"
                     draggable={!submitted} onDragStart={e=>beginDrag(e,it)} onDragEnd={endDrag}
-                    disabled={submitted} data-pe-chip="filed" data-result={submitted ? (isItemCorrect ? 'correct' : 'wrong') : undefined}
-                    aria-label={submitted ? it.text + (isItemCorrect ? ' — верно' : ' — неверно') : 'Вернуть слово: '+it.text}
+                    disabled={submitted} data-pe-chip="filed" data-result={submitted ? (!keyKnown?'manual':isItemCorrect?'correct':'wrong') : undefined}
+                    aria-label={submitted ? it.text + (!keyKnown?' — проверит преподаватель':isItemCorrect?' — верно':' — неверно') : 'Вернуть слово: '+it.text}
                     key={it.id}
                     onClick={e => { e.stopPropagation(); handleRemoveFromCategory(it.id); }}
                     className={tagStyle}
                   >
                     <span>{it.text}</span>
-                    {!submitted ? <X className="w-3 h-3 text-slate-400" /> : <span aria-hidden="true">{isItemCorrect ? '✓' : '×'}</span>}
+                    {!submitted ? <X className="w-3 h-3 text-slate-400" /> : <span aria-hidden="true">{!keyKnown?'—':isItemCorrect?'✓':'×'}</span>}
                   </button>
                 );
               })}
@@ -155,7 +156,7 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
             className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl disabled:opacity-40 transition cursor-pointer text-xs shadow-xs inline-flex items-center gap-1.5"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>Check</span>
+            <span>{scored.length?'Check':'Готово'}</span>
           </button>
           <button
             type="button"
@@ -167,7 +168,7 @@ export const BlockCategorization = ({ block = {}, value = {}, onChange }) => {
         </div>
       ) : (
         <div role="status" className="pe-feedback flex justify-between items-center p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
-          <span>Result: <strong className="text-indigo-600">{correctCount} of {items.length}</strong></span>
+          <span>{scored.length?<>Result: <strong className="text-indigo-600">{correctCount} of {scored.length}</strong></>:'Проверяет преподаватель'}{scored.length<items.length&&<> · Без ключей: {items.length-scored.length}</>}</span>
           <button
             type="button"
             onClick={handleReset} data-pe-action="reset"

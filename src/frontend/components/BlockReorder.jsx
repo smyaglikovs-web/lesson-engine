@@ -181,7 +181,7 @@ export const BlockReorder = ({ block = {}, value = {}, onChange }) => {
       )}
 
       <p className="pe-hint">Нажимайте или перетаскивайте слова на строку. Меняйте порядок мышью или стрелками ← → на выбранном слове.</p>
-      <div data-over={overStrip} onDragOver={e=>{if(dragId&&!locked){e.preventDefault();setOverStrip(true);}}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOverStrip(false);}} onDrop={e=>dropWord(e)} aria-label="Собранное предложение" className="pe-workline min-h-20 p-4 bg-slate-50/80 border-2 border-dashed border-slate-200 rounded-xl flex flex-wrap gap-2 items-center">
+      <div data-over={overStrip} onDragEnter={e=>{if(dragId&&!locked)e.preventDefault();}} onDragOver={e=>{if(dragId&&!locked){e.preventDefault();setOverStrip(true);}}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOverStrip(false);}} onDrop={e=>dropWord(e)} aria-label="Собранное предложение" className="pe-workline min-h-20 p-4 bg-slate-50/80 border-2 border-dashed border-slate-200 rounded-xl flex flex-wrap gap-2 items-center">
         {currentSelected.length === 0 ? (
           <span className="text-slate-400 text-xs font-medium">
             Нажимайте на слова ниже, чтобы собрать предложение...

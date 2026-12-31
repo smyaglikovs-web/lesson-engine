@@ -1,3 +1,4 @@
+import { numericChoiceIndex } from '../utils/grading.js';
 import { lessonOrder } from '../utils/lessonOrder.js';
 import { needsReview } from '../../gradingMode.js';
 import React, { useMemo } from 'react';
@@ -5,10 +6,11 @@ import { HelpCircle, CheckCircle2, XCircle, RotateCcw, Check } from 'lucide-reac
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
 
 export const BlockMultipleChoice = ({ block = {}, value = {}, onChange }) => {
-  const selectedOriginalIndex = value?.selected !== undefined && value?.selected !== null ? Number(value.selected) : null;
+  const parsed=numericChoiceIndex(value?.selected);
+  const selectedOriginalIndex=parsed!==null&&Array.isArray(block.options)&&parsed<block.options.length?parsed:null;
   const manual = needsReview(block);
   const submitted = !manual && value?.submitted;
-  const isCorrect = selectedOriginalIndex !== null && Number(selectedOriginalIndex) === Number(block.correct);
+  const isCorrect = selectedOriginalIndex !== null && selectedOriginalIndex===numericChoiceIndex(block.correct);
 
   const shuffledOptions = useMemo(() => {
     if (!block.options || !Array.isArray(block.options)) return [];
@@ -28,7 +30,7 @@ export const BlockMultipleChoice = ({ block = {}, value = {}, onChange }) => {
 
   const handleSubmit = () => {
     if (selectedOriginalIndex === null) return;
-    const correct = Number(selectedOriginalIndex) === Number(block.correct);
+    const correct = selectedOriginalIndex===numericChoiceIndex(block.correct);
     if (correct) playCorrectSound();
     else playWrongSound();
     onChange({ selected: Number(selectedOriginalIndex), submitted: true });
@@ -53,7 +55,7 @@ export const BlockMultipleChoice = ({ block = {}, value = {}, onChange }) => {
       <div className="space-y-2">
         {shuffledOptions.map((optionObj, displayIdx) => {
           const isSelected = selectedOriginalIndex !== null && selectedOriginalIndex === optionObj.originalIndex;
-          const isTargetCorrect = optionObj.originalIndex === Number(block.correct);
+          const isTargetCorrect = optionObj.originalIndex===numericChoiceIndex(block.correct);
           const letter = String.fromCharCode(65 + displayIdx);
 
           let rowStyle = 'w-full text-left p-3.5 rounded-xl border font-semibold transition text-xs sm:text-sm flex items-center gap-3 cursor-pointer break-words leading-snug ';

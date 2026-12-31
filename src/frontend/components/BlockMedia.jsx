@@ -2,6 +2,8 @@ import {Inline,LessonText} from './LessonText.jsx';
 import React, { useState, useRef, useEffect } from 'react';
 import { getYouTubeEmbedUrl } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
+import {fetchLongWav} from '../utils/longWavTransport.js';
+import {LONG_AUDIO_TRANSPORT} from '../../audioWavPlan.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import { DeviceVoiceControl } from './ui/DeviceVoiceControl.jsx';
 import { imagePresentation } from '../utils/imageLayout.js';
@@ -333,18 +335,29 @@ export const BlockVideo = ({ block, onEditMedia }) => {
 const speeds = [0.75, 0.9, 1, 1.25];
 export const listeningSpeed = value => speeds.includes(value) ? value : 1;
 
-export const ListeningPlayer = ({ src, speed, onSpeedChange }) => {
-  const ref = useRef(null);
+export const ListeningPlayer = ({ src, transport, speed, onSpeedChange }) => {
+  const ref = useRef(null), isLong=transport===LONG_AUDIO_TRANSPORT;
+  const [prepared,setPrepared]=useState(null),[loadProgress,setLoadProgress]=useState(0),[retry,setRetry]=useState(0);
+  const [failed,setFailed]=useState(false);
+  const playable=isLong?(prepared?.source===src?prepared.url:null):src;
+  useEffect(()=>{
+    if(!isLong)return;
+    const controller=new AbortController();let active=true,objectUrl;
+    setPrepared(null);setLoadProgress(0);setFailed(false);
+    fetchLongWav(src,{signal:controller.signal,onProgress:({loaded,total})=>{if(active)setLoadProgress(Math.round(100*loaded/total));}})
+      .then(blob=>{if(!active)return;objectUrl=URL.createObjectURL(blob);setPrepared({source:src,url:objectUrl});})
+      .catch(()=>{if(active&&!controller.signal.aborted)setFailed(true);});
+    return ()=>{active=false;controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
+  },[src,isLong,retry]);
   useEffect(() => {
-    ref.current.defaultPlaybackRate = speed;
-    ref.current.playbackRate = speed;
-  }, [speed]);
-  const [failed, setFailed] = useState(false);
+    if(ref.current){ref.current.defaultPlaybackRate = speed;ref.current.playbackRate = speed;}
+  }, [speed,playable]);
   return (
     <div className="space-y-2">
-      <audio ref={ref} controls preload="metadata" src={src} className="w-full h-10"
+      {playable&&<audio ref={ref} controls preload="metadata" src={playable} className="w-full h-10"
         onRateChange={e => { if (e.currentTarget.playbackRate !== speed) onSpeedChange(e.currentTarget.playbackRate); }}
-        onError={() => setFailed(true)} onCanPlay={() => setFailed(false)} />
+        onError={() => setFailed(true)} onCanPlay={() => setFailed(false)} />}
+      {isLong&&!playable&&!failed&&<p role="status" className="text-sm text-indigo-800">Загружается полная запись… {loadProgress}%</p>}
       {failed && <p role="alert" className="text-sm text-red-700">Не удалось загрузить запись.</p>}
       <div className="pe-rates flex flex-wrap gap-2">
         {speeds.map(rate => (
@@ -352,11 +365,13 @@ export const ListeningPlayer = ({ src, speed, onSpeedChange }) => {
             className={rate === speed ? 'rounded-lg px-3 py-1 bg-indigo-600 text-white' : 'rounded-lg px-3 py-1 bg-white'}
             onClick={() => onSpeedChange(rate)}>{rate}×</button>
         ))}
-        <button type="button" className="text-sm font-bold text-indigo-700" onClick={() => {
+        <button type="button" className="text-sm font-bold text-indigo-700" disabled={isLong&&!playable&&!failed} onClick={() => {
+          if(isLong&&(!playable||failed)){setRetry(v=>v+1);return;}
+          if(!ref.current)return;
           if (failed) ref.current.load();
           ref.current.currentTime = 0;
           ref.current.play().catch(() => setFailed(true));
-        }}>↻ Повторить</button>
+        }}>↻ {isLong&&failed?'Повторить загрузку':'Повторить'}</button>
       </div>
     </div>
   );
@@ -387,7 +402,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
           </div>
           <div>
             <span className="pe-kicker px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold text-[10px] uppercase tracking-wider inline-block mb-1">
-              Listening Audio ({tracks ? `${tracks.length} части` : 'Аудио'})
+              Listening Audio{tracks&&tracks.length>1?` (${tracks.length} дорожки)`:''}
             </span>
             <h4 className="font-extrabold text-base sm:text-lg text-slate-900 leading-snug">
               {block.title || 'Audio Episode'}
@@ -424,7 +439,7 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
               </div>
 
               {t.audioUrl && (
-                <ListeningPlayer speed={speed} onSpeedChange={setSpeed} key={t.audioUrl} src={t.audioUrl} />
+                <ListeningPlayer speed={speed} onSpeedChange={setSpeed} key={t.audioUrl} src={t.audioUrl} transport={t.audioTransport} />
               )}
 
               {t.text && <details className="text-sm leading-relaxed text-slate-700">
