@@ -1,5 +1,6 @@
+import {LOCAL_SCRIPT_MAX_CHARS} from '../../audioWavPlan.js';
 import * as ort from 'onnxruntime-web/wasm';
-import {KOKORO_REVISION,isKokoroVoice,pcm16Wav,joinKokoroSamples,KOKORO_LOCAL_MAX_TRACKS} from './kokoroLocalCore.js';
+import {KOKORO_REVISION,isKokoroVoice,pcm16Wav,joinKokoroSamples,KOKORO_LOCAL_MAX_TRACKS,KOKORO_LOCAL_MAX_CHUNKS} from './kokoroLocalCore.js';
 import {createPermissiveEnglish,encodeKokoroPhones,heartStyleAt} from './kokoroPermissiveG2P.js';
 import {preparePinnedModel,checkAsset} from './kokoroPinnedModel.js';
 import {MISAKI_DATA,KOKORO_STATIC,LOCAL_TTS_ROOT} from './kokoroPermissiveAssets.js';
@@ -28,7 +29,7 @@ self.onmessage=async({data})=>{
  try{
   const {voice,speed,groups}=data;
   const normalized=t=>t.replace(/\s+/g,' ').trim();
-  if(!isKokoroVoice(voice)||speed!==1||!Array.isArray(groups)||!groups.length||groups.length>KOKORO_LOCAL_MAX_TRACKS||groups.some(g=>typeof g?.text!=='string'||!g.text.trim()||g.text.length>1800||!Array.isArray(g.chunks)||!g.chunks.length||g.chunks.some(c=>typeof c!=='string'||!c.trim()||c.length>350)||normalized(g.chunks.join(' '))!==normalized(g.text))||groups.reduce((n,g)=>n+g.chunks.length,0)>KOKORO_LOCAL_MAX_TRACKS)throw Error('Неверные параметры локальной озвучки.');
+  if(!isKokoroVoice(voice)||speed!==1||!Array.isArray(groups)||!groups.length||groups.length>KOKORO_LOCAL_MAX_TRACKS||groups.some(g=>typeof g?.text!=='string'||!g.text.trim()||g.text.length>LOCAL_SCRIPT_MAX_CHARS||!Array.isArray(g.chunks)||!g.chunks.length||g.chunks.some(c=>typeof c!=='string'||!c.trim()||c.length>350)||normalized(g.chunks.join(' '))!==normalized(g.text))||groups.reduce((n,g)=>n+g.chunks.length,0)>KOKORO_LOCAL_MAX_CHUNKS)throw Error('Неверные параметры локальной озвучки.');
   if(!phonemize){post('lexicon');[phonemize,vocab,voiceData]=await Promise.all([loadEnglish(),pinnedLocal('models/tokenizer.json',KOKORO_STATIC['models/tokenizer.json']).then(x=>json(x).model.vocab),pinnedLocal('voices/af_heart.bin',KOKORO_STATIC['voices/af_heart.bin']).then(x=>new Float32Array(x))]);}
   // Validate all text and phoneme sequences *before* running or downloading the large synthesis model.
   const encoded=groups.map(g=>g.chunks.map(text=>{const {phonemes}=phonemize(text);return encodeKokoroPhones(phonemes,vocab);}));
