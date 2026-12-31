@@ -13,6 +13,7 @@ import { useProgressiveLesson } from './builder/useProgressiveLesson.js';
 import { ProgressiveLessonPanel } from './builder/ProgressiveLessonPanel.jsx';
 import { ScaffoldReviewPanel } from './builder/ScaffoldReviewPanel.jsx';
 import { prepareScaffoldProposal, scaffoldFieldLimits } from './builder/scaffoldLesson.js';
+import { topicRouteChoices,pdfFieldLimits,aiErrorMessage,actualProviderLabel,preparePdfDraft } from './builder/aiRouteChoices.js';
 
 const DEFAULT_LESSON = {
   title: 'New Interactive Lesson',
@@ -159,44 +160,52 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   const [topicContext,setTopicContext]=useState('');
   const [topicFormat, setTopicFormat] = useState('live');
   const [topicHosted,setTopicHosted]=useState(false);
+  const [topicCfFallback,setTopicCfFallback]=useState(false);
+  const resetTopicConsent=()=>{setTopicHosted(false);setTopicCfFallback(false);};
   const [scanHosted,setScanHosted]=useState(false);
   const [aiStatus,setAiStatus]=useState(null);
+  const [aiStatusError,setAiStatusError]=useState(false);
   useEffect(()=>{
     let active=true;
-    apiFetch('/api/ai/status',{timeoutMs:10000}).then(value=>{if(active)setAiStatus(value);}).catch(()=>{});
+    apiFetch('/api/ai/status',{timeoutMs:10000,cache:'no-store'}).then(value=>{if(active){setAiStatus(value);setAiStatusError(false);}}).catch(()=>{if(active)setAiStatusError(true);});
     return()=>{active=false;};
   },[]);
   const progressiveAvailable=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(p=>p.provider==='groq'&&p.progressiveLesson===true);
   const staged=useProgressiveLesson({storageKey:draftKey&&draftKey+':progressive-v1',
     cooldownKey:draftOwner&&'lesson-groq-cooldown:'+draftOwner,available:progressiveAvailable});
-  const scaffoldAvailable=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(p=>p.provider==='groq'&&p.scaffold===true);
+  const groqStarterConfigured=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(p=>p.provider==='groq'&&p.scaffold===true);
   const [generationKind,setGenerationKind]=useState(()=>staged.job||staged.corrupted?'progressive':'scaffold');
   const [scaffoldProposal,setScaffoldProposal]=useState(null);
   const scaffoldMode=generationKind==='scaffold';
+  const topicRoute=topicRouteChoices(aiStatus,optionalSourceText,generationKind,topicHosted,topicCfFallback);
   const scaffoldLimits=scaffoldMode?scaffoldFieldLimits({topic:topicInput,context:topicContext,text:optionalSourceText}):null;
   const [topicDuration,setTopicDuration]=useState(45);
   const stagedActive=staged.running||staged.inFlight;
   const stagedMode=generationKind==='progressive';
   const progressiveSource={topic:topicInput,level:topicLevel,context:topicContext,text:optionalSourceText,format:topicFormat,durationMinutes:topicDuration};
-  const aiLocal=Boolean(aiStatus?.local?.text);
-  const aiHosted=Array.isArray(aiStatus?.providers)&&aiStatus.providers.some(provider=>provider.text);
-  const providerMessage=aiLocal?'Настроена приватная модель.':aiHosted?'Настроен бесплатный облачный провайдер. Требуется отдельное согласие.':'Вручную можно работать без ИИ. Настроенный сервер пока не подтверждён.';
+  const topicProviderMessage=aiStatusError?'Не удалось проверить настройки ИИ. LEGO остаётся доступен.':!aiStatus?'Проверяем настройки бесплатных провайдеров…':scaffoldMode?(topicRoute.groqCompact?'Настроен бесплатный Groq для стартового плана.':'Groq для стартового плана не подтверждён.'):(topicRoute.localFull?'Доступна приватная модель полного урока.':topicRoute.otherFull?'Настроен бесплатный провайдер полного урока.':'Groq с текущим лимитом не создаёт полный урок за один запрос.');
 
 
   const [docText, setDocText] = useState('');
+  const [docSelection,setDocSelection]=useState(null);
+  const docTextRef=useRef(null);
   const [docImages, setDocImages] = useState([]);
   const [docTopic, setDocTopic] = useState('');
   const [docLevel, setDocLevel] = useState('C1');
   const [scanningDoc, setScanningDoc] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const pdfInputRef = useRef(null);
+  const activeDocText=docSelection===null?docText:docSelection;
+  const pdfLimits=pdfFieldLimits({text:activeDocText,images:docImages,topic:docTopic});
+  const pdfAiReady=groqStarterConfigured&&scanHosted&&docImages.length===0&&Boolean(activeDocText.trim())&&!pdfLimits.aiOver;
+  const pdfManualReady=pdfLimits.hasMaterial&&!pdfLimits.manualOver;
 
   const [generating, setGenerating] = useState(false);
   const [banner, setBanner] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const busy = generating || scanningDoc || readingFile || saving;
-  const busyText = saving ? 'Сохраняем урок…' : generating ? 'Создаём урок по теме…' : scanningDoc ? 'Распознаём материал…' : 'Читаем файл…';
+  const busyText = saving ? 'Сохраняем урок…' : generating ? 'Создаём урок по теме…' : scanningDoc ? 'Готовим черновик материала…' : 'Читаем файл…';
 
   const handleModeSwitch = (nextMode) => {
     if (operation.current || stagedActive || mode === nextMode) return;
@@ -216,7 +225,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       jsonDirty.current = false;
       setJsonError('');
     }
-    setErrorMsg('');
+    setErrorMsg('');resetTopicConsent();setScanHosted(false);
     setMode(nextMode);
   };
   async function allowReplacement() {
@@ -319,15 +328,15 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       setErrorMsg(scaffoldLimits.error);
       return;
     }
-    if(scaffoldMode&&(!scaffoldAvailable||!topicHosted)){
-      setErrorMsg('Для основы урока требуется настроенный бесплатный Groq и ваше согласие на этот запрос. Конструктор доступен вручную.');
+    if(!topicRoute.ready){
+      setErrorMsg(scaffoldMode?'Для стартового плана нужен настроенный бесплатный Groq или отдельно разрешённый бесплатный резерв Cloudflare только по теме. Проверьте согласие.':'Для полного урока нужен подходящий приватный или бесплатный провайдер. Текущий лимит Groq может быть недостаточен; резерв Cloudflare разрешается отдельно.');
       return;
     }
     operation.current = true;
     // Compact mode previews the result before requesting a replacement.
     if (!scaffoldMode&&!await allowReplacement()) { operation.current = false; return; }
     if (!mounted.current) { operation.current = false; return; }
-    const allowHosted=topicHosted;setTopicHosted(false);flushDraft();
+    const allowHosted=topicHosted,allowCloudflareFallback=topicRoute.cfConsent;resetTopicConsent();flushDraft();
     setGenerating(true);
     setBanner('');
     setErrorMsg('');
@@ -342,17 +351,17 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           text: scaffoldMode&&optionalSourceText.trim()?optionalSourceText:optionalSourceText.trim(),
           ...(scaffoldMode?{mode:'scaffold',durationMinutes:Number(topicDuration)}:{sourceText:optionalSourceText.trim()}),
           context: topicContext.trim(),
-          format: topicFormat, allowHosted
+          format: topicFormat, allowHosted, allowCloudflareFallback
         })
       });
 
       if (!mounted.current) return;
       if (data?.success && data.jsonText) {
-        if(scaffoldMode){setScaffoldProposal(prepareScaffoldProposal(data));setBanner('Основа готова. Проверьте текст и пример упражнения, затем откройте в LEGO.');}
-        else acceptGenerated(data, `Черновик «${topicInput.trim()}» готов. Проверьте задания перед сохранением.`);
+        if(scaffoldMode){setScaffoldProposal(prepareScaffoldProposal(data,{allowCloudflareFallback}));setBanner('Основа готова.'+(actualProviderLabel(data)?' Провайдер: '+actualProviderLabel(data)+'.':'')+' Проверьте текст и пример упражнения, затем откройте в LEGO.');}
+        else acceptGenerated(data, `Черновик «${topicInput.trim()}» готов.${actualProviderLabel(data)?' Провайдер: '+actualProviderLabel(data)+'.':''} Проверьте задания перед сохранением.`);
       } else setErrorMsg(data?.error || 'Ошибка генерации. Попробуйте ещё раз.');
     } catch (e) {
-      if (mounted.current) setErrorMsg(e.message || 'Ошибка соединения с AI сервисом.');
+      if (mounted.current) setErrorMsg(aiErrorMessage(e,'Ошибка соединения с AI сервисом.'));
     } finally {
       operation.current = false;
       if (mounted.current) setGenerating(false);
@@ -365,7 +374,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
     if (!file || operation.current) return;
     operation.current = true;
     setReadingFile(true);
-    setScanHosted(false);
+    setScanHosted(false);setDocSelection(null);
     setBanner('');
     setErrorMsg('');
 
@@ -375,7 +384,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         const compressed = await compressAndUploadImage(file, 1024, 0.75);
         if (!mounted.current) return;
         setDocImages(prev => [...prev, compressed]);
-        setBanner(`Фото ${file.name} прикреплено для распознавания.`);
+        setBanner(`Фото ${file.name} прикреплено как исходник. Автоматическое OCR пока не подтверждено.`);
       } else if (name.endsWith('.pdf') || file.type === 'application/pdf') {
         // The local parser is lazy-loaded only when a PDF is selected.
         const { readPdfForImport } = await import('../utils/pdfImport.js');
@@ -387,8 +396,8 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           setBanner(`Текст из ${file.name} извлечён. Проверьте его перед генерацией.`);
         } else {
           setDocImages(photos);
-          setDocText(`[Сканированный PDF: ${file.name} — ${photos.length} стр.]`);
-          setBanner(`Первые ${photos.length} страниц подготовлены как изображения (до 6 страниц за раз).`);
+          setDocText(extracted);
+          setBanner(`Первые ${photos.length} страниц подготовлены как исходные изображения (до 6 страниц за раз), без автоматического OCR.`);
         }
       } else if (/\.(txt|json)$/.test(name) || file.type.startsWith('text/')) {
         const text = await file.text();
@@ -409,21 +418,26 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   };
 
   const handleRemoveImage = (idx) => {
-    setDocImages(prev => prev.filter((_, i) => i !== idx));setScanHosted(false);
+    setDocImages(prev => prev.filter((_, i) => i !== idx));setScanHosted(false);setDocSelection(null);
     if (docImages.length === 1 && docText.startsWith('[Сканированный PDF:')) setDocText('');
   };
 
-  const handleScanDocument = async () => {
-    if (!docText.trim() && docImages.length === 0) {
-      setErrorMsg('Вставьте текст из учебника или загрузите PDF / фото страниц.');
-      return;
+  const selectDocFragment=()=>{
+    const field=docTextRef.current,start=field?.selectionStart??0,end=field?.selectionEnd??0;
+    if(end<=start||!docText.slice(start,end).trim()){setErrorMsg('Выделите нужный текст в поле исходника, затем нажмите кнопку выделения.');return;}
+    setDocSelection(docText.slice(start,end));setScanHosted(false);setErrorMsg('');
+  };
+  const handleScanDocument = async (pdfMode) => {
+    const manual=pdfMode==='pdf_source_only';
+    if (!pdfLimits.hasMaterial) {setErrorMsg('Вставьте текст из учебника или загрузите PDF / фото страниц.');return;}
+    if(manual?!pdfManualReady:!pdfAiReady){
+      setErrorMsg(manual?'Исходник слишком велик. Выберите меньший фрагмент или несколько страниц.':'Для AI нужен короткий текст без сканов, настроенный бесплатный Groq и ваше согласие. Исходник можно добавить без ИИ.');return;
     }
-
     if (operation.current) return;
     operation.current = true;
     if (!await allowReplacement()) { operation.current = false; return; }
     if (!mounted.current) { operation.current = false; return; }
-    const allowHosted=scanHosted;setScanHosted(false);flushDraft();
+    const allowHosted=!manual&&scanHosted;setScanHosted(false);flushDraft();
     setScanningDoc(true);
     setBanner('');
     setErrorMsg('');
@@ -433,7 +447,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         method: 'POST',
         timeoutMs: 65000,
         body: JSON.stringify({
-          text: docText.trim(),
+          mode:pdfMode,text:activeDocText,
           images: docImages,
           topic: docTopic.trim() || 'Scanned Practice Lesson',
           level: docLevel, allowHosted
@@ -441,10 +455,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       });
 
       if (!mounted.current) return;
-      if (data?.success && data.jsonText) acceptGenerated(data, 'Материал преобразован в черновик урока. Проверьте распознавание и ответы.');
+      if (data?.success && data.jsonText) {const checked=preparePdfDraft(data,{mode:pdfMode,text:activeDocText,images:docImages});acceptGenerated(checked,manual?'Исходник добавлен без ИИ. Добавляйте нужные LEGO-блоки вручную.':'Текст сохранён дословно. Проверьте предложенное открытое задание; ключи не создавались.');}
       else setErrorMsg(data?.error || 'Ошибка распознавания документа.');
     } catch (e) {
-      if (mounted.current) setErrorMsg(e.message || 'Ошибка соединения при распознавании.');
+      if (mounted.current) setErrorMsg(aiErrorMessage(e,'Ошибка соединения при импорте материала.'));
     } finally {
       operation.current = false;
       if (mounted.current) setScanningDoc(false);
@@ -531,11 +545,11 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
 
           <div className="progressive-mode-switch scaffold-mode-switch" role="group" aria-label="Способ AI генерации">
             <button type="button" aria-pressed={scaffoldMode} disabled={stagedActive} className="scaffold-choice"
-              onClick={()=>{setGenerationKind('scaffold');setTopicHosted(false);}}><strong>Стартовый план</strong><small>Рекомендуем · 1 запрос, дальше LEGO</small></button>
+              onClick={()=>{setGenerationKind('scaffold');resetTopicConsent();}}><strong>Стартовый план</strong><small>Рекомендуем · 1 запрос, дальше LEGO</small></button>
             <button type="button" aria-pressed={generationKind==='single'} disabled={stagedActive}
-              onClick={()=>{setGenerationKind('single');setTopicHosted(false);}}><strong>Обычная генерация</strong><small>Дополнительно · полный урок</small></button>
+              onClick={()=>{setGenerationKind('single');resetTopicConsent();}}><strong>Обычная генерация</strong><small>Полный урок · нужен достаточный лимит</small></button>
             <button type="button" aria-pressed={stagedMode} disabled={stagedActive}
-              onClick={()=>{setGenerationKind('progressive');setTopicHosted(false);}}><strong>Поэтапно · бесплатный Groq</strong>
+              onClick={()=>{setGenerationKind('progressive');resetTopicConsent();}}><strong>Поэтапно · бесплатный Groq</strong>
               <small>{staged.job?staged.job.completed.length+' из 4 частей · продолжить':progressiveAvailable?'Эксперимент · 4 части, паузы':'Эксперимент · не настроен'}</small></button>
           </div>
 
@@ -549,7 +563,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 value={topicInput}
                 aria-describedby={scaffoldMode?'scaffold-topic-limit':undefined}
                 aria-invalid={scaffoldMode&&scaffoldLimits.topic.over?true:undefined}
-                onChange={e => {setTopicInput(e.target.value);setTopicHosted(false);}}
+                onChange={e => {setTopicInput(e.target.value);resetTopicConsent();}}
                 placeholder="например: Twenty One Pilots, Job Interview, Travel in Rome..."
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-sm font-bold text-slate-900 outline-none transition"
               />
@@ -565,7 +579,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 </label>
                 <select id="creation-topic-level"
                   value={topicLevel}
-                  onChange={e => {setTopicLevel(e.target.value);setTopicHosted(false);}}
+                  onChange={e => {setTopicLevel(e.target.value);resetTopicConsent();}}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
                 >
                   <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
@@ -578,7 +592,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 </label>
                 <select id="creation-format"
                   value={topicFormat}
-                  onChange={e => {setTopicFormat(e.target.value);setTopicHosted(false);}}
+                  onChange={e => {setTopicFormat(e.target.value);resetTopicConsent();}}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-bold text-slate-900 outline-none cursor-pointer"
                 >
                   <option value="live">Урок с учителем (Live)</option>
@@ -591,7 +605,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               <label htmlFor="creation-context" className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">Контекст занятия (необязательно)</label>
               <textarea id="creation-context" rows="2" maxLength={scaffoldMode?undefined:5000} value={topicContext}
                 aria-describedby={scaffoldMode?'scaffold-context-limit':undefined} aria-invalid={scaffoldMode&&scaffoldLimits.context.over?true:undefined}
-                onChange={e=>{setTopicContext(e.target.value);setTopicHosted(false);}}
+                onChange={e=>{setTopicContext(e.target.value);resetTopicConsent();}}
                 placeholder="Например: взрослый ученик, поездка в Лондон, больше разговорной практики"
                 className="w-full p-3 border rounded-xl text-sm" />
               {scaffoldMode?<p id="scaffold-context-limit" className={`creation-help ${scaffoldLimits.context.over?'text-rose-700 font-semibold':''}`} aria-live="polite">Цель, аудитория и предпочтения занятия · {scaffoldLimits.context.bytes}/600 байт UTF-8 {scaffoldLimits.context.over?'· превышен лимит':''}</p>:
@@ -606,7 +620,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 rows="4" maxLength={scaffoldMode?undefined:12000}
                 aria-describedby={scaffoldMode?'scaffold-source-limit':undefined} aria-invalid={scaffoldMode&&scaffoldLimits.text.over?true:undefined}
                 value={optionalSourceText}
-                onChange={e => {setOptionalSourceText(e.target.value);setTopicHosted(false);}}
+                onChange={e => {setOptionalSourceText(e.target.value);resetTopicConsent();}}
                 placeholder="Если у вас уже есть конкретный текст или транскрипт, вставьте его сюда..."
                 className="w-full p-4 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-sans text-slate-800 outline-none leading-relaxed"
               />
@@ -618,9 +632,15 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           {stagedMode?<ProgressiveLessonPanel run={staged} input={progressiveSource} onDurationChange={setTopicDuration}
             onAccept={acceptStaged} onDiscard={discardStaged} onExit={onCancel}/>:<>
           <div className="lego-ai-provider">
-            <p className="creation-help">{scaffoldMode?(scaffoldAvailable?'Настроен проверенный бесплатный Groq. Доступность проверяется при запросе.':'Бесплатный Groq для стартового плана не подтверждён. LEGO и обычный режим остаются доступными.'):providerMessage}</p>
-            <label className="lego-ai-consent"><input type="checkbox" checked={topicHosted} disabled={scaffoldMode&&!scaffoldAvailable} onChange={e=>setTopicHosted(e.target.checked)}/>
-              {scaffoldMode?'Разрешаю отправить тему, контекст и дополнительный материал бесплатному Groq для одного запроса. Аудио в облаке не создаётся.':'Разрешаю отправить тему, контекст и дополнительный текст настроенному бесплатному облачному провайдеру для этого запроса. Без отметки — только приватный сервер.'}</label>
+            <p className="creation-help">{topicProviderMessage} Доступность проверяется при запросе.</p>
+            {topicRoute.cap!==null&&<p className="creation-help">Лимит Groq: до <b>{scaffoldMode?Math.min(850,topicRoute.cap):topicRoute.cap}</b> выходных токенов на запрос (настройка, не остаток квоты).</p>}
+            {topicRoute.hostedAvailable&&<label className="lego-ai-consent"><input type="checkbox" checked={topicHosted} onChange={e=>{setTopicHosted(e.target.checked);if(!e.target.checked)setTopicCfFallback(false);}}/>
+              {scaffoldMode?'Разрешаю отправить тему, контекст и дополнительный материал настроенному бесплатному Groq для одного запроса. Аудио в облаке не создаётся.':'Разрешаю обращение к настроенному бесплатному облачному провайдеру с достаточным лимитом для этого запроса. Без отметки — только приватный сервер.'}</label>}
+            {topicRoute.cfAllowed&&<label className="lego-ai-consent"><input type="checkbox" checked={topicCfFallback} disabled={!topicHosted} onChange={e=>setTopicCfFallback(e.target.checked)}/>
+              {scaffoldMode?'Если Groq не даст результат, дополнительно разрешаю один запрос к Cloudflare Workers Free.':'Дополнительно разрешаю один запрос к Cloudflare Workers Free для полного урока.'} Только для общей темы без личных данных и исходного материала. Без платных моделей.</label>}
+            {topicRoute.cfAllowed&&<p className="creation-help">Резерв расходует общую бесплатную квоту 10 000 нейронов в день (не токенов), без гарантии результата. Не включайте данные учеников.</p>}
+            {topicRoute.sourceProvided&&<p className="creation-help">С исходным текстом резерв Cloudflare отключён: материал не передаётся другому облачному провайдеру автоматически.</p>}
+            {!topicRoute.ready&&<p className="creation-help">{scaffoldMode?'Выберите согласие для доступного маршрута или откройте LEGO вручную.':'Для полного урока нужен подходящий провайдер. Попробуйте стартовый план или ручной LEGO.'}</p>}
           </div>
           <div className="creation-actions">
             <button
@@ -632,7 +652,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             </button>
             <button
               type="button"
-              disabled={generating || !topicInput.trim() || (scaffoldMode&&(!scaffoldAvailable||!topicHosted||scaffoldLimits.over))}
+              disabled={generating || !topicInput.trim() || !topicRoute.ready || (scaffoldMode&&scaffoldLimits.over)}
               onClick={handleGenerateFromTopic}
               className="creation-primary"
             >
@@ -657,7 +677,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               </h2>
             </div>
             <p className="text-slate-500 text-xs leading-relaxed">
-              Загрузите текстовый PDF, фото страниц или вставьте текст. Распознавание сканов зависит от доступной Vision модели; проверяйте распознанные задания и ключи.
+              Текст из PDF сохраняется дословно. Бесплатный ИИ предложит одно открытое задание без ключей. Сканы можно добавить как исходник без ИИ и самостоятельно собрать LEGO-задания.
             </p>
           </div>
 
@@ -693,7 +713,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             {docImages.length > 0 && (
               <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-2xl space-y-2">
                 <span className="text-[10px] font-extrabold text-indigo-900 uppercase tracking-wider block">
-                  Прикреплённые фото страниц Vision AI ({docImages.length}):
+                  Прикреплённые исходные изображения ({docImages.length}):
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {docImages.map((imgB64, imgIdx) => (
@@ -731,20 +751,26 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
                 </label>
               </div>
 
-              <p className="creation-help">Сканированный PDF: до 6 страниц за загрузку. Для DOCX вставьте текст или сохраните документ как PDF.</p>
-              <textarea id="creation-doc-text"
+              <p className="creation-help">Сканированный PDF: до 6 страниц за загрузку. Для AI выберите нужную страницу или текстовый фрагмент. Для DOCX вставьте текст или сохраните документ как PDF.</p>
+              <textarea id="creation-doc-text" ref={docTextRef}
                 rows="10"
                 value={docText}
-                onChange={e => {setDocText(e.target.value);setScanHosted(false);}}
+                onChange={e => {setDocText(e.target.value);setDocSelection(null);setScanHosted(false);}}
                 placeholder="Загрузите PDF / фото страниц или вставьте скопированный текст из учебника..."
                 className="w-full p-4 bg-slate-50 border border-slate-300 focus:bg-white focus:border-indigo-600 rounded-2xl text-xs font-mono text-slate-900 outline-none leading-relaxed"
               />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="creation-secondary" disabled={!docText.trim()||scanningDoc||readingFile} onClick={selectDocFragment}>Использовать выделенный фрагмент</button>
+                {docSelection!==null&&<button type="button" className="creation-secondary" onClick={()=>{setDocSelection(null);setScanHosted(false);}}>Вернуть весь исходник</button>}
+              </div>
+              <p className={`creation-help ${pdfLimits.aiOver?'text-rose-700 font-semibold':''}`} aria-live="polite">{docSelection!==null?'Выбран фрагмент; весь исходник в поле сохранён. ':''}{pdfLimits.textBytes}/2500 байт UTF-8 для AI. {pdfLimits.aiOver?'Выделите меньший фрагмент или добавьте исходник без ИИ.':''}</p>
+              {pdfLimits.manualOver&&<p className="creation-help text-rose-700" role="status">Исходник слишком велик для одного черновика. Выберите меньший текст или удалите лишние страницы (до 6 изображений, 1,4 МБ).</p>}
             </div>
           </div>
 
           <div className="lego-ai-provider">
-            <p className="creation-help">{providerMessage}</p>
-            <label className="lego-ai-consent"><input type="checkbox" checked={scanHosted} onChange={e=>setScanHosted(e.target.checked)}/> Разрешаю отправить прикреплённые текст и изображения настроенному бесплатному облачному провайдеру для этого запроса. Без отметки — только приватный сервер.</label>
+            <p className="creation-help">{docImages.length?'Бесплатное автоматическое OCR сканов пока не подтверждено. Изображения можно добавить без ИИ, не отправляя их в облачную модель.':groqStarterConfigured?`Настроен бесплатный Groq: до ${Math.min(850,topicRoute.cap??850)} выходных токенов, одно открытое задание без ключа.`:'Groq не подтверждён. Исходник можно добавить без ИИ.'}</p>
+            {!docImages.length&&groqStarterConfigured&&<label className="lego-ai-consent"><input type="checkbox" checked={scanHosted} disabled={pdfLimits.aiOver} onChange={e=>setScanHosted(e.target.checked)}/> Разрешаю один запрос выбранного текста к бесплатному Groq. Исходный текст сохраняется, ключи не создаются. Не включайте данные учеников.</label>}
           </div>
           <div className="creation-actions">
             <button
@@ -754,14 +780,11 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
             >
               Отмена
             </button>
-            <button
-              type="button"
-              disabled={scanningDoc || readingFile || (!docText.trim() && docImages.length === 0)}
-              onClick={handleScanDocument}
-              className="creation-primary"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>{scanningDoc ? 'AI решает и создаёт урок...' : 'Сканировать и создать урок'}</span>
+            <button type="button" disabled={scanningDoc||readingFile||!pdfManualReady} onClick={()=>handleScanDocument('pdf_source_only')} className="creation-secondary">
+              <FileText className="w-4 h-4"/> Добавить исходник без ИИ
+            </button>
+            <button type="button" disabled={scanningDoc||readingFile||!pdfAiReady} onClick={()=>handleScanDocument('pdf_starter')} className="creation-primary">
+              <Sparkles className="w-4 h-4"/><span>{scanningDoc?'Готовим черновик…':'Создать основу PDF с ИИ'}</span>
             </button>
           </div>
         </div>
