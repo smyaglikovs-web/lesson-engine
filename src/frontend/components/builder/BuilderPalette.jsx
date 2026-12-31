@@ -12,7 +12,7 @@ const ICONS = {
   spinning_wheel: Disc, open_input: MessageSquare
 };
 
-export const BuilderPalette = ({ onAddBlock, onAddTemplate, onGenerateBlock }) => {
+export const BuilderPalette = ({ onAddBlock, onAddTemplate, onGenerateBlock, onDragPaletteStart, onDragPaletteEnd }) => {
   const selectId = useId();
   const [templateId, setTemplateId] = useState(LESSON_TEMPLATES[0].id);
   const [query, setQuery] = useState('');
@@ -28,6 +28,7 @@ export const BuilderPalette = ({ onAddBlock, onAddTemplate, onGenerateBlock }) =
     e.dataTransfer.setData('new-block-type', `palette:${type}${blank?':blank':''}`);
     e.dataTransfer.setData('text/plain', `palette:${type}${blank?':blank':''}`);
     e.dataTransfer.effectAllowed = 'copy';
+    onDragPaletteStart?.(type,blank);
   };
 
   return <div className="studio-palette">
@@ -73,7 +74,7 @@ export const BuilderPalette = ({ onAddBlock, onAddTemplate, onGenerateBlock }) =
           return <button key={type} type="button" title={mode==='ai'&&!canGenerate(type)?'Только вручную':detail}
             disabled={mode==='ai'&&!canGenerate(type)} draggable={mode==='manual'}
             aria-label={mode==='ai'?`Сгенерировать: ${label}`:undefined}
-            onDragStart={e => mode==='manual'&&handleDragStart(e, type)} onClick={() => mode==='ai'?onGenerateBlock(type):onAddBlock(type,blank)}
+            onDragStart={e => mode==='manual'&&handleDragStart(e, type)} onDragEnd={onDragPaletteEnd} onClick={() => mode==='ai'?onGenerateBlock(type):onAddBlock(type,blank)}
             className="studio-tile">
             <span className="studio-tile-icon" aria-hidden="true"><Icon size={20} strokeWidth={2}/></span>
             <span className="studio-tile-text"><strong>{label}</strong><small>{detail}</small></span>

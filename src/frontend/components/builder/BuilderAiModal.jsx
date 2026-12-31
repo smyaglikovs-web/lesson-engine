@@ -122,8 +122,8 @@ export function BuilderAiModal({ target, lesson, page, onClose, onApply }) {
           </select></label>
           <label className="lego-ai-label">Уровень CEFR<select value={level} onChange={e=>{setLevel(e.target.value);resetConsent();}}>{['A1','A2','B1','B2','C1','C2'].map(l=><option key={l}>{l}</option>)}</select></label>
         </div>
-        {sourceText&&<details className="lego-ai-source"><summary>Посмотреть, какой текст получит ИИ ({Math.min(sourceText.length,limit)} знаков)</summary><pre>{sourceText.slice(0,limit)}</pre></details>}
-        {sourceText.length>limit&&<p className="lego-ai-warning">Используются первые {limit.toLocaleString('ru-RU')} символов. Выберите более короткий материал.</p>}
+        {sourceText&&<details className="lego-ai-source"><summary>Посмотреть, какой текст получит ИИ ({sourceText.length} знаков)</summary><pre>{sourceText}</pre></details>}
+        {sourceText.length>limit&&<p className="lego-ai-warning">Материал превышает {limit.toLocaleString('ru-RU')} символов. Выберите более короткий материал: текст не будет обрезан автоматически.</p>}
         <label className="lego-ai-label">Инструкция {operation==='revise'?'':'(необязательно если есть материал)'}<textarea rows={3} maxLength={1200} value={instruction} onChange={e=>{setInstruction(e.target.value);resetConsent();}} placeholder={operation==='revise'?'Например: сделай правило яснее, не меняя смысл':'Например: At the café — make a short A2 vocabulary exercise'}/></label>
         {(operation==='expand'||operation==='shorten')&&<p className="lego-ai-tip">{AI_OPERATIONS[operation].detail}. Можно уточнить длину, число примеров и уровень.</p>}
         <section className="lego-ai-provider" aria-label="Где выполнить ИИ">
@@ -146,7 +146,7 @@ export function BuilderAiModal({ target, lesson, page, onClose, onApply }) {
             <button type="button" className="lego-ai-primary" disabled={!reviewed||!validated} onClick={()=>apply('replace')}>Заменить блок</button>
           </>:<button type="button" className="lego-ai-primary" disabled={!reviewed||!validated} onClick={()=>apply('insert')}><CheckCircle2 size={18}/>{isInsert?'Вставить в страницу':'Добавить после блока'}</button>}
         </div></>:<><button type="button" className="lego-ai-secondary" onClick={close}>{busy?'Закрыть без изменений':'Отмена'}</button>
-        <button type="button" className="lego-ai-primary" disabled={busy||(provider==='browser'&&!localReady)||(provider==='server'&&Boolean(serverStatus)&&!serverLocal&&(!serverHosted||!allowHosted))} onClick={generate}>{busy?<LoaderCircle size={18} className="animate-spin"/>:<Sparkles size={18}/>} Показать результат</button></>}
+        <button type="button" className="lego-ai-primary" disabled={busy||sourceText.trim().length>limit||(provider==='browser'&&!localReady)||(provider==='server'&&Boolean(serverStatus)&&!serverLocal&&(!serverHosted||!allowHosted))} onClick={generate}>{busy?<LoaderCircle size={18} className="animate-spin"/>:<Sparkles size={18}/>} Показать результат</button></>}
     </div>
   </dialog>;
 }
