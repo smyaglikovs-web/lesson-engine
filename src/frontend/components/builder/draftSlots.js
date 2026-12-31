@@ -30,3 +30,21 @@ export function readDraftSlots(root,getStorage=()=>localStorage) {
 export function readDraftMaterial(key,getStorage=()=>localStorage){
   try{const storage=getStorage();return key?(storage.getItem(key)??storage.getItem(key+':before-json')):null;}catch{return null;}
 }
+
+// Snapshot the current slot, not any other draft. A second tab may have saved
+// newer material since this editor opened. Refuse stale overwrites/removals;
+// keep the current in-memory lesson available for JSON export or manual save.
+// LocalStorage has no cross-key atomic CAS, so compare immediately before the
+// synchronous writes. The guard tracks even partially completed writes.
+export function createDraftWriteGuard(key,getStorage=()=>localStorage){
+  const keys=key?[key,key+':before-json',key+':id']:[];
+  let expected=null;
+  const snapshot=()=>{const store=getStorage();return keys.map(k=>store.getItem(k));};
+  try{expected=snapshot();}catch{}
+  return {
+    current(){try{return expected!==null&&snapshot().every((value,i)=>value===expected[i]);}catch{return false;}},
+    write(k,value){const i=keys.indexOf(k);if(i<0)throw Error('Unknown draft key');getStorage().setItem(k,value);if(expected)expected[i]=value;},
+    remove(k){const i=keys.indexOf(k);if(i<0)throw Error('Unknown draft key');getStorage().removeItem(k);if(expected)expected[i]=null;},
+    acceptLatest(){try{expected=snapshot();return true;}catch{return false;}}
+  };
+}

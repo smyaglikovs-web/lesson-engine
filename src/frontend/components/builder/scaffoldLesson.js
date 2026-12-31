@@ -41,11 +41,12 @@ export function prepareScaffoldProposal(data,{allowCloudflareFallback=false}={})
       !lesson.pages.some(p=>p.id===pageId))throw Error('Сценарий аудио должен точно совпадать с основным текстом.');
   const id=typeof audio.id==='string'&&/^[\w-]+$/.test(audio.id)&&!(audio.id in Object.prototype)&&!blocks.some(b=>b.id===audio.id)?audio.id:'b-'+crypto.randomUUID();
   const reading=readings[0].text,parts=exactScaffoldAudioParts(reading),words=scaffoldWordCount(reading);
-  // Retain independently derived bounded audio chunks only if their exact
-  // join is the original reading. Old short audio blocks keep their shape.
+  // Keep the full exact reading as one authored recording in LEGO. Server-side
+  // provider safety checks still validate internal paragraph parts independently;
+  // the local Heart worker will chunk inference without separate player tracks.
   const audioBlock=prepareBlock({id,type:'audio',mode:'device_voice',
     title:typeof audio.title==='string'&&audio.title.trim()?audio.title:'Listen to the reading',
-    transcript:reading,url:'',...(parts.length>1?{scriptDraft:parts}:{})});
+    transcript:reading,url:'',...(parts.length>1?{scriptDraft:[reading]}:{})});
   let readingQuality={words,status:'unverified'};
   const quality=data.readingQuality;
   if(quality!==undefined){
@@ -56,5 +57,5 @@ export function prepareScaffoldProposal(data,{allowCloudflareFallback=false}={})
     else throw Error('Не удалось проверить критерии объёма основного текста. Черновик не применён.');
   }
   return {reviewId:crypto.randomUUID(),lesson:{...lesson,pages:lesson.pages.map(p=>p.id===pageId?{...p,blocks:[...p.blocks,audioBlock]}:p)},
-    reading,readingQuality,audioPartsCount:parts.length,audioNeedsManualSplit:parts.some(part=>part.length>1800),question:sample[0].question,provider:['groq','cloudflare'].includes(data.provider)?data.provider:null,isFallback:data.provider==='cloudflare'&&data.isFallback===true};
+    reading,readingQuality,audioPartsCount:1,audioNeedsManualSplit:reading.length>3600,question:sample[0].question,provider:['groq','cloudflare'].includes(data.provider)?data.provider:null,isFallback:data.provider==='cloudflare'&&data.isFallback===true};
 }
