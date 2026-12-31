@@ -4,6 +4,9 @@ export const SCAFFOLD_READING_RANGES={
   A1:[50,95,75], A2:[90,145,120], B1:[140,215,180],
   B2:[190,265,230], C1:[250,330,290], C2:[280,350,315]
 };
+// Word targets are didactic guidance; the real safety limit is characters.
+export const MAX_GENERATED_SCAFFOLD_CHARS=3600;
+export const scaffoldReadingStatus=(words,min,max)=>words<min?'short':words>max?'long':'on_target';
 const SHORT_FUNCTIONAL={A1:[32,90,55],A2:[50,120,80],B1:[85,155,120],B2:[110,200,155],C1:[140,240,190],C2:[150,250,200]};
 export const scaffoldWordCount=value=>typeof value==='string'?value.trim().split(/\s+/u).filter(word=>/[\p{L}\p{N}]/u.test(word)).length:0;
 // The fact that a topic mentions e-mail/security is NOT a request to write a
@@ -32,4 +35,27 @@ export function exactScaffoldAudioParts(reading,max=1800) {
   }
   if(current)result.push(current);
   return result.join('\n\n')===reading?result:[reading];
+}
+
+// Generative text can be formatted into natural paragraphs when a model
+// returns one very long paragraph. Replace ONLY boundary whitespace; never
+// remove words/punctuation, never apply to teacher-supplied source material.
+export function formatGeneratedScaffoldReading(reading,max=1800) {
+  if(exactScaffoldAudioParts(reading,max).every(p=>p.length<=max))return reading;
+  const paragraphs=[];
+  for(let paragraph of reading.split('\n\n')) {
+    while(paragraph.length>max) {
+      const candidates=[...paragraph.slice(0,max+1).matchAll(/\s+/gu)].filter(m=>m.index>0&&m.index<=max);
+      if(!candidates.length)return reading; // one unbreakable oversized token
+      const natural=candidates.filter(m=>m.index>=max*.55&&/[.!?]["'’”)]?$/u.test(paragraph.slice(0,m.index)));
+      const boundary=natural.at(-1)||candidates.at(-1);
+      // Match the complete whitespace run, not merely its prefix in the slice.
+      const whitespace=paragraph.slice(boundary.index).match(/^\s+/u)[0];
+      paragraphs.push(paragraph.slice(0,boundary.index));
+      paragraph=paragraph.slice(boundary.index+whitespace.length);
+    }
+    if(paragraph.trim())paragraphs.push(paragraph);
+  }
+  const formatted=paragraphs.join('\n\n'),norm=t=>t.replace(/\s+/gu,' ').trim();
+  return norm(formatted)===norm(reading)?formatted:reading;
 }
