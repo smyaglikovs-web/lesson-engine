@@ -1,3 +1,9 @@
+import { prepareLesson } from '../lessonInput.js';
+
+function bookData({title,level,topic,section,book,pages}) {
+  return JSON.stringify({title,level,topic:String(topic || section),folder_name:book + ' / ' + section,pages});
+}
+
 function valid(row) {
   return row && typeof row.id === 'string' && /^[a-z0-9-]{1,80}$/.test(row.id) &&
     [row.title, row.book, row.level, row.section].every(s => typeof s === 'string' && s.trim()) &&
@@ -21,15 +27,24 @@ export async function booksApi(db, request, path, owner, master, respond) {
         new Set(rows.map(r => r.id)).size !== rows.length) {
       return respond({error:'Неверный формат подборки'}, 400);
     }
-    await db.batch(rows.map(({id,book,level,unit,section,pos,title,topic,pages}) =>
-      db.prepare(`INSERT INTO book_lessons(id,book,level,unit,section,pos,title,data)
-        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(
-        id,book,level,unit,section,pos,title,JSON.stringify({
-          title, level, topic: String(topic || section), folder_name: book + ' / ' + section, pages
-        })
-      )
-    ));
-    return respond({success:true});
+    let statements;
+    try {
+      statements = rows.map(row => {
+        const {id,book,level,unit,section,pos,title,before} = row;
+        const data = bookData({...row,pages:prepareLesson(row).pages});
+        if (before) {
+          if (!valid(before) || before.id !== id) throw Error('Неверная исходная версия');
+          // Compare and update in one statement. Personal copies live in another table.
+          return db.prepare(`UPDATE book_lessons SET data=?, title=?, level=?, book=?, unit=?, section=?, pos=?
+            WHERE id=? AND data=? AND data<>?`)
+            .bind(data,title,level,book,unit,section,pos,id,bookData(before),data);
+        }
+        return db.prepare(`INSERT INTO book_lessons(id,book,level,unit,section,pos,title,data)
+          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id,book,level,unit,section,pos,title,data);
+      });
+    } catch (e) { return respond({error:e.message},400); }
+    const result = await db.batch(statements);
+    return respond({success:true,changed:result.reduce((sum,r)=>sum+(r.meta?.changes ?? r.changes ?? 0),0)});
   }
   const match = path.match(/^\/api\/books\/([a-z0-9-]+)(\/copy)?$/);
   if (!match || request.method !== (match[2] ? 'POST' : 'GET')) return respond({error:'Нет маршрута'},404);

@@ -1,3 +1,5 @@
+import {layoutWarnings} from '../../lessonLayout.js';
+import { prepareLesson } from '../../lessonInput.js';
 import React, { useState, useRef } from 'react';
 import { Zap, FileText, LayoutGrid, Code2, Upload, X, Sparkles } from 'lucide-react';
 import { VisualBuilderView } from './VisualBuilderView.jsx';
@@ -81,7 +83,7 @@ const DEFAULT_LESSON = {
 export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCancel }) => {
   const { toast } = useFeedback();
 
-  const draftKey = draftOwner && 'lesson-draft:' + draftOwner + ':' + (initialLesson?.id || 'new');
+  const draftKey = draftOwner && 'lesson-draft:' + draftOwner + ':' + (initialLesson?.id || (initialLesson ? 'import:' + initialLesson.title : 'new'));
   const [draft, setDraft] = useState(() => {
     try { return draftKey && localStorage.getItem(draftKey); } catch { return null; }
   });
@@ -101,6 +103,10 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
   }
   async function saveLesson(value) {
     if (await onSaveLesson(value)) discardDraft();
+  }
+  function parseEditor(text) {
+    const lesson = prepareLesson(JSON.parse(text));
+    return {...lesson,id:initialLesson?.id};
   }
   const startingLesson = initialLesson || DEFAULT_LESSON;
   const [mode, setMode] = useState(initialLesson ? 'visual' : 'topic_ai');
@@ -131,11 +137,11 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       setJsonText(JSON.stringify(latestLessonRef.current, null, 2));
     } else if (mode === 'json' && nextMode === 'visual') {
       try {
-        const parsed = JSON.parse(jsonText);
+        const parsed = parseEditor(jsonText);
         latestLessonRef.current = parsed;
         setBuilderSeedLesson(parsed);
-      } catch {
-        toast.error('JSON содержит синтаксическую ошибку');
+      } catch (e) {
+        toast.error(e.message);
         return;
       }
     }
@@ -165,7 +171,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       });
 
       if (data.success && data.jsonText) {
-        const parsed = JSON.parse(data.jsonText);
+        const parsed = prepareLesson(JSON.parse(data.jsonText));
         latestLessonRef.current = parsed;
         setBuilderSeedLesson(parsed);
         setJsonText(data.jsonText);
@@ -273,7 +279,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
       });
 
       if (data.success && data.jsonText) {
-        const parsed = JSON.parse(data.jsonText);
+        const parsed = prepareLesson(JSON.parse(data.jsonText));
         latestLessonRef.current = parsed;
         setBuilderSeedLesson(parsed);
         setJsonText(data.jsonText);
@@ -305,7 +311,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
           setJsonText(draft);
           setDraft(null);
           try {
-            const value = JSON.parse(draft);
+            const value = parseEditor(draft);
             latestLessonRef.current = value;
             setBuilderSeedLesson(value);
             setMode('visual');
@@ -336,6 +342,11 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
         })}
       </div>
 
+      {builderSeedLesson?.pages && layoutWarnings(builderSeedLesson).length>0 && (
+        <p role="status" className="p-3 text-sm text-amber-900 bg-amber-50 rounded-xl">
+          Не удалось определить границы таблицы. Сохранён исходный текст. Проверьте страницу и блок · {layoutWarnings(builderSeedLesson).join(', ')}
+        </p>
+      )}
       {banner && (
         <div className="p-4 bg-emerald-600 text-white font-bold text-xs rounded-2xl flex justify-between items-center shadow-md animate-fade-in">
           <span>{banner}</span>
@@ -585,14 +596,14 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               type="button"
               onClick={() => {
                 try {
-                  saveLesson(JSON.parse(jsonText));
-                } catch {
-                  setErrorMsg('Невалидный JSON. Проверьте синтаксис перед сохранением.');
+                  saveLesson(parseEditor(jsonText));
+                } catch (e) {
+                  toast.error(e.message);
                 }
               }}
               className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs cursor-pointer shadow-xs transition"
             >
-              Сохранить в D1
+              Сохранить урок
             </button>
           </div>
           <textarea
@@ -602,7 +613,7 @@ export const CreateLessonView = ({ draftOwner, initialLesson, onSaveLesson, onCa
               setJsonText(e.target.value);
               storeDraft(e.target.value);
               try {
-                const parsed = JSON.parse(e.target.value);
+                const parsed = parseEditor(e.target.value);
                 latestLessonRef.current = parsed;
                 setBuilderSeedLesson(parsed);
               } catch {}

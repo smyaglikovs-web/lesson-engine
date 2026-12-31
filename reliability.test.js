@@ -146,7 +146,7 @@ test('unkeyed questions do not award points or penalize a learner', async () => 
 
 test('book copies are private to each teacher and repeat imports preserve edits', async () => {
   const {booksApi} = await import('./src/api/books.js');
-  const row = {id:'test-1',level:'A1',title:'Demo',section:'Unit',book:'Demo',pos:1,unit:1,pages:[{blocks:[]}]};
+  const row = {id:'test-1',level:'A1',title:'Demo',section:'Unit',book:'Demo',pos:1,unit:1,pages:[{blocks:[{type:'text',text:'Example'}]}]};
   const call = (path,owner,master=false) => booksApi(DB,{method:'POST',json:async()=>[row]},
     '/api/books/'+path,owner,master,(data,status=200)=>({data,status}));
   assert.equal((await call('import','teacher')).status,403);
@@ -173,4 +173,133 @@ test('word bank renders one usable phrase and accepts alternative keys', async (
   assert.equal(bankLabel(key),"I can’t");
   assert.ok(areAnswersEquivalent(bankLabel(key),key));
   assert.ok(areAnswersEquivalent('I cannot',key));
+});
+
+import { prepareLesson, prepareBlock } from './src/lessonInput.js';
+import { needsReview } from './src/gradingMode.js';
+import { transformBlockWithAI, runAiPipeline, sanitizeBlockStructure } from './src/api/ai.js';
+
+test('alternative JSON schemas, nested quizzes and reused IDs become an editable copy', () => {
+  const lesson=prepareLesson({id:'do-not-overwrite',teacher_id:'other',slides:[{items:[
+    {type:'quiz',questions:[{id:'x',question:'A?',choices:['a','b*']},{id:'x',question:'B?',options:['a','b']}]},
+    {type:'true_false',statement:'A fact?',correct:false},
+    {type:'gap-fill',text:'I ___ here. You [?] there.',answers:['live','work']}
+  ]}]});
+  const blocks=lesson.pages[0].blocks;
+  assert.equal(lesson.id,undefined);
+  assert.equal(lesson.teacher_id,undefined);
+  assert.equal(new Set(blocks.map(b=>b.id)).size,4);
+  assert.equal(blocks[0].correct,1);
+  assert.ok(needsReview(blocks[1]));
+  assert.equal(blocks[2].correct,1);
+  assert.equal(blocks[3].text,'I [live] here. You [work] there.');
+  assert.equal(prepareLesson([{type:'reading',content:'Read'}]).pages[0].blocks[0].text,'Read');
+  assert.throws(()=>prepareLesson({pages:[{}]}),/Страница 1/);
+  assert.throws(()=>prepareLesson({blocks:[{type:'unknown'}]}),/блок 1/);
+  assert.throws(()=>prepareLesson({pages:[]}));
+  assert.throws(()=>prepareBlock({type:'categorization',categories:['a','b'],items:[{text:'x',categoryIndex:2}]}));
+  assert.equal(sanitizeBlockStructure({type:'quiz',question:'Why?',options:['yes','no']})[0].correct,null);
+});
+
+test('grade every scored type together and leave all manual and practice tools unscored', async()=>{
+  const lesson=prepareLesson({blocks:[
+    {id:'c',type:'multiple_choice',question:'Choose',options:['a','b'],correct:1},
+    {id:'t',type:'true_false',statement:'True?',correct:true},
+    {id:'g',type:'gap_fill',text:'[can’t|cannot]'},
+    {id:'b',type:'gap_fill_bank',text:'[hot]'},
+    {id:'i',type:'inline_select',text:'[go|goes*]'},
+    {id:'m',type:'matching',pairs:[['one','1']]},
+    {id:'s',type:'sentence_reorder',sentences:['We go.']},
+    {id:'k',type:'categories',categories:['a','b'],items:[{id:'x',text:'X',categoryIndex:'1'}]},
+    {id:'j',type:'inline_select',text:'[go|stay]'},
+    {id:'w',type:'wheel',items:['one','two']},
+    {id:'f',type:'flashcards',cards:[{front:'have',back:'иметь'}]},
+    {id:'o',type:'discussion',prompt:'Why?'}
+  ]});
+  await saveLesson(env,{...lesson,id:'all-tools'});
+  const answers={c:{selected:1},t:{selected:0},g:{userAnswers:{'0_1':'cannot'}},b:{placedSlots:{0:{text:'hot'}}},
+    i:{selections:{'0_1':'goes'}},m:{matched:[{left:'one',right:'1'}]},s:{sentenceAnswers:{0:{selectedWordObjects:[{text:'We'},{text:'go'}]}}},
+    k:{placements:{x:1}},j:{selections:{'0_1':'stay'}},o:{text:'My view'}};
+  const r=await submitHomework(env,{lessonId:'all-tools',answers});
+  assert.equal(r.total_questions,8);
+  assert.equal(r.score,8);
+  assert.equal((await submitHomework(env,{lessonId:'all-tools',answers:{}})).score,0);
+});
+
+test('AI retries wrong type and incomplete data, then accepts OpenAI-style Workers output', async()=>{
+  const calls=[];
+  const AI={run:async(model,input)=>{
+    calls.push(model);
+    assert.ok(input.messages[1].content.includes('Shorter'));
+    if(calls.length===1)return {response:'{"blocks":[{"type":"heading","text":"Wrong"}]}'};
+    if(calls.length===2)return {response:'{"blocks":[]}'};
+    return {choices:[{message:{content:'{"blocks":[{"type":"text","text":"Short."}]}'}}]};
+  }};
+  const result=await transformBlockWithAI({AI},{actions:['revise'],sourceBlock:{type:'text',text:'Longer.'},instruction:'Shorter'});
+  assert.match(calls[0],/qwen/);
+  assert.match(calls[1],/gemma/);
+  assert.equal(result.isFallback,true);
+  assert.equal(result.newBlocks[0].text,'Short.');
+});
+test('AI quota stops same-provider retries and never returns secrets',async()=>{
+  let count=0;
+  const AI={run:async()=>{count++;throw Error('3036 daily free allocation private-detail')}};
+  const result=await runAiPipeline({AI},'system','input');
+  assert.equal(count,1);
+  assert.equal(result.data,null);
+  assert.doesNotMatch(result.error,/private-detail/);
+});
+
+test('catalog correction compares the original and does not change existing teacher copies',async()=>{
+  const {booksApi}=await import('./src/api/books.js');
+  const before={id:'original',book:'Demo',level:'A1',unit:1,pos:1,section:'One',title:'One',pages:[{id:'page',title:'Demo',blocks:[{id:'b',type:'text',text:'Old'}]}]};
+  const api=(part,record)=>booksApi(DB,{method:'POST',json:async()=>[record]},'/api/books/'+part,'master_owner',true,v=>v);
+  assert.equal((await api('import',before)).changed,1);
+  const {id}=await api('original/copy');
+  const next=structuredClone(before);
+  next.pages[0].blocks[0].text='New';
+  assert.equal((await api('import',{...next,before})).changed,1);
+  assert.equal((await api('import',{...before,before})).changed,0);
+  assert.equal(JSON.parse(db.prepare('SELECT data FROM lessons WHERE id=?').get(id).data).pages[0].blocks[0].text,'Old');
+});
+
+import {answerParts,hasWrittenBlanks} from './src/gradingMode.js';
+test('reference and input tables preserve rows, open blanks and explicit keys',()=>{
+  const base={type:'table',columns:['Item','Answer'],rows:[['Example','one'],['2',null]]};
+  const b=prepareBlock(base);
+  assert.equal(b.type,'gap_fill');
+  assert.equal(b.text.split('\n')[2],'| 2 | [?] |');
+  assert.ok(needsReview(b));
+  assert.equal(prepareBlock({...base,rows:[['A','B']]}).type,'text');
+  assert.deepEqual(prepareBlock({...base,answers:['two']}).answers,['two']);
+  assert.throws(()=>prepareBlock({...base,rows:[['A']]}));
+});
+test('legacy numbered exercise treats bracket hints as literal text',()=>{
+  const b={type:'text',text:'Example [you / go]\n1. Why ___ [she / go]?'};
+  assert.ok(hasWrittenBlanks(b) && needsReview(b));
+  assert.deepEqual(answerParts(b.text,b),['Example [you / go]\n1. Why ','___',' [she / go]?']);
+  assert.equal(hasWrittenBlanks({type:'text',text:'___'}),false);
+});
+
+import {gapTable,layoutWarnings} from './src/lessonLayout.js';
+import {readBookArchive} from './src/bookArchive.js';
+import {zipSync,strToU8} from 'fflate';
+
+test('recognizes repeated rows independent of the topic and leaves uncertain text alone',()=>{
+  const text='NameAgeGuest 1[?][?]Guest 2[?][?]';
+  assert.deepEqual(gapTable([text]).rows,[['','Name','Age'],['Guest 1','[?]','[?]'],['Guest 2','[?]','[?]']]);
+  assert.equal(gapTable([text+'[?]']),null);
+  assert.deepEqual(gapTable(['A\tB','1\t[?]']).indices,[0,1]);
+  assert.deepEqual(gapTable(['intro','|A|B|','|---|---|','|1|[?]|']).indices,[1,3]);
+  const b={type:'gap_fill',text:'undivided[?][?]'};
+  assert.deepEqual(layoutWarnings(prepareLesson([b])),['1.1']);
+});
+test('book ZIP reads JSON only and produces repeatable IDs in natural order', async()=>{
+  const json=strToU8(JSON.stringify({title:'Lesson',pages:[{blocks:[{type:'text',text:'Read'}]}]}));
+  const zip=zipSync({'Book/02_Animals/10_Z.json':json,'Book/02_Animals/2_A.json':json,'Book/cover.png':new Uint8Array()});
+  const result=await readBookArchive(zip,'book.zip');
+  assert.deepEqual(result.map(r=>r.pos),[2,10]);
+  assert.equal(result[0].section,'Animals');
+  assert.deepEqual(await readBookArchive(zip,'book.zip',result),result);
+  await assert.rejects(readBookArchive(zipSync({'bad.json':strToU8('!')}),'x.zip'),/bad.json/);
 });

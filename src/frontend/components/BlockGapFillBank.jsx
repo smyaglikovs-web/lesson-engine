@@ -1,5 +1,6 @@
 import { areAnswersEquivalent, bankLabel } from '../utils/grading.js';
 import { lessonOrder } from '../utils/lessonOrder.js';
+import {Inline} from './LessonText.jsx';
 import React, { useState, useMemo } from 'react';
 import { Puzzle, CheckCircle2, RotateCcw, X } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
@@ -101,7 +102,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
           <Puzzle className="w-3 h-3" />
           <span>Word Bank</span>
         </span>
-        <h4 className="font-bold text-base sm:text-[17px] text-slate-900 leading-snug">{instruction}</h4>
+        <h4 className="font-bold text-base sm:text-[17px] text-slate-900 leading-snug"><Inline text={instruction}/></h4>
       </div>
 
       <div className="p-3.5 bg-slate-50 border border-slate-200/90 rounded-xl space-y-2">
@@ -141,7 +142,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
 
           return (
             <React.Fragment key={idx}>
-              <span>{seg}</span>
+              <span className="whitespace-pre-line"><Inline text={seg.replace(/\s*•\s*(?=\d+[.)]|Example:)/g,'\n').replace(/(\S+) (\/[^/\n]+\/)/g,'$1 *$2*')}/></span>
               {hasGap && (
                 <button
                   type="button"
@@ -154,7 +155,7 @@ export const BlockGapFillBank = ({ block = {}, value = {}, onChange }) => {
                     }
                   }}
                   onClick={() => placedWord && handleRemoveFromSlot(gapIdx)}
-                  className={`inline-flex items-center justify-center gap-1 min-w-24 px-3 py-0.5 mx-1 rounded-full text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                  className={`inline-flex max-w-full break-words items-center justify-center gap-1 min-w-24 px-3 py-0.5 mx-1 rounded-full text-xs sm:text-sm font-bold border transition cursor-pointer ${
                     submitted
                       ? isSlotCorrect
                         ? 'bg-emerald-50 border-emerald-500 text-emerald-900'

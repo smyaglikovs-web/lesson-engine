@@ -5,7 +5,7 @@ import {
   Menu, X, ChevronLeft, ChevronRight, Check, Radio, Flag,
   LogOut, PenTool, Star, Plus, Minus, Layers
 } from 'lucide-react';
-import { BlockRenderer } from './BlockRenderer.jsx';
+import { NumberedBlock } from './BlockRenderer.jsx';
 import { triggerConfetti, playVictorySound, playReactionSound } from '../utils/sounds.js';
 import { FloatingWhiteboard } from './FloatingWhiteboard.jsx';
 import { apiFetch } from '../utils/api.js';
@@ -928,7 +928,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, onExitRoom }) => {
                     activeSlide.blocks.map((b, idx) => {
                       const blockId = b.id || `s${safeSlideIdx}-b${idx}`;
                       return (
-                        <BlockRenderer
+                        <NumberedBlock pages={slides} index={safeSlideIdx} position={idx}
                           key={blockId}
                           block={{ ...b, id: blockId }}
                           value={roomAnswers[blockId]}

@@ -1,4 +1,4 @@
-import { needsReview } from '../../gradingMode.js';
+import { answerParts, needsReview } from '../../gradingMode.js';
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
@@ -67,7 +67,7 @@ export const SubmissionsModal = ({ lesson, onClose }) => {
       const answer = block.type === 'multiple_choice'
         ? block.options?.[val?.selected]
         : block.text.split('\n').filter(line => line.trim()).map((line, i) =>
-            line.split(/\[(.*?)\]/).map((part, j) => j % 2 ? '【' + (val?.userAnswers?.[i+'_'+j] || '…') + '】' : part).join('')
+            answerParts(line,block).map((part, j) => j % 2 ? '【' + ((val?.userAnswers ?? val?.selections)?.[i+'_'+j] || '…') + '】' : part).join('')
           ).join('\n');
       return <div key={idx} className="rounded-xl bg-slate-50 p-4 space-y-2 break-words">
         <p className="text-xs text-indigo-700 font-semibold">Проверяет преподаватель</p>

@@ -1,3 +1,4 @@
+import { prepareLesson } from '../../lessonInput.js';
 import { BookShelf } from './BookShelf.jsx';
 import { LessonPreview } from './LessonPreview.jsx';
 import React, { useState, useEffect, useRef } from 'react';
@@ -108,31 +109,19 @@ export const LibraryView = ({
     }
   };
 
-  const handleImportFile = (e) => {
+  const handleImportFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const imported = JSON.parse(event.target.result);
-        if (Array.isArray(imported)) throw Error('Для подборки откройте «Учебники» → «Загрузить подборку»');
-        await apiFetch('/api/lessons', {
-          method: 'POST',
-          body: JSON.stringify({
-            ...imported,
-            id: `lesson-${crypto.randomUUID().slice(0, 10)}`,
-            title: `${imported.title || 'Lesson'} (Import)`
-          })
-        });
-        toast.success('Урок импортирован в библиотеку!');
-        if (onReloadLessons) onReloadLessons();
-      } catch (err) {
-        toast.error(err.message || 'Неверный формат JSON');
-      } finally {
-        e.target.value = '';
-      }
-    };
-    reader.readAsText(file);
+    e.target.value = '';
+    try {
+      const raw = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+      if (Array.isArray(raw) && raw[0]?.pages) throw Error('Для подборки откройте «Учебники» → «Загрузить подборку»');
+      const lesson = prepareLesson(raw);
+      lesson.title ||= file.name.replace(/\.json$/i,'');
+      await onEditLesson(null,lesson);
+    } catch(err) {
+      toast.error(err instanceof SyntaxError ? 'Ошибка синтаксиса JSON' : err.message);
+    }
   };
 
   const handleCopyHomeworkLink = async (lessonId) => {
@@ -185,13 +174,7 @@ export const LibraryView = ({
             <button key={key} aria-pressed={scope === key} className="lib-tab"
               onClick={() => { setScope(key); setActiveFolder(''); }}>{label}</button>)}
         </div>
-        {scope === 'books' ? <BookShelf {...{isMaster,onOpenLesson,onReloadLessons}}
-          onAdded={row => {
-            setFilterLevel('');
-            setActiveFolder(row.book + ' / ' + row.section);
-            setSearchQuery('');
-            setScope(isMaster ? 'my' : 'all');
-          }}/> : <>
+        {scope === 'books' ? <BookShelf {...{isMaster,onOpenLesson,onReloadLessons,onEditLesson}}/> : <>
         <div className="flex flex-wrap gap-2 items-center">
           <label className="flex w-full sm:flex-1 min-w-[min(100%,16rem)] items-center gap-2 px-3 bg-white border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-indigo-400">
             <Search size={18} className="text-slate-500"/>

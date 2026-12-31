@@ -40,7 +40,7 @@ export async function submitHomework(env, payload) {
             lines.forEach((line, lineIdx) => {
               const parts = line.split(/\[(.*?)\]/);
               for (let i = 1; i < parts.length; i += 2) {
-                const targetWord = parts[i].trim();
+                const targetWord = parts[i].trim().replace(/\*$/, '');
                 if (!/^[-_.\s]+$/.test(targetWord)) {
                   blockMax++;
                   const key = `${lineIdx}_${i}`;
@@ -76,16 +76,15 @@ export async function submitHomework(env, payload) {
                 rawOptions.forEach(opt => {
                   if (opt.endsWith('*')) expected = opt.slice(0, -1).trim();
                 });
-                if (!expected && rawOptions.length > 0) expected = rawOptions[0].replace(/\*$/, '').trim();
                 if (areAnswersEquivalent(selections[key] || '', expected)) blockEarned++;
               }
             });
           } else if (b.type === 'matching') {
             const expectedPairs = Array.isArray(b.pairs) ? b.pairs : [];
             blockMax = expectedPairs.length;
-            const submittedPairs = studentAns?.matched || [];
+            const submittedPairs = Array.isArray(studentAns?.matched) ? studentAns.matched : [];
             expectedPairs.forEach(exp => {
-              if (submittedPairs.some(sub => areAnswersEquivalent(sub.left, exp.left) && areAnswersEquivalent(sub.right, exp.right))) {
+              if (submittedPairs.some(sub => areAnswersEquivalent(sub?.left, exp.left) && areAnswersEquivalent(sub?.right, exp.right))) {
                 blockEarned++;
               }
             });
@@ -101,12 +100,12 @@ export async function submitHomework(env, payload) {
                 sentencesList.forEach((targetSent, sIdx) => {
                   const sState = studentAns.sentenceAnswers[sIdx];
                   if (Array.isArray(sState?.selectedWordObjects)) {
-                    const userText = sState.selectedWordObjects.map(w => w.text).join(' ');
+                    const userText = sState.selectedWordObjects.map(w => w?.text).join(' ');
                     if (areAnswersEquivalent(userText, targetSent)) blockEarned++;
                   }
                 });
-              } else if (studentAns.selectedWordObjects) {
-                const userText = studentAns.selectedWordObjects.map(w => w.text).join(' ');
+              } else if (Array.isArray(studentAns.selectedWordObjects)) {
+                const userText = studentAns.selectedWordObjects.map(w => w?.text).join(' ');
                 if (areAnswersEquivalent(userText, sentencesList[0] || b.sentence || '')) {
                   blockEarned = 1;
                 }

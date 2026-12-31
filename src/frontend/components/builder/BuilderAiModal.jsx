@@ -1,377 +1,122 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Sparkles, X } from 'lucide-react';
+import { apiFetch } from '../../utils/api.js';
+import { BlockRenderer } from '../BlockRenderer.jsx';
 
-export const BuilderAiModal = ({
-  aiModalTarget,
-  availableSourceBlocks = [],
-  selectedSourceId,
-  setSelectedSourceId,
-  selectedTasks,
-  toggleTaskSelection,
-  matchingType,
-  setMatchingType,
-  flashcardType,
-  setFlashcardType,
-  modalLevel,
-  setModalLevel,
-  onExecute,
-  onClose,
-  aiGenerating
-}) => {
-  if (!aiModalTarget) return null;
-
-  const blockType = aiModalTarget.block?.type;
-  const isTextBlock = blockType === 'text';
-  const isGrammarBlock = blockType === 'grammar_card';
-  const isMatchingBlock = blockType === 'matching';
-  const isFlashcardBlock = blockType === 'flashcards';
-  const isHeavyAnchor = isTextBlock || isGrammarBlock || blockType === 'video' || blockType === 'audio' || blockType === 'link';
-
-  const taskCount = selectedTasks.length;
-
-  const handleFillSingleBlock = () => {
-    onExecute(['fill_this_block']);
-  };
-
-  return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-8 space-y-6 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
-        
-        {/* HEADER */}
-        <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">✨</span>
-            <h3 className="font-extrabold text-slate-900 text-lg">
-              AI Assistant for Block #{aiModalTarget.blockIdx + 1} ({blockType?.replace(/_/g, ' ') || 'block'})
-            </h3>
-          </div>
-          <button 
-            type="button" 
-            onClick={onClose} 
-            className="text-slate-400 hover:text-slate-600 font-bold text-lg p-1 cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* CEFR LEVEL SELECTOR (A1 to C2) */}
-        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-2">
-          <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider">
-            🎚️ Target CEFR Language Level:
-          </label>
-          <div className="flex gap-1.5 flex-wrap">
-            {['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].map(lvl => (
-              <button
-                key={lvl}
-                type="button"
-                onClick={() => setModalLevel(lvl)}
-                className={`flex-1 min-w-10 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
-                  modalLevel === lvl ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                {lvl}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* SOURCE BLOCK SELECTOR FOR LIGHTWEIGHT TASK BLOCKS */}
-        {!isHeavyAnchor && availableSourceBlocks.length > 0 && (
-          <div className="bg-indigo-50/80 p-4 rounded-2xl border border-indigo-200 space-y-2">
-            <label className="block text-xs font-extrabold text-indigo-900 uppercase tracking-wider">
-              📌 Select Source Anchor Context for AI Generation:
-            </label>
-            <select
-              value={selectedSourceId || ''}
-              onChange={(e) => setSelectedSourceId(e.target.value)}
-              className="w-full p-2.5 bg-white border border-indigo-300 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-2xs"
-            >
-              <option value="">-- Use Whole Lesson Context --</option>
-              {availableSourceBlocks.map((sb, i) => (
-                <option key={sb.id || i} value={sb.id}>
-                  {sb.type === 'grammar_card' ? `📘 Grammar: ${sb.title || 'Rule'}` : `📄 Text: ${sb.text?.substring(0, 35) || 'Passage'}...`}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* SPECIALIZED MATCHING PAIR OPTIONS */}
-        {isMatchingBlock && (
-          <div className="bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100 space-y-2">
-            <label className="block text-xs font-extrabold text-indigo-900 uppercase tracking-wider">
-              🔗 Select Pair Matching Style:
-            </label>
-            <div className="grid grid-cols-2 gap-2 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setMatchingType('russian')}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${matchingType === 'russian' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
-              >
-                🇷🇺 Word ➔ Russian
-              </button>
-              <button
-                type="button"
-                onClick={() => setMatchingType('synonym')}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${matchingType === 'synonym' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
-              >
-                🔤 Word ➔ Synonym
-              </button>
-              <button
-                type="button"
-                onClick={() => setMatchingType('antonym')}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${matchingType === 'antonym' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
-              >
-                ↔️ Word ➔ Antonym
-              </button>
-              <button
-                type="button"
-                onClick={() => setMatchingType('collocation')}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${matchingType === 'collocation' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
-              >
-                🔗 Collocation Split
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* SPECIALIZED FLASHCARD BACK OPTIONS */}
-        {isFlashcardBlock && (
-          <div className="bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100 space-y-2">
-            <label className="block text-xs font-extrabold text-indigo-900 uppercase tracking-wider">
-              🎴 Select Flashcard Back Style:
-            </label>
-            <div className="grid grid-cols-2 gap-2 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setFlashcardType('russian')}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${flashcardType === 'russian' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
-              >
-                🇷🇺 Russian Translation
-              </button>
-              <button
-                type="button"
-                onClick={() => setFlashcardType('definition')}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${flashcardType === 'definition' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
-              >
-                📖 English Definition
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 1-CLICK DIRECT BLOCK AUTO-FILL BUTTON */}
-        {!isHeavyAnchor && (
-          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-2xl border border-indigo-100 space-y-2">
-            <p className="text-xs font-bold text-indigo-900">🪄 Auto-populate THIS empty block from context?</p>
-            <button
-              type="button"
-              onClick={handleFillSingleBlock}
-              disabled={aiGenerating}
-              className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition cursor-pointer"
-            >
-              {aiGenerating ? '⌛ Filling block...' : `✨ Auto-Fill THIS ${blockType?.toUpperCase() || 'BLOCK'}`}
-            </button>
-          </div>
-        )}
-
-        {/* TEXT REFINEMENT TOOLS FOR TEXT BLOCKS */}
-        {isTextBlock && (
-          <div className="space-y-2 bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
-            <p className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">📜 Text Refinement Tools:</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => onExecute(['expand_text'])}
-                disabled={aiGenerating}
-                className="p-2.5 bg-white border border-slate-200 hover:border-indigo-400 rounded-xl text-xs font-bold text-slate-800 transition cursor-pointer text-left hover:bg-indigo-50/50"
-              >
-                📖 Expand Text (~400w)
-              </button>
-              <button
-                type="button"
-                onClick={() => onExecute(['shorten_text'])}
-                disabled={aiGenerating}
-                className="p-2.5 bg-white border border-slate-200 hover:border-indigo-400 rounded-xl text-xs font-bold text-slate-800 transition cursor-pointer text-left hover:bg-indigo-50/50"
-              >
-                ✂️ Shorten Text (~150w)
-              </button>
-              <button
-                type="button"
-                onClick={() => onExecute(['refine_level'])}
-                disabled={aiGenerating}
-                className="p-2.5 bg-indigo-50 border border-indigo-200 hover:border-indigo-500 rounded-xl text-xs font-bold text-indigo-900 transition cursor-pointer text-left hover:bg-indigo-100"
-              >
-                🎚️ Level [{modalLevel}]
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ALL 10 EXERCISE TASKS SELECTION CHECKLIST */}
-        {isHeavyAnchor && (
-          <div className="space-y-2.5">
-            <p className="text-xs text-slate-500 font-medium">Select 1 or more exercises to generate from this anchor content:</p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-semibold">
-              {isGrammarBlock ? (
-                <>
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('grammar_transform')} 
-                      onChange={() => toggleTaskSelection('grammar_transform')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>✏️ Sentence Transformations</span>
-                  </label>
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('grammar_quiz')} 
-                      onChange={() => toggleTaskSelection('grammar_quiz')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>❓ Multiple Choice Drill</span>
-                  </label>
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition sm:col-span-2">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('discussion')} 
-                      onChange={() => toggleTaskSelection('discussion')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>💬 Speaking Questions (Using Rule)</span>
-                  </label>
-                </>
-              ) : (
-                <>
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('listening')} 
-                      onChange={() => toggleTaskSelection('listening')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🎧 Comprehension Questions</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('true_false')} 
-                      onChange={() => toggleTaskSelection('true_false')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>❓ True / False Questions</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('flashcards')} 
-                      onChange={() => toggleTaskSelection('flashcards')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🎴 Vocabulary Flashcards</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('matching')} 
-                      onChange={() => toggleTaskSelection('matching')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🔗 Pair Matching</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('gap_fill')} 
-                      onChange={() => toggleTaskSelection('gap_fill')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>✏️ Gap-Fill (Input)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('gap_fill_bank')} 
-                      onChange={() => toggleTaskSelection('gap_fill_bank')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🧩 Drag & Drop Word Bank</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('sentence_reorder')} 
-                      onChange={() => toggleTaskSelection('sentence_reorder')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🔤 Sentence Unscramble</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('inline_select')} 
-                      onChange={() => toggleTaskSelection('inline_select')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🔽 Inline Dropdown Select</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('categorization')} 
-                      onChange={() => toggleTaskSelection('categorization')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>📦 Categorization Boxes</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer hover:bg-indigo-50/50 transition">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedTasks.includes('spinning_wheel')} 
-                      onChange={() => toggleTaskSelection('spinning_wheel')} 
-                      className="w-4 h-4 accent-indigo-600 rounded" 
-                    />
-                    <span>🎡 Speaking Roulette</span>
-                  </label>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ACTION BUTTONS */}
-        <div className="flex justify-end gap-3 pt-2">
-          <button 
-            type="button" 
-            onClick={onClose} 
-            className="px-5 py-2.5 border border-slate-200 rounded-2xl text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            Cancel
-          </button>
-          {isHeavyAnchor && (
-            <button
-              type="button"
-              onClick={() => onExecute(selectedTasks)}
-              disabled={taskCount === 0 || aiGenerating}
-              className="px-6 py-2.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-extrabold rounded-2xl text-xs shadow-md disabled:opacity-40 cursor-pointer transition"
-            >
-              {aiGenerating ? '⌛ Generating...' : `🚀 Insert (${taskCount} Tasks)`}
-            </button>
-          )}
-        </div>
-
-      </div>
-    </div>
-  );
+const tasks = {
+  listening:'Тест', true_false:'Верно / неверно', discussion:'Обсуждение',
+  flashcards:'Карточки', matching:'Пары', gap_fill:'Пропуски', gap_fill_bank:'Банк слов',
+  inline_select:'Выбор в тексте', sentence_reorder:'Порядок слов', categorization:'Сортировка',
+  spinning_wheel:'Колесо вопросов', generate_grammar_card:'Правило', grammar_quiz:'Тест по грамматике',
+  generate_text_passage:'Текст', table:'Таблица'
 };
+const media = ['audio','video','image','link'];
+function material(b) {
+  if (media.includes(b.type)) return [b.title,b.caption,b.description,b.transcript,
+    b.tracks?.map(t=>t.transcript || t.text).join('\n')].filter(Boolean).join('\n');
+  if (['heading','text'].includes(b.type)) return b.text;
+  const {id,...content}=b;
+  return JSON.stringify(content);
+}
+
+export function BuilderAiModal({ target, lesson, page, onClose, onApply }) {
+  const {block,blockIdx}=target;
+  const dialog=useRef(null);
+  const canEdit=!media.includes(block.type);
+  const [mode,setMode]=useState(canEdit ? 'revise' : 'add');
+  const [instruction,setInstruction]=useState('');
+  const [level,setLevel]=useState(lesson.level?.match(/[ABC][12]/)?.[0] || 'B1');
+  const [selected,setSelected]=useState(['listening']);
+  const [matchingType,setMatching]=useState('synonym');
+  const [flashcardType,setCards]=useState('russian');
+  const nearest=page.blocks.slice(0,blockIdx).reverse().find(b=>['audio','text','grammar_card','video'].includes(b.type) && material(b));
+  const [source,setSource]=useState(['text','grammar_card',...media].includes(block.type) ? block.id : nearest?.id || block.id);
+  const [busy,setBusy]=useState(false);
+  const [result,setResult]=useState(null);
+  const [answers,setAnswers]=useState({});
+  const [error,setError]=useState('');
+  const revise=mode==='revise';
+  const options=lesson.pages.flatMap(p=>p.blocks.filter(b=>b.type!=='teacher_notes' || b.id===block.id)
+    .map(b=>({id:b.id,title:p.title+' · '+String(b.title || b.question || b.text || b.instruction || b.prompt || b.type).slice(0,75),text:material(b)})));
+  const context=source===':page' ? page.blocks.filter(b=>b.type!=='teacher_notes').map(material).join('\n') :
+    source===':all' ? options.map(o=>o.text).join('\n') : options.find(o=>o.id===source)?.text;
+  useEffect(()=>{
+    const el=dialog.current;
+    el.showModal();
+    return ()=>el.close();
+  },[]);
+  async function generate(){
+    setBusy(true);
+    setError('');
+    try {
+      const data=await apiFetch('/api/ai/transform-block',{method:'POST',body:JSON.stringify({
+        actions:revise ? ['revise'] : selected, level, instruction, matchingType, flashcardType,
+        sourceBlock:revise ? block : {type:block.type,title:block.title},
+        sourceText:context?.slice(0,12000) || lesson.title
+      })});
+      if(!data.newBlocks?.length) throw Error('Нет заданий для просмотра');
+      setAnswers({});
+      setResult({...data,newBlocks:data.newBlocks.map((b,i)=>({...b,id:revise && !i ? block.id : crypto.randomUUID()}))});
+      dialog.current.scrollTop=0;
+    } catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  }
+  return <dialog ref={dialog} onCancel={onClose} aria-label="Редактор с ИИ"
+    className="backdrop:bg-slate-950/50 bg-white text-slate-900 rounded-2xl max-w-2xl w-[96vw] max-h-[92dvh] p-0">
+    <div className="flex items-center justify-between px-5 py-4 border-b">
+      <h2 className="font-bold flex items-center gap-2"><Sparkles size={18} className="text-indigo-600"/>
+        {result?'Проверьте результат':'Редактор с ИИ'} · Блок {blockIdx+1}</h2>
+      <button className="tool" aria-label="Закрыть без изменений" onClick={onClose}><X size={18}/></button>
+    </div>
+    {result ? <>
+      <div className="p-4 space-y-4 bg-slate-50">
+        <p className="text-sm text-slate-600">{result.model} · Пока ничего не изменено</p>
+        {result.newBlocks.map(b=><BlockRenderer key={b.id} block={b} isTeacher value={answers[b.id]}
+          onChange={value=>setAnswers(prev=>({...prev,[b.id]:value}))}/>)}
+      </div>
+      <div className="sticky bottom-0 flex justify-between p-4 gap-2 bg-white border-t">
+        <button className="tool" onClick={()=>setResult(null)}><ArrowLeft size={16}/>Изменить запрос</button>
+        <button className="lib-primary" onClick={()=>onApply(result.newBlocks,revise)}>{revise?'Заменить блок':'Добавить в урок'}</button>
+      </div>
+    </> : <fieldset disabled={busy} className="p-5 space-y-4 min-w-0 text-sm">
+      {canEdit && <div className="flex gap-2">
+        <button className="lib-tab" aria-pressed={revise} onClick={()=>setMode('revise')}>Изменить блок</button>
+        <button className="lib-tab" aria-pressed={!revise} onClick={()=>setMode('add')}>Добавить после</button>
+      </div>}
+      <div className="flex gap-2">
+        <label className="flex-1 min-w-0">Материал для ИИ
+          <select className="w-full rounded-xl border p-2.5 mt-1" value={source} onChange={e=>setSource(e.target.value)}>
+            <option value=":page">Текущая страница</option><option value=":all">Весь урок</option>
+            {options.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}
+          </select>
+        </label>
+        <label>Уровень<select className="block rounded-xl border p-2.5 mt-1" value={level} onChange={e=>setLevel(e.target.value)}>
+          {['A1','A2','B1','B2','C1','C2'].map(l=><option key={l}>{l}</option>)}
+        </select></label>
+      </div>
+      {context?.length>12000 && <p className="text-amber-800">В контекст войдут первые 12 000 символов. Можно выбрать отдельную страницу.</p>}
+      {!revise && <div className="space-y-3">
+        <p className="font-semibold">Что добавить</p>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {Object.entries(tasks).map(([k,label])=><button key={k} aria-pressed={selected.includes(k)}
+            className="tool border justify-start text-left px-3 py-2" onClick={()=>setSelected(old=>old.includes(k)?old.filter(x=>x!==k):[...old,k])}>{label}</button>)}
+        </div>
+        {selected.includes('matching') && <select className="lib-filter" value={matchingType} onChange={e=>setMatching(e.target.value)}>
+          <option value="synonym">Синонимы</option><option value="antonym">Антонимы</option><option value="collocation">Сочетания</option><option value="russian">Перевод</option>
+        </select>}
+        {selected.includes('flashcards') && <select className="lib-filter" value={flashcardType} onChange={e=>setCards(e.target.value)}>
+          <option value="russian">Перевод на русский</option><option value="definition">Определение на английском</option>
+        </select>}
+      </div>}
+      <label className="block font-semibold">Инструкция {revise?'':'(необязательно)'}
+        <textarea rows={3} maxLength={1200} className="w-full mt-1 border rounded-xl p-3 font-normal" value={instruction}
+          onChange={e=>setInstruction(e.target.value)} placeholder="Например, упрости лексику и добавь два примера для занятия один на один"/>
+      </label>
+      {revise && <div className="flex flex-wrap gap-2">{['Сделай проще','Расширь примерами','Сократи','Исправь ошибки и пробелы'].map(v=>
+        <button key={v} className="text-xs text-indigo-700 bg-indigo-50 rounded-lg px-2 py-1.5" onClick={()=>setInstruction(v)}>{v}</button>)}</div>}
+      {error && <p role="alert" className="text-rose-700">{error}</p>}
+      <button className="lib-primary w-full justify-center" disabled={busy || (revise ? !instruction.trim() : !selected.length)} onClick={generate}>
+        {busy?'Готовлю вариант…':'Показать результат'}</button>
+    </fieldset>}
+  </dialog>;
+}

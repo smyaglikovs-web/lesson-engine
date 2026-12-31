@@ -83,10 +83,10 @@ export const BlockFlashcards = ({ block = {} }) => {
         {cards.map((card, idx) => {
           const isFlipped = Boolean(flippedMap[idx]);
           const frontText = card.front || card.word || 'Word';
-          const backText = card.back || card.translation || 'Translation';
+          const backText = card.back || card.translation || '';
           const exampleText = card.example || card.sentence || '';
 
-          const targetText = isFlipped ? backText : frontText;
+          const targetText = isFlipped ? (backText || 'Обсудите значение с преподавателем') : frontText;
           const words = targetText.split(/\s+/);
           const hasLongWord = words.some(w => w.length > 13);
           const textLength = targetText.length;
@@ -106,7 +106,7 @@ export const BlockFlashcards = ({ block = {} }) => {
               aria-label={`Flashcard ${idx + 1}: ${isFlipped ? backText : frontText}`}
               onClick={() => handleCardToggle(idx)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
                   handleCardToggle(idx);
                 }

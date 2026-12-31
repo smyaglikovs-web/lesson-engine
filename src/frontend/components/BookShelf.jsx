@@ -1,5 +1,7 @@
+import {layoutWarnings} from '../../lessonLayout.js';
+import { prepareLesson } from '../../lessonInput.js';
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight, Play, CopyPlus, Upload } from 'lucide-react';
+import { ArrowLeft, ChevronRight, CopyPlus, Play, Pencil, Upload } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import { LessonPreview } from './LessonPreview.jsx';
@@ -7,7 +9,7 @@ import { LessonPreview } from './LessonPreview.jsx';
 const colors = ['#414894','#006960','#94432e','#35355d'];
 const fetchBooks = () => apiFetch('/api/books');
 
-export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onAdded }) {
+export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onEditLesson }) {
   const {toast, confirm} = useFeedback();
   const [rows,setRows] = useState(null);
   const [book,setBook] = useState('');
@@ -27,18 +29,41 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onAdded }) 
     if (!file) return;
     try {
       setBusy('Проверка файла…');
-      const items = JSON.parse(await file.text());
-      if (!Array.isArray(items) || !items.length || new Set(items.map(l => l.id)).size !== items.length)
-        throw Error('Нужен пакет уроков с уникальными идентификаторами');
-      if (!await confirm({title:'Загрузка учебников', message:'Добавить уроки в общую библиотеку преподавателей (' + items.length + ')?', confirmText:'Загрузить'})) return;
+      if (file.size>25*1024*1024) throw Error('Размер файла превышает 25 МБ');
+      const raw = /\.zip$/i.test(file.name)
+        ? await (await import('../../bookArchive.js')).readBookArchive(new Uint8Array(await file.arrayBuffer()),file.name,rows || [])
+        : JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+      const entries = Array.isArray(raw) ? raw : raw.lessons;
+      if (!Array.isArray(entries) || !entries.length) throw Error('Нужен массив уроков');
+      const corrections = !!entries[0]?.before;
+      const issues=[];
+      const items = entries.map((entry,i) => {
+        const row = corrections ? entry.after : entry;
+        try {
+          if (!row || !/^[a-z0-9-]{1,80}$/.test(row.id || '') || !row.book || !row.title ||
+              !row.section || !row.level || !Number.isInteger(row.unit) || !Number.isInteger(row.pos) ||
+              row.unit<1 || row.pos<1 || (corrections && entry.before?.id !== row.id)) throw Error('Проверьте раздел, номер, название и ID');
+          const lesson=prepareLesson(row);
+          const warnings=layoutWarnings(lesson);
+          if (warnings.length) issues.push(row.title+' ('+warnings.join(', ')+')');
+          return {...row,pages:lesson.pages,before:corrections ? entry.before : undefined};
+        } catch(e) { throw Error('Урок '+(i+1)+'. '+e.message); }
+      });
+      if (new Set(items.map(l => l.id)).size !== items.length) throw Error('Повторяются ID уроков');
+      if (!await confirm({title:corrections ? 'Исправления учебников' : 'Загрузка учебников',
+        message:(issues.length ? 'Проверьте разметку таблиц в уроках ('+issues.length+'). '+issues.slice(0,5).join(', ')+'. Исходный текст сохранится. ' : '') +
+          (corrections ? 'Обновить общие уроки ('+items.length+') только при совпадении с исходной версией? Личные копии не изменятся.' :
+          'Добавить уроки в общую библиотеку преподавателей (' + items.length + ')? Существующие уроки останутся без изменений.'), confirmText:'Загрузить'})) return;
+      let changed=0;
       for (let i=0; i<items.length; i+=10) {
-        setBusy('Загружено ' + i + ' из ' + items.length);
-        await apiFetch('/api/books/import', {method:'POST', body:JSON.stringify(items.slice(i,i+10))});
+        setBusy('Обработано ' + i + ' из ' + items.length);
+        const result=await apiFetch('/api/books/import', {method:'POST', body:JSON.stringify(items.slice(i,i+10))});
+        changed+=result.changed;
       }
       const updated = await fetchBooks();
       setRows(updated);
       setError('');
-      toast.success('Уроков в учебниках · ' + updated.length);
+      toast.success('Изменено уроков · '+changed+' из '+items.length);
     } catch (e) {
       setError(e.message + '. Можно повторить загрузку без дубликатов.');
     } finally { setBusy(''); }
@@ -50,10 +75,14 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onAdded }) 
       setBusy('Открываю урок…');
       const url = '/api/books/' + row.id;
       if (action === 'preview') return setPreview(await apiFetch(url));
+      if (action === 'fresh') {
+        const original = prepareLesson(await apiFetch(url));
+        return await onEditLesson(null,{...original,title:original.title+' · Копия'});
+      }
       const {id} = await apiFetch(url + '/copy', {method:'POST'});
       await onReloadLessons();
       if (action === 'launch') await onOpenLesson(id);
-      else onAdded(row);
+      else await onEditLesson({id});
     } catch(e) { toast.error(e.message); }
     finally { setBusy(''); }
   }
@@ -71,14 +100,14 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onAdded }) 
       <h2 className="font-bold text-lg">{book || (rows && 'Уроков в учебниках · ' + rows.length)}</h2>
       {busy && <span role="status" className="text-sm">{busy}</span>}
       {isMaster && !book && <label className="tool ml-auto focus-within:ring-2">
-        <Upload size={16}/>Загрузить подборку
-        <input type="file" className="sr-only" accept=".json" onChange={upload} disabled={!!busy}/>
+        <Upload size={16}/>Загрузить подборку<small>JSON / ZIP</small>
+        <input type="file" className="sr-only" accept=".json,.zip" onChange={upload} disabled={!!busy}/>
       </label>}
     </div>
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {!error && !rows && <p>Загрузка…</p>}
     {rows?.length === 0 && <p>Здесь появятся учебники после загрузки владельцем.</p>}
-    {book && <p className="text-sm text-slate-600">Название открывает просмотр. Для занятия используется ваша копия урока.</p>}
+    {book && <p className="text-sm text-slate-600">Нажмите название для просмотра. Карандаш открывает вашу копию. Кнопка «Новая копия» создаёт черновик из актуального учебника.</p>}
     <div className={book ? 'space-y-2' : 'grid sm:grid-cols-2 lg:grid-cols-4 gap-5'}>
       {[...groups].map(([key,items],i) => book ?
         <details key={key} className="bg-white rounded-xl border border-slate-200 group">
@@ -88,7 +117,8 @@ export function BookShelf({ isMaster, onOpenLesson, onReloadLessons, onAdded }) 
           </summary>
           {items.map(row => <div key={row.id} className="border-t flex gap-2 items-center p-3 sm:px-5">
             <button className="flex-1 text-left hover:text-indigo-700 text-sm sm:text-base" onClick={() => open(row,'preview')}>{row.pos}. {row.title}</button>
-            <button className="tool" disabled={!!busy} title="К личной копии" onClick={() => open(row,'copy')}><CopyPlus size={18}/></button>
+            <button className="tool" disabled={!!busy} title="Новая копия" aria-label={'Новая копия '+row.title} onClick={() => open(row,'fresh')}><CopyPlus size={17}/></button>
+            <button className="tool" disabled={!!busy} title="Редактировать личную копию" onClick={() => open(row,'copy')}><Pencil size={17}/></button>
             <button className="lib-primary" disabled={!!busy} aria-label={'Провести урок '+row.title} onClick={() => open(row,'launch')}><Play size={16}/><span className="hidden sm:inline">Провести</span></button>
           </div>)}
         </details> :

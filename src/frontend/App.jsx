@@ -309,9 +309,9 @@ export default function App() {
     }
   };
 
-  const handleEditLesson = async (lessonSummary) => {
+  const handleEditLesson = async (lessonSummary, imported) => {
     try {
-      const fullLessonData = await apiFetch(`/api/lessons/${lessonSummary.id}`);
+      const fullLessonData = imported || await apiFetch(`/api/lessons/${lessonSummary.id}`);
       setEditingLesson(fullLessonData);
       setView('create');
     } catch {

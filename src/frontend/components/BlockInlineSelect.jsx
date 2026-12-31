@@ -1,3 +1,5 @@
+import { needsReview } from '../../gradingMode.js';
+import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useMemo } from 'react';
 import { ListChecks, CheckCircle2, RotateCcw } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
@@ -6,7 +8,8 @@ import { areAnswersEquivalent } from '../utils/grading.js';
 export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
   const rawText = block.text || '';
   const lines = useMemo(() => rawText.split('\n').filter(line => line.trim().length > 0), [rawText]);
-  const submitted = Boolean(value?.submitted);
+  const manual = needsReview(block);
+  const submitted = !manual && Boolean(value?.submitted);
   const selections = value?.selections || {};
 
   const parsedLines = useMemo(() => {
@@ -30,19 +33,19 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
             return opt;
           });
 
-          if (!correctOption && cleanOptions.length > 0) correctOption = cleanOptions[0];
+
 
           segments.push({
             type: 'select',
             gapKey: `${lineIdx}_${i}`,
-            options: cleanOptions,
+            options: correctOption ? lessonOrder(cleanOptions,block.id+'-'+lineIdx+'-'+i) : cleanOptions,
             correct: correctOption
           });
         }
       }
       return segments;
     });
-  }, [lines]);
+  }, [lines,block.id]);
 
   let totalGaps = 0;
   let correctCount = 0;
@@ -105,7 +108,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
 
               return (
                 <span key={seg.gapKey} className="inline-flex items-center gap-1.5 mx-1 flex-wrap">
-                  <select
+                  <select aria-label={"Choice " + seg.gapKey}
                     disabled={submitted}
                     value={selectedVal}
                     onChange={e => handleSelectChange(seg.gapKey, e.target.value)}
@@ -129,7 +132,7 @@ export const BlockInlineSelect = ({ block = {}, value = {}, onChange }) => {
         ))}
       </div>
 
-      {!submitted ? (
+      {manual ? <p className="text-sm text-slate-500">Your teacher will review your answers.</p> : !submitted ? (
         <div className="flex gap-2 pt-1">
           <button
             type="button"

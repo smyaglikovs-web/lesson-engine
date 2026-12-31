@@ -1,4 +1,4 @@
-import { Heading, AlignLeft, BookOpen, Image, Headphones, Video, Link, StickyNote, Layers, CheckCheck, ListChecks, GitMerge, ListFilter, PenLine, Puzzle, WholeWord, Boxes, Disc, MessageSquare } from 'lucide-react';
+import { Table2, Heading, AlignLeft, BookOpen, Image, Headphones, Video, Link, StickyNote, Layers, CheckCheck, ListChecks, GitMerge, ListFilter, PenLine, Puzzle, WholeWord, Boxes, Disc, MessageSquare } from 'lucide-react';
 import React from 'react';
 
 export const BuilderPalette = ({ onAddBlock }) => {
@@ -27,6 +27,7 @@ export const BuilderPalette = ({ onAddBlock }) => {
     {group('Материалы', [
       ['heading', Heading, 'Заголовок'],
       ['text', AlignLeft, 'Текст'],
+      ['table', Table2, 'Таблица'],
       ['grammar_card', BookOpen, 'Грамматика'],
       ['image', Image, 'Картинка'],
       ['audio', Headphones, 'Аудио'],

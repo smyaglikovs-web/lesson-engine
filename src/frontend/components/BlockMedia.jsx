@@ -1,3 +1,4 @@
+import {Inline,LessonText} from './LessonText.jsx';
 import React, { useState, useRef, useEffect } from 'react';
 import { getYouTubeEmbedUrl } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
@@ -20,17 +21,6 @@ export const BlockText = ({ block }) => {
   const { toast } = useFeedback();
   const containerRef = useRef(null);
   const [lookup, setLookup] = useState(null); // { word, top, left, loading, translation, partOfSpeech, definition, example, saved }
-
-  const formatText = (text) => {
-    if (!text) return { __html: '' };
-    let html = text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong class="font-extrabold text-slate-900">$1</strong>');
-    html = html.replace(/\*(.*?)\*/g, '<em class="italic">$1</em>');
-    return { __html: html };
-  };
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -125,12 +115,11 @@ export const BlockText = ({ block }) => {
 
   return (
     <div ref={containerRef} className="relative group">
-      <p
+      <div
         onMouseUp={handleTextSelection}
         onDoubleClick={handleTextSelection}
         className="text-slate-700 text-base sm:text-[17px] leading-[1.75] mb-4 font-sans font-medium whitespace-pre-line selection:bg-indigo-100 selection:text-indigo-900"
-        dangerouslySetInnerHTML={formatText(block.text)}
-      />
+        ><LessonText block={block}/></div>
 
       {lookup && (
         <div
@@ -473,24 +462,16 @@ export const BlockAudio = ({ block = {}, onEditMedia }) => {
 };
 
 export const BlockGrammarCard = ({ block }) => (
-  <div className="bg-gradient-to-r from-indigo-50/90 to-blue-50/90 border border-indigo-100 p-6 rounded-2xl shadow-xs mb-6 space-y-3 w-full min-w-0">
-    <div className="flex items-center gap-2">
-      <span className="px-2.5 py-0.5 bg-indigo-600 text-white text-[10px] font-extrabold rounded-full uppercase tracking-wider">Правило</span>
-      <h3 className="text-xl font-bold text-slate-900">{block.title}</h3>
+  <section className="bg-emerald-50/80 border border-emerald-200 p-5 sm:p-6 rounded-2xl space-y-4 w-full min-w-0 break-words">
+    <div>
+      <p className="text-xs font-semibold text-teal-700 mb-1">Grammar Bank</p>
+      <h3 className="text-xl font-bold tracking-tight text-slate-900">{block.title}</h3>
     </div>
-    {block.formula && (
-      <div className="my-2 p-3 bg-white border border-indigo-200 rounded-xl font-mono text-indigo-950 font-bold text-center text-sm shadow-2xs">
-        {block.formula}
-      </div>
-    )}
-    {block.explanation && <p className="text-slate-700 text-sm leading-relaxed">{block.explanation}</p>}
-    {block.examples?.length > 0 && (
-      <div className="space-y-1 pt-1">
-        <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Примеры:</p>
-        {block.examples.map((ex, idx) => (
-          <p key={idx} className="text-sm font-medium text-slate-800 italic">&bull; "{ex}"</p>
-        ))}
-      </div>
-    )}
-  </div>
+    {block.formula && <p className="p-3 bg-white/70 rounded-xl text-teal-950 font-semibold whitespace-pre-line"><Inline text={block.formula}/></p>}
+    {block.explanation && <p className="text-slate-700 leading-relaxed whitespace-pre-line"><Inline text={block.explanation}/></p>}
+    {Array.isArray(block.examples) && <ul className="divide-y divide-slate-100">
+      {block.examples.flatMap(ex=>String(ex).split(/\s*•\s*/)).filter(Boolean).map((ex,idx)=>
+        <li key={idx} className="py-2 leading-relaxed text-slate-800 whitespace-pre-line"><Inline text={ex}/></li>)}
+    </ul>}
+  </section>
 );

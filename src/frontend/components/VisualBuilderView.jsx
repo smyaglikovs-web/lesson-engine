@@ -6,7 +6,6 @@ import { BuilderPalette } from './builder/BuilderPalette.jsx';
 import { EditableBlockCard } from './builder/EditableBlockCard.jsx';
 import { BuilderAiModal } from './builder/BuilderAiModal.jsx';
 import { normalizeBlockType } from './BlockRenderer.jsx';
-import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 
 const DEFAULT_LESSON = {
@@ -28,18 +27,14 @@ const DEFAULT_LESSON = {
 
 export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson, onCancel }) => {
   const { toast, confirm } = useFeedback();
+  const [toolsOpen,setToolsOpen] = useState(false);
   const [preview, setPreview] = useState(false);
   const [collapsed, setCollapsed] = useState({});
   const [lesson, setLesson] = useState(initialLesson || DEFAULT_LESSON);
   const [activePageIndex, setActivePageIndex] = useState(0);
 
   const [aiModalTarget, setAiModalTarget] = useState(null);
-  const [selectedSourceId, setSelectedSourceId] = useState('');
-  const [selectedTasks, setSelectedTasks] = useState(['listening']);
-  const [matchingType, setMatchingType] = useState('synonym');
-  const [flashcardType, setFlashcardType] = useState('russian');
-  const [modalLevel, setModalLevel] = useState('B1');
-  const [aiGenerating, setAiGenerating] = useState(false);
+  const [undoAi,setUndoAi] = useState(null);
 
   const [draggableCardIdx, setDraggableCardIdx] = useState(null);
   const [draggedBlockIdx, setDraggedBlockIdx] = useState(null);
@@ -72,7 +67,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         }
       }
       setLesson(normalized);
-      setModalLevel(normalized.level || 'B1');
+      setUndoAi(null);
       setActivePageIndex(0);
     }
   }, [initialLesson]);
@@ -167,7 +162,11 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     const type = normalizeBlockType(rawType);
     const newBlock = { id: `b-${crypto.randomUUID().slice(0, 8)}`, type };
 
-    if (rawType === 'true_false') {
+    if (rawType === 'table') {
+      newBlock.type = 'gap_fill';
+      newBlock.instruction = 'Complete the table.';
+      newBlock.text = '| Item | Notes | Year |\n| 1 | [?] | [?] |\n| 2 | [?] | [?] |';
+    } else if (rawType === 'true_false') {
       newBlock.type = 'multiple_choice';
       newBlock.question = 'Утверждение по материалу (True / False):';
       newBlock.options = ['True', 'False'];
@@ -360,95 +359,20 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
     }));
   };
 
-  const handleOpenAiModal = (block, blockIdx) => {
-    const normType = normalizeBlockType(block.type);
-    setAiModalTarget({ block: { ...block, type: normType }, blockIdx });
-
-    const isAnchor = normType === 'text' || normType === 'grammar_card' || normType === 'video' || normType === 'audio' || normType === 'link';
-    if (isAnchor) {
-      setSelectedSourceId(block.id);
-    } else {
-      const nearestSource = availableSourceBlocks[0];
-      setSelectedSourceId(nearestSource ? nearestSource.id : '');
-    }
-
-    const isTrueFalseBlock = normType === 'multiple_choice' && Array.isArray(block.options) &&
-      block.options.length === 2 && block.options.includes('True') && block.options.includes('False');
-
-    if (isTrueFalseBlock) setSelectedTasks(['true_false']);
-    else if (normType === 'grammar_card') setSelectedTasks(['grammar_quiz']);
-    else if (normType === 'matching') setSelectedTasks(['matching']);
-    else if (normType === 'flashcards') setSelectedTasks(['flashcards']);
-    else if (normType === 'categorization') setSelectedTasks(['categorization']);
-    else if (normType === 'spinning_wheel') setSelectedTasks(['spinning_wheel']);
-    else if (normType === 'sentence_reorder') setSelectedTasks(['sentence_reorder']);
-    else if (normType === 'inline_select') setSelectedTasks(['inline_select']);
-    else setSelectedTasks(['listening']);
-  };
-
-  const toggleTaskSelection = (taskKey) => {
-    setSelectedTasks(prev => prev.includes(taskKey) ? prev.filter(t => t !== taskKey) : [...prev, taskKey]);
-  };
-
-  const handleExecuteBlockAi = async (explicitActions) => {
-    if (!aiModalTarget) return;
-    const actionsToRun = Array.isArray(explicitActions) && explicitActions.length > 0 ? explicitActions : selectedTasks;
-
-    if (actionsToRun.length === 0) {
-      toast.info('Выберите хотя бы одно задание');
+  function applyAi(blocks, replace) {
+    const index = activePage.blocks.findIndex(b => b.id === aiModalTarget.block.id);
+    if (index < 0 || activePage.blocks[index] !== aiModalTarget.block) {
+      toast.error('Исходное задание изменилось. Откройте редактор повторно.');
       return;
     }
-    setAiGenerating(true);
-
-    try {
-      const data = await apiFetch('/api/ai/transform-block', {
-        method: 'POST',
-        body: JSON.stringify({
-          actions: actionsToRun,
-          sourceBlock: aiModalTarget.block,
-          sourceText: extractLessonContext(selectedSourceId || aiModalTarget.block.id),
-          matchingType,
-          flashcardType,
-          level: modalLevel || lesson.level || 'B1'
-        })
-      });
-
-      if (data.success && Array.isArray(data.newBlocks)) {
-        const blocksWithIds = data.newBlocks.map(b => ({ ...b, id: `ai-${crypto.randomUUID().slice(0, 8)}` }));
-        const isSingleFill = actionsToRun.includes('fill_this_block') || actionsToRun.includes('expand_text') || actionsToRun.includes('shorten_text') || actionsToRun.includes('refine_level');
-
-        updateLessonState(prev => ({
-          ...prev,
-          pages: (prev.pages || []).map((p, pIdx) => {
-            if (pIdx !== activePageIndex) return p;
-            const currentBlocks = [...(p.blocks || [])];
-            if (isSingleFill && blocksWithIds.length > 0) {
-              currentBlocks[aiModalTarget.blockIdx] = {
-                ...blocksWithIds[0],
-                id: aiModalTarget.block.id,
-                type: blocksWithIds[0].type || aiModalTarget.block.type
-              };
-              if (blocksWithIds.length > 1) {
-                currentBlocks.splice(aiModalTarget.blockIdx + 1, 0, ...blocksWithIds.slice(1));
-              }
-            } else {
-              currentBlocks.splice(aiModalTarget.blockIdx + 1, 0, ...blocksWithIds);
-            }
-            return { ...p, blocks: currentBlocks };
-          })
-        }));
-
-        toast.success(`Добавлено блоков: ${blocksWithIds.length}`);
-        setAiModalTarget(null);
-      } else {
-        toast.error(data.error || 'Не удалось сгенерировать блоки');
-      }
-    } catch (err) {
-      toast.error(err.message || 'Ошибка соединения с AI сервисом');
-    } finally {
-      setAiGenerating(false);
-    }
-  };
+    const next = [...activePage.blocks];
+    next.splice(replace ? index : index+1, replace ? 1 : 0, ...blocks);
+    const after = {...lesson,pages:lesson.pages.map((p,i)=>i===activePageIndex ? {...p,blocks:next} : p)};
+    setUndoAi({before:lesson,after});
+    insertedBlock.current = blocks[0].id;
+    setLesson(after);
+    setAiModalTarget(null);
+  }
 
   const renderQuickInsertMenu = (insertIdx) => (
     <div className="relative z-20 bg-white border-2 border-indigo-500 shadow-xl rounded-2xl p-2 flex flex-wrap gap-1.5 items-center justify-center max-w-xl animate-fade-in my-1">
@@ -488,11 +412,12 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
               onChange={e => {
                 const newLvl = e.target.value;
                 updateLessonState(prev => ({ ...prev, level: newLvl }));
-                setModalLevel(newLvl);
+
               }}
               className="px-2.5 py-2 bg-slate-50 border border-slate-200 hover:border-indigo-400 rounded-xl text-xs font-extrabold text-indigo-700 outline-none transition cursor-pointer"
               title="Уровень CEFR"
             >
+              {lesson.level?.includes('–') && <option>{lesson.level}</option>}
               <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option>
             </select>
 
@@ -534,6 +459,7 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         </div>
       </div>
 
+      {undoAi?.after === lesson && <button className="lib-tab" onClick={()=>{setLesson(undoAi.before);setUndoAi(null);}}>Отменить правку ИИ</button>}
       {preview && <LessonPreview lesson={lesson} onClose={() => setPreview(false)} />}
       <BuilderPagesBar
         pages={lesson.pages || []}
@@ -546,7 +472,14 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6">
-        <BuilderPalette onAddBlock={handleAddBlock} />
+        <aside>
+          <button type="button" className="lg:hidden w-full p-3 rounded-xl bg-indigo-50 text-indigo-700 font-semibold mb-2" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(!toolsOpen)}>
+            {toolsOpen ? 'Свернуть инструменты' : '+ Добавить блок'}
+          </button>
+          <div className={toolsOpen ? '' : 'hidden lg:block'}>
+            <BuilderPalette onAddBlock={type=>{handleAddBlock(type); setToolsOpen(false);}} />
+          </div>
+        </aside>
 
         <div className="lg:col-span-3 space-y-2 min-w-0">
           {(activePage.blocks || []).length === 0 ? (
@@ -643,10 +576,10 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleOpenAiModal(block, idx)}
-                          className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white font-extrabold rounded-xl shadow-xs transition text-xs flex items-center gap-1.5 cursor-pointer"
+                          onClick={() => setAiModalTarget({block,blockIdx:idx})}
+                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-xl shadow-xs transition text-xs flex items-center gap-1.5 cursor-pointer"
                         >
-                          <span>Создать с ИИ</span>
+                          <span>Редактор с ИИ</span>
                         </button>
                         <button type="button" onClick={() => handleMoveBlock(idx, -1)} disabled={idx === 0} className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer">▲</button>
                         <button type="button" onClick={() => handleMoveBlock(idx, 1)} disabled={idx === (activePage.blocks?.length || 1) - 1} className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer">▼</button>
@@ -704,23 +637,8 @@ export const VisualBuilderView = ({ initialLesson, onSaveLesson, onChangeLesson,
         </div>
       </div>
 
-      <BuilderAiModal
-        aiModalTarget={aiModalTarget}
-        availableSourceBlocks={availableSourceBlocks}
-        selectedSourceId={selectedSourceId}
-        setSelectedSourceId={setSelectedSourceId}
-        selectedTasks={selectedTasks}
-        toggleTaskSelection={toggleTaskSelection}
-        matchingType={matchingType}
-        setMatchingType={setMatchingType}
-        flashcardType={flashcardType}
-        setFlashcardType={setFlashcardType}
-        modalLevel={modalLevel}
-        setModalLevel={setModalLevel}
-        onExecute={handleExecuteBlockAi}
-        onClose={() => setAiModalTarget(null)}
-        aiGenerating={aiGenerating}
-      />
+      {aiModalTarget && <BuilderAiModal target={aiModalTarget} page={activePage} lesson={lesson}
+        onApply={applyAi} onClose={()=>setAiModalTarget(null)}/>}
     </div>
   );
 };

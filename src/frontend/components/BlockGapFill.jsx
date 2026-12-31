@@ -1,4 +1,6 @@
-import { needsReview } from '../../gradingMode.js';
+import {gapTable} from '../../lessonLayout.js';
+import {Inline,LessonTable} from './LessonText.jsx';
+import { answerParts, needsReview } from '../../gradingMode.js';
 import React from 'react';
 import { PenLine, CheckCircle2, RotateCcw } from 'lucide-react';
 import { areAnswersEquivalent } from '../utils/grading.js';
@@ -17,21 +19,7 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
   }
 
   const handleSubmit = () => {
-    let total = 0;
-    let correct = 0;
-
-    lines.forEach((line, lineIdx) => {
-      const parts = line.split(/\[(.*?)\]/);
-      for (let i = 1; i < parts.length; i += 2) {
-        total++;
-        const key = `${lineIdx}_${i}`;
-        if (areAnswersEquivalent(localAnswers[key] || '', parts[i])) {
-          correct++;
-        }
-      }
-    });
-
-    if (total > 0 && correct === total) playCorrectSound();
+    if (isAllCorrect) playCorrectSound();
     else playWrongSound();
 
     if (onChange) {
@@ -49,15 +37,55 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
   let correctGaps = 0;
 
   lines.forEach((line, lineIdx) => {
-    const parts = line.split(/\[(.*?)\]/);
+    const parts = answerParts(line,block);
     for (let i = 1; i < parts.length; i += 2) {
       totalGaps++;
       const key = `${lineIdx}_${i}`;
-      if (areAnswersEquivalent(localAnswers[key] || '', parts[i])) {
+      if (areAnswersEquivalent(localAnswers[key] || '', parts[i].replace(/\*$/, ''))) {
         correctGaps++;
       }
     }
   });
+
+  const table = gapTable(lines);
+  const rows = table?.rows;
+
+  function renderLine(line,lineIdx,offset=0,label='') {
+    return answerParts(line,block).map((segment,segIdx)=>{
+      if (segIdx % 2 === 1) {
+        const key = `${lineIdx}_${offset+segIdx}`;
+        const expectedAns = segment.replace(/\*$/, '').trim();
+        const studentAns = localAnswers[key] || '';
+        const lineIsCorrect = areAnswersEquivalent(studentAns, expectedAns);
+
+        return (
+          <span key={key} className="inline-flex max-w-full items-center gap-1.5 mx-0.5 flex-wrap">
+            <input
+              type="text"
+              value={studentAns}
+              size={label ? 12 : Math.min(32, Math.max(8,studentAns.length+1))}
+              disabled={submitted}
+              onChange={e => handleLocalChange(key, e.target.value)}
+              aria-label={label || "Blank " + key} placeholder="…"
+              className={`border-b-2 outline-none px-3 py-1 font-bold text-center transition max-w-full min-w-24 text-xs sm:text-sm rounded-t-lg ${
+                submitted
+                  ? lineIsCorrect
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                    : 'border-rose-500 bg-rose-50 text-rose-900'
+                  : 'border-indigo-400 bg-indigo-50/40 focus:bg-white focus:border-indigo-600 text-slate-900'
+              }`}
+            />
+            {submitted && !lineIsCorrect && (
+              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 font-bold text-xs rounded-md border border-emerald-200">
+                ✓ {expectedAns}
+              </span>
+            )}
+          </span>
+        );
+      }
+      return <span key={segIdx}><Inline text={segment.replace(/<br\s*\/?>/gi,'\n')}/></span>;
+    });
+  }
 
   const isAllCorrect = totalGaps > 0 && correctGaps === totalGaps;
 
@@ -66,58 +94,24 @@ export const BlockGapFill = ({ block = {}, value = {}, onChange }) => {
       <div className="space-y-1.5">
         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[11px] uppercase tracking-wider">
           <PenLine className="w-3 h-3" />
-          <span>Gap Fill</span>
+          <span>{rows ? 'Table' : 'Gap Fill'}</span>
         </span>
         <h5 className="font-bold text-base text-slate-900 leading-snug break-words">
-          {block.instruction || 'Type the missing words in the blanks:'}
+          <Inline text={block.instruction || 'Complete the blanks.'}/>
         </h5>
       </div>
 
       <div className="space-y-3 font-medium text-slate-800 text-sm sm:text-[15px] leading-relaxed">
-        {lines.map((line, lineIdx) => {
-          const parts = line.split(/\[(.*?)\]/);
-          if (parts.length < 3) {
-            return <p key={lineIdx} className="text-slate-700 leading-relaxed">{line}</p>;
-          }
-
-          return (
-            <div key={lineIdx} className="flex flex-wrap items-center gap-1.5 py-1 leading-loose">
-              {parts.map((segment, segIdx) => {
-                if (segIdx % 2 === 1) {
-                  const key = `${lineIdx}_${segIdx}`;
-                  const expectedAns = segment.replace(/\*$/, '').trim();
-                  const studentAns = localAnswers[key] || '';
-                  const lineIsCorrect = areAnswersEquivalent(studentAns, expectedAns);
-
-                  return (
-                    <span key={key} className="inline-flex items-center gap-1.5 mx-0.5 flex-wrap">
-                      <input
-                        type="text"
-                        value={studentAns}
-                        disabled={submitted}
-                        onChange={e => handleLocalChange(key, e.target.value)}
-                        aria-label={"Blank " + key} placeholder="type..."
-                        className={`border-b-2 outline-none px-3 py-1 font-bold text-center transition max-w-full min-w-24 text-xs sm:text-sm rounded-t-lg ${
-                          submitted
-                            ? lineIsCorrect
-                              ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
-                              : 'border-rose-500 bg-rose-50 text-rose-900'
-                            : 'border-indigo-400 bg-indigo-50/40 focus:bg-white focus:border-indigo-600 text-slate-900'
-                        }`}
-                      />
-                      {submitted && !lineIsCorrect && (
-                        <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 font-bold text-xs rounded-md border border-emerald-200">
-                          ✓ {expectedAns}
-                        </span>
-                      )}
-                    </span>
-                  );
-                }
-                return <span key={segIdx}>{segment}</span>;
-              })}
-            </div>
-          );
-        })}
+        {lines.slice(0,table?.start ?? 0).map((line,i)=><div key={i}>{renderLine(line,i)}</div>)}
+        {table?.intro && <Inline text={table.intro}/>}
+        {rows && <LessonTable rows={rows} renderCell={(cell,r,c)=>{
+          const offset = rows[r].slice(0,c).reduce((n,x)=>n+answerParts(x,block).length-1,0);
+          const previous = table.flat && r ? (r-1)*(rows[0].length-1)*2 : 0;
+          return renderLine(cell, table.flat ? table.start : table.indices[r], previous+offset,
+            rows[r][0]+' · '+rows[0][c]);
+        }}/>}
+        {lines.map((line,i)=> i<table?.end ? null :
+          <div className="leading-loose break-words" key={i}>{renderLine(line,i)}</div>)}
       </div>
 
       {manual ? <p className="text-sm text-slate-500">Your teacher will review your answers.</p> : !submitted ? (

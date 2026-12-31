@@ -1,3 +1,4 @@
+import {hasWrittenBlanks} from '../../gradingMode.js';
 import React from 'react';
 import { 
   BlockHeading, 
@@ -20,26 +21,21 @@ import { BlockTeacherNotes } from './BlockTeacherNotes.jsx';
 import { BlockSpinningWheel } from './BlockSpinningWheel.jsx';
 import { BlockLink } from './BlockLink.jsx';
 
-export const normalizeBlockType = (rawType = '') => {
-  let t = String(rawType || 'text').toLowerCase().trim();
-  
-  if (t === 'header' || t === 'title' || t === 'h1' || t === 'h2' || t === 'h3') return 'heading';
-  if (t === 'paragraph' || t === 'reading' || t === 'article' || t === 'content' || t === 'story' || t === 'reading_comprehension' || t === 'reading comprehension') return 'text';
-  if (t === 'quiz' || t === 'question' || t === 'true_false' || t === 'mc' || t === 'multiple-choice' || t === 'error-analysis' || t === 'error_analysis') return 'multiple_choice';
-  if (t === 'vocab' || t === 'words' || t === 'flashcard' || t === 'cards' || t === 'vocabulary_building' || t === 'vocabulary building') return 'flashcards';
-  if (t === 'prompt' || t === 'speaking' || t === 'discussion' || t === 'question_input' || t === 'writing') return 'open_input';
-  if (t === 'rule' || t === 'grammar' || t === 'grammar-card' || t === 'grammarcard' || t === 'grammar_focus' || t === 'grammar focus') return 'grammar_card';
-  if (t === 'gapfill' || t === 'gap-fill' || t === 'fill_gap' || t === 'fill-in-the-blank' || t === 'fill_in_the_blank') return 'gap_fill';
-  if (t === 'gapfill_bank' || t === 'gap-fill-bank' || t === 'word_bank' || t === 'wordbank' || t === 'drag-and-drop' || t === 'drag_and_drop') return 'gap_fill_bank';
-  if (t === 'reorder' || t === 'reorder_sentence' || t === 'sentence-reorder' || t === 'unscramble' || t === 'sentence-construction' || t === 'sentence_construction') return 'sentence_reorder';
-  if (t === 'categories' || t === 'bucket' || t === 'sorting' || t === 'category') return 'categorization';
-  if (t === 'inline' || t === 'inline_select' || t === 'dropdown_select' || t === 'select_gap' || t === 'drop_down' || t === 'inline-select') return 'inline_select';
-  if (t === 'teacher_notes' || t === 'teacher-notes' || t === 'notes') return 'teacher_notes';
-  if (t === 'spinning_wheel' || t === 'wheel' || t === 'roulette' || t === 'speaking_wheel' || t === 'spinning-wheel') return 'spinning_wheel';
-  if (t === 'url' || t === 'link' || t === 'website' || t === 'web_link' || t === 'embed') return 'link';
+import { normalizeBlockType } from '../../lessonInput.js';
+export { normalizeBlockType } from '../../lessonInput.js';
 
-  return t;
-};
+const tasks = new Set(['multiple_choice','gap_fill','gap_fill_bank','inline_select','matching','sentence_reorder','categorization','open_input','spinning_wheel']);
+export function NumberedBlock({pages,index,position,...props}) {
+  const page=pages[index];
+  const isTask=b=>tasks.has(normalizeBlockType(b.type)) || hasWrittenBlanks(b);
+  const number=page.blocks.slice(0,position+1).filter(isTask).length;
+  const intro=pages[0]?.blocks?.some(b=>b.type==='text' && b.text?.includes('Lesson Sections:'));
+  if (!isTask(props.block)) return <BlockRenderer {...props}/>;
+  return <div className="min-w-0">
+    <div className="mb-1 text-xs font-bold tracking-wide text-teal-700">{index+(intro && index ? 0 : 1)}.{number}</div>
+    <BlockRenderer {...props}/>
+  </div>;
+}
 
 export const BlockRenderer = ({ block, value, onChange, isTeacher, onEditMedia }) => {
   if (!block || typeof block !== 'object') return null;
@@ -51,6 +47,7 @@ export const BlockRenderer = ({ block, value, onChange, isTeacher, onEditMedia }
     case 'heading': 
       return <BlockHeading block={normalizedBlock} />;
     case 'text': 
+      if (hasWrittenBlanks(normalizedBlock)) return <BlockGapFill block={normalizedBlock} value={value} onChange={onChange}/>;
       return <BlockText block={normalizedBlock} />;
     case 'image': 
       return <BlockImage block={normalizedBlock} onEditMedia={onEditMedia} />;

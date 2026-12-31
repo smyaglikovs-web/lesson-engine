@@ -54,31 +54,14 @@ function playWheelTick() {
 
 export const BlockSpinningWheel = ({ block = {}, value = {}, onChange }) => {
   const canvasRef = useRef(null);
-  const [items, setItems] = useState(() => {
-    if (Array.isArray(block.items) && block.items.length > 0) {
-      return block.items;
-    }
-    return [
-      'How would you apply this in real life?',
-      'Have you ever had a memorable experience like this?',
-      'What was the most surprising concept?',
-      'If you were in their shoes, what would you do?',
-      'Summarize the core idea in two sentences.',
-      'What advice would you give regarding this?'
-    ];
-  });
-
+  const items = Array.isArray(value?.remaining) ? value.remaining : (block.items || []);
   const [spinning, setSpinning] = useState(false);
-  const [selectedItem, setSelectedItem] = useState(value?.selectedText || '');
+  const selectedItem = spinning ? '' : value?.selectedText || '';
   const rotationAngleRef = useRef(0);
   const lastTickIndexRef = useRef(-1);
   const animationFrameRef = useRef(null);
 
-  useEffect(() => {
-    if (Array.isArray(block.items) && block.items.length > 0) {
-      setItems(block.items);
-    }
-  }, [JSON.stringify(block.items)]);
+  useEffect(() => () => cancelAnimationFrame(animationFrameRef.current), []);
 
   const numItems = items.length;
   const arcSize = numItems > 0 ? (2 * Math.PI) / numItems : 0;
@@ -262,7 +245,6 @@ export const BlockSpinningWheel = ({ block = {}, value = {}, onChange }) => {
   const handleSpin = () => {
     if (spinning || numItems === 0) return;
     setSpinning(true);
-    setSelectedItem('');
 
     const extraSpins = 6 + Math.random() * 4;
     const targetAngle = rotationAngleRef.current + extraSpins * 2 * Math.PI + Math.random() * 2 * Math.PI;
@@ -297,10 +279,9 @@ export const BlockSpinningWheel = ({ block = {}, value = {}, onChange }) => {
         const winningIndex = Math.floor(normalizedAngle / arcSize) % numItems;
         const winner = items[winningIndex];
 
-        setSelectedItem(winner);
         playCorrectSound();
         triggerConfetti();
-        if (onChange) onChange({ selectedText: winner, winningIndex });
+        if (onChange) onChange({ selectedText: winner, winningIndex, remaining: items });
       }
     };
 
@@ -309,9 +290,8 @@ export const BlockSpinningWheel = ({ block = {}, value = {}, onChange }) => {
 
   const handleEliminateCurrent = () => {
     if (!selectedItem || items.length <= 2) return;
-    const updated = items.filter(it => it !== selectedItem);
-    setItems(updated);
-    setSelectedItem('');
+    const index = value?.winningIndex ?? items.indexOf(selectedItem);
+    onChange?.({remaining:items.filter((_,i)=>i!==index),selectedText:''});
   };
 
   return (
@@ -353,6 +333,7 @@ export const BlockSpinningWheel = ({ block = {}, value = {}, onChange }) => {
       </div>
 
       {/* 2026 FROSTED RESULT REVEAL CARD */}
+      {items.length < block.items?.length && !spinning && <button className="lib-tab" onClick={()=>onChange?.({})}>Вернуть все варианты</button>}
       {selectedItem && (
         <div className="p-5 sm:p-6 bg-gradient-to-br from-indigo-50/90 via-purple-50/70 to-pink-50/50 border-2 border-indigo-400/80 rounded-3xl space-y-3 max-w-xl mx-auto shadow-md animate-fade-in">
           <span className="px-3.5 py-1 bg-indigo-600 text-white text-[10px] font-extrabold rounded-full uppercase tracking-wider inline-block shadow-2xs">

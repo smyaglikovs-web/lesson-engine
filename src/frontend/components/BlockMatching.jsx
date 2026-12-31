@@ -35,10 +35,10 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
       setSelectedLeft(null);
     } else {
       playWrongSound();
-      setWrongPair(true);
+      setWrongPair(rightText);
       const newMistakes = mistakes + 1;
       if (onChange) onChange({ matched, mistakes: newMistakes });
-      setTimeout(() => setWrongPair(false), 650);
+      setTimeout(() => setWrongPair(current=>current===rightText ? null : current), 650);
     }
   };
 
@@ -117,7 +117,7 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
                 type="button"
                 onClick={() => handleRightClick(rightObj.text)}
                 className={`w-full p-3 min-h-[46px] text-left rounded-xl border font-semibold transition text-xs sm:text-sm flex items-center cursor-pointer break-words leading-snug ${
-                  wrongPair && selectedLeft
+                  wrongPair === rightObj.text && selectedLeft
                     ? 'bg-rose-50 border-rose-400 text-rose-900 animate-pulse'
                     : 'bg-slate-50/70 border-slate-200 hover:border-indigo-300 hover:bg-white text-slate-800'
                 }`}

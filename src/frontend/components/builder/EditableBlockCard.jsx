@@ -30,77 +30,23 @@ function cleanVttToSentences(vttText = '') {
 }
 
 const TextBlockEditor = ({ block, onChange }) => {
-  const { toast } = useFeedback();
-  const [topicInput, setTopicInput] = useState('');
-  const [textLength, setTextLength] = useState('250');
-  const [generatingText, setGeneratingText] = useState(false);
-
-  const handleAiAutoBuildText = async () => {
-    if (!topicInput.trim()) {
-      toast.info('Введите тему или подсказку для текста');
-      return;
-    }
-    setGeneratingText(true);
-    try {
-      const data = await apiFetch('/api/ai/transform-block', {
-        method: 'POST',
-        body: JSON.stringify({
-          actions: ['generate_text_passage'],
-          sourceText: topicInput.trim(),
-          targetLength: textLength,
-          level: 'B1'
-        })
-      });
-      if (data.success && data.newBlocks?.[0]?.text) {
-        onChange({ ...block, text: data.newBlocks[0].text });
-        toast.success('Текст сгенерирован!');
-      } else {
-        toast.error(data.error || 'Не удалось создать текст');
-      }
-    } catch (e) {
-      toast.error(e.message || 'Ошибка генерации текста');
-    } finally {
-      setGeneratingText(false);
-    }
-  };
-
+  const field = React.useRef(null);
+  function emphasize(mark) {
+    const {value,selectionStart:a,selectionEnd:b} = field.current;
+    onChange({...block,text:value.slice(0,a)+mark+(value.slice(a,b)||'слово')+mark+value.slice(b)});
+    field.current.focus();
+    requestAnimationFrame(()=>field.current?.setSelectionRange(a+mark.length,(a===b ? a+5 : b)+mark.length));
+  }
   return (
     <div className="space-y-3">
-      <div className="bg-gradient-to-r from-indigo-50/80 to-purple-50/80 p-3.5 rounded-2xl border border-indigo-100 space-y-2">
-        <label className="block text-[11px] font-extrabold text-indigo-900 uppercase tracking-wider">
-          🪄 AI Text Auto-Writer: введите тему и AI напишет текст
-        </label>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={topicInput}
-            onChange={e => setTopicInput(e.target.value)}
-            placeholder="например: History of Coffee, Ordering food..."
-            className="flex-1 p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-          <div className="flex gap-2">
-            <select
-              value={textLength}
-              onChange={e => setTextLength(e.target.value)}
-              className="p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 cursor-pointer"
-            >
-              <option value="150">Short (~150w)</option>
-              <option value="250">Medium (~250w)</option>
-              <option value="400">Long (~400w)</option>
-            </select>
-            <button
-              type="button"
-              disabled={generatingText || !topicInput.trim()}
-              onClick={handleAiAutoBuildText}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer shrink-0"
-            >
-              {generatingText ? '⌛ Writing...' : '🪄 AI Write'}
-            </button>
-          </div>
-        </div>
+      <div className="flex flex-wrap gap-2 text-sm">
+        <select aria-label="Стиль блока" value={block.tone||''} onChange={e=>onChange({...block,tone:e.target.value})}>
+          <option value="">Авто</option><option value="plain">Текст</option><option value="discussion">Обсуждение</option><option value="note">Подсказка</option>
+        </select>
+        {[['**','Жирный'],['*','Курсив'],['==','Маркер'],['~~','Зачеркнуть']].map(([m,t])=>
+          <button key={m} className="rounded border px-2 py-1" type="button" onClick={()=>emphasize(m)}>{t}</button>)}
       </div>
-
-      <textarea
+      <textarea ref={field}
         rows="6"
         value={block.text || ''}
         onChange={e => onChange({ ...block, text: e.target.value })}
@@ -112,73 +58,13 @@ const TextBlockEditor = ({ block, onChange }) => {
 };
 
 const GrammarCardEditor = ({ block, onChange }) => {
-  const { toast } = useFeedback();
-  const [grammarTopicInput, setGrammarTopicInput] = useState(block.title || '');
-  const [generatingGrammar, setGeneratingGrammar] = useState(false);
-
   const examples = Array.isArray(block.examples) ? block.examples : [];
   const updateExample = (idx, val) => onChange({ ...block, examples: examples.map((ex, i) => i === idx ? val : ex) });
   const addExample = () => onChange({ ...block, examples: [...examples, 'Example sentence'] });
   const removeExample = (idx) => onChange({ ...block, examples: examples.filter((_, i) => i !== idx) });
 
-  const handleAiAutoBuildRule = async () => {
-    if (!grammarTopicInput.trim()) {
-      toast.info('Введите название грамматической темы');
-      return;
-    }
-    setGeneratingGrammar(true);
-    try {
-      const data = await apiFetch('/api/ai/transform-block', {
-        method: 'POST',
-        body: JSON.stringify({
-          actions: ['generate_grammar_card'],
-          sourceText: grammarTopicInput.trim(),
-          level: 'B1'
-        })
-      });
-      if (data.success && data.newBlocks?.[0]) {
-        const rule = data.newBlocks[0];
-        onChange({
-          ...block,
-          title: rule.title || grammarTopicInput,
-          formula: rule.formula || '',
-          explanation: rule.explanation || '',
-          examples: Array.isArray(rule.examples) ? rule.examples : ['Example sentence']
-        });
-        toast.success('Карточка правила создана!');
-      }
-    } catch (e) {
-      toast.error(e.message || 'Ошибка создания карточки правила');
-    } finally {
-      setGeneratingGrammar(false);
-    }
-  };
-
   return (
     <div className="space-y-4 bg-gradient-to-r from-indigo-50/70 to-blue-50/70 p-5 rounded-3xl border border-indigo-100">
-      <div className="bg-white p-3.5 rounded-2xl border border-indigo-100 space-y-2 shadow-2xs">
-        <label className="block text-[11px] font-extrabold text-indigo-900 uppercase tracking-wider">
-          🪄 AI Rule Auto-Builder: введите тему правила
-        </label>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={grammarTopicInput}
-            onChange={e => setGrammarTopicInput(e.target.value)}
-            placeholder="например: Third Conditional, Used to vs Would..."
-            className="flex-1 p-2.5 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-          <button
-            type="button"
-            disabled={generatingGrammar || !grammarTopicInput.trim()}
-            onClick={handleAiAutoBuildRule}
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold rounded-xl text-xs shadow-xs transition disabled:opacity-40 cursor-pointer"
-          >
-            {generatingGrammar ? '⌛ Building...' : '🪄 AI Build Rule'}
-          </button>
-        </div>
-      </div>
-
       <div className="space-y-3">
         <input
           type="text"
@@ -281,63 +167,14 @@ const InlineSelectEditor = ({ block, onChange }) => (
 );
 
 const SpinningWheelEditor = ({ block, onChange }) => {
-  const { toast } = useFeedback();
-  const [wheelPrompt, setWheelPrompt] = useState('');
-  const [generatingWheel, setGeneratingWheel] = useState(false);
   const rawItems = Array.isArray(block.items) ? block.items.join('\n') : '';
-
-  const handleAiAutoBuildWheel = async () => {
-    if (!wheelPrompt.trim()) {
-      toast.info('Введите тему для вопросов');
-      return;
-    }
-    setGeneratingWheel(true);
-    try {
-      const data = await apiFetch('/api/ai/transform-block', {
-        method: 'POST',
-        body: JSON.stringify({
-          actions: ['spinning_wheel'],
-          sourceText: wheelPrompt.trim(),
-          level: 'B1'
-        })
-      });
-      if (data.success && data.newBlocks?.[0]?.items) {
-        onChange({ ...block, items: data.newBlocks[0].items });
-        toast.success('Вопросы для колеса готовы!');
-      }
-    } catch (e) {
-      toast.error(e.message || 'Ошибка генерации вопросов');
-    } finally {
-      setGeneratingWheel(false);
-    }
-  };
+  const [draft,setDraft] = useState(null);
 
   return (
     <div className="space-y-4 bg-purple-50/60 p-5 rounded-3xl border border-purple-200">
       <div className="flex items-center gap-2">
         <span className="text-base">🎡</span>
         <h5 className="font-extrabold text-purple-950 text-xs uppercase tracking-wider">Колесо Вопросов и Слов</h5>
-      </div>
-
-      <div className="bg-white p-3 rounded-2xl border border-purple-200 space-y-2">
-        <label className="block text-[10px] font-bold text-purple-900 uppercase">🪄 AI Генератор Вопросов:</label>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={wheelPrompt}
-            onChange={e => setWheelPrompt(e.target.value)}
-            placeholder="например: Job Interview Questions или Travel Memories..."
-            className="flex-1 p-2 bg-slate-50 border rounded-xl text-xs outline-none"
-          />
-          <button
-            type="button"
-            disabled={generatingWheel || !wheelPrompt.trim()}
-            onClick={handleAiAutoBuildWheel}
-            className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs disabled:opacity-40 cursor-pointer"
-          >
-            {generatingWheel ? '⌛...' : '🪄 Создать'}
-          </button>
-        </div>
       </div>
 
       <input
@@ -353,8 +190,10 @@ const SpinningWheelEditor = ({ block, onChange }) => {
         </label>
         <textarea
           rows="6"
-          value={rawItems}
+          value={draft ?? rawItems}
+          onBlur={()=>setDraft(null)}
           onChange={e => {
+            setDraft(e.target.value);
             const list = e.target.value.split('\n').map(s => s.trim()).filter(Boolean);
             onChange({ ...block, items: list });
           }}
@@ -763,7 +602,11 @@ const CategorizationEditor = ({ block, onChange }) => {
 
   const updateCategory = (idx, val) => onChange({ ...block, categories: categories.map((c, i) => i === idx ? val : c) });
   const addCategory = () => onChange({ ...block, categories: [...categories, `Категория ${categories.length + 1}`] });
-  const removeCategory = (idx) => onChange({ ...block, categories: categories.filter((_, i) => i !== idx) });
+  const removeCategory = idx => {
+    if (items.some(it=>Number(it.categoryIndex)===idx)) return;
+    onChange({...block,categories:categories.filter((_,i)=>i!==idx),
+      items:items.map(it=>it.categoryIndex>idx ? {...it,categoryIndex:it.categoryIndex-1} : it)});
+  };
 
   const updateItem = (idx, field, val) => onChange({ ...block, items: items.map((it, i) => i === idx ? { ...it, [field]: val } : it) });
   const addItem = () => onChange({
@@ -794,7 +637,7 @@ const CategorizationEditor = ({ block, onChange }) => {
                 className="p-2 border rounded-xl text-xs font-bold flex-1 bg-white"
               />
               {categories.length > 2 && (
-                <button type="button" onClick={() => removeCategory(idx)} className="text-rose-500 font-bold px-2 cursor-pointer">✕</button>
+                <button type="button" disabled={items.some(it=>Number(it.categoryIndex)===idx)} title="Сначала перенесите слова из категории" onClick={() => removeCategory(idx)} className="disabled:opacity-30 text-rose-500 font-bold px-2 cursor-pointer">✕</button>
               )}
             </div>
           ))}
@@ -1088,7 +931,8 @@ export const EditableBlockCard = ({
           className="p-2.5 border rounded-xl text-sm font-medium w-full font-mono leading-relaxed"
         />
         <p className="text-[11px] text-slate-400">
-          Распознанные ответы: <strong className="text-indigo-600 font-bold">{block.answers?.join(', ') || 'нет'}</strong>
+          {block.text?.trimStart().startsWith('|') && <span className="block text-slate-600">Каждая строка начинается и заканчивается |. Разделяйте ячейки знаком |. Введите [?] для ручной проверки или [ответ] для автоматической.</span>}
+          Распознанные ответы: <strong className="text-indigo-600 font-bold">{needsReview(block) ? 'Проверяет преподаватель' : block.answers?.join(', ') || 'нет'}</strong>
         </p>
       </div>
     );

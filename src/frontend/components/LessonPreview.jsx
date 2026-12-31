@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { BlockRenderer } from './BlockRenderer.jsx';
+import { NumberedBlock } from './BlockRenderer.jsx';
 
 export function LessonPreview({ lesson, onClose }) {
   const dialog = useRef(null);
@@ -25,7 +25,7 @@ export function LessonPreview({ lesson, onClose }) {
       <div key={index} className="h-[64vh] overflow-auto p-3 sm:p-5 space-y-3">
         {(page?.blocks || []).map((block, i) => {
           const key = index + '-' + i;
-          return <BlockRenderer key={key} block={block} isTeacher={false} value={answers[key]}
+          return <NumberedBlock pages={lesson.pages} index={index} position={i} key={key} block={block} isTeacher={false} value={answers[key]}
             onChange={value => setAnswers(prev => ({ ...prev, [key]: value }))} />;
         })}
       </div>
