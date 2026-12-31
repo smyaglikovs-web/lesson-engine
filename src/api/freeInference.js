@@ -51,9 +51,17 @@ export function localAiStatus(env) {
   return {text:!!(endpoint&&privateModel(env.PRIVATE_TEXT_MODEL)),vision:!!(endpoint&&privateModel(env.PRIVATE_VISION_MODEL)),
     tts:!!(privateEndpoint(env.PRIVATE_TTS_BASE_URL,env.PRIVATE_TTS_TOKEN)&&privateModel(env.PRIVATE_TTS_MODEL))};
 }
+// Word Lab only: preconfigured, explicitly attested free providers. A pinned
+// OpenRouter endpoint must additionally pass a fresh zero-price preflight.
+const VOCAB_PROVIDER_ORDER=Object.freeze(['groq','openrouter','cloudflare']);
+function vocabRouter(env){return flag(env,'AI_OPENROUTER_HARD_FREE_CONFIRMED')&&flag(env,'AI_OPENROUTER_ZDR_CONFIRMED')?(router(env,'text')||router(env,'text',true)):null;}
+export function vocabFreeProviders(env){
+  if(['private','disabled'].includes(inferenceMode(env))||typeof env.JWT_SECRET!=='string'||env.JWT_SECRET.trim().length<16)return [];
+  return VOCAB_PROVIDER_ORDER.filter(provider=>provider==='groq'?progressiveGroqEnabled(env):provider==='openrouter'?!!vocabRouter(env):cloudflareFreeEnabled(env)&&typeof env.AI?.run==='function');
+}
 export function freeAiStatus(env) {
   const mode=inferenceMode(env), local=localAiStatus(env);
-  if(mode==='disabled') return {mode,local:{text:false,vision:false,tts:false},hostedRequiresConsent:true,providers:[]};
+  if(mode==='disabled') return {mode,local:{text:false,vision:false,tts:false},hostedRequiresConsent:true,providers:[],vocabProviders:[]};
   const providers=[];
   if (local.text||local.vision||local.tts) providers.push({provider:'private',...local,fullLesson:local.text});
   if (mode!=='private') {
@@ -62,7 +70,7 @@ export function freeAiStatus(env) {
     if(groqEnabled(env)&&groqCompletionCap(env)>0) providers.push({provider:'groq',text:true,vision:env.GROQ_FREE_MODEL==='qwen/qwen3.8-27b',tts:false,maxCompletionTokens:groqCompletionCap(env),progressiveLesson:progressiveGroqEnabled(env),scaffold:progressiveGroqEnabled(env),fullLesson:groqCompletionCap(env)>=3600});
     if(cloudflareFreeEnabled(env)) providers.push({provider:'cloudflare',text:true,vision:false,tts:true,scaffoldFallback:typeof env.JWT_SECRET==='string'&&env.JWT_SECRET.trim().length>=16,fullLesson:true});
   }
-  return {mode,local,hostedRequiresConsent:true,providers};
+  return {mode,local,hostedRequiresConsent:true,providers,vocabProviders:vocabFreeProviders(env)};
 }
 
 const quotaError = error => /3036|daily free allocation|\b429\b|\b402\b|rate.?limit|quota/i.test(String(error?.message||error));
@@ -148,7 +156,7 @@ function providerDiagnostic(provider,error) {
 export function safeDiagnosticMessage(d) {
   if(!d)return '';
   const name=({cloudflare:'Cloudflare',groq:'Groq',openrouter:'OpenRouter',private:'Приватная модель'})[d.provider]||'ИИ';
-  const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',redirect_rejected:'сервис вернул недопустимое перенаправление',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',output_limit:'ответ не поместился в безопасный лимит генерации',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
+  const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',redirect_rejected:'сервис вернул недопустимое перенаправление',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',output_limit:'ответ не поместился в безопасный лимит генерации',price_unverified:'нулевая цена и JSON-маршрут не подтверждены',not_configured:'бесплатный маршрут не настроен',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
   return `${name}: ${descriptions[d.kind]||descriptions.provider_error}${d.httpStatus?` (HTTP ${d.httpStatus})`:''}.`;
 }
 // New separately-consented fallback is pinned to the audited inexpensive
@@ -322,4 +330,102 @@ export async function inferCompactFree(env,{systemPrompt,userContent,allowHosted
     const diagnostic=providerDiagnostic('cloudflare',error),quota=['daily_quota','busy','quota'].includes(diagnostic.kind);
     return {error:'Бесплатный резерв Cloudflare не создал черновик. Платные модели не вызывались.',code:quota?'free_quota':'provider_unavailable',fallbackAttempted:true,diagnostic,...(quota?{retryAfterSeconds:60}:{})};
   }
+}
+
+// Free-only, explicitly consented generic vocabulary routing. Never use for
+// student submissions, arbitrary source text, documents, vision or TTS.
+// A missing provider list intentionally retains the previous Groq-only API.
+export async function inferVocabFree(env,{systemPrompt,userContent,allowHosted,allowedProviders,skipProviders,attemptBudget,acceptRaw}) {
+  const empty={providerAttempts:0,attemptedProviders:[],exhaustedProviders:[],diagnostics:[]};
+  const early=(error,code)=>({error,code,...empty});
+  if(allowedProviders===undefined){
+    if(skipProviders!==undefined||attemptBudget!==undefined)return early('Выберите разрешённые бесплатные сервисы.','invalid_input');
+    return inferProgressiveGroq(env,{systemPrompt,userContent,allowHosted,acceptRaw,useDefaultReasoning:true,reportIncompleteReason:true});
+  }
+  const validList=list=>Array.isArray(list)&&list.length<=VOCAB_PROVIDER_ORDER.length&&new Set(list).size===list.length&&list.every(p=>VOCAB_PROVIDER_ORDER.includes(p));
+  const skipped=skipProviders??[];
+  if(!validList(allowedProviders)||!allowedProviders.length||!validList(skipped)||skipped.some(p=>!allowedProviders.includes(p))||!Number.isInteger(attemptBudget)||attemptBudget<1||attemptBudget>VOCAB_PROVIDER_ORDER.length)
+    return early('Некорректный выбор бесплатных сервисов или лимит запросов.','invalid_input');
+  if(allowHosted!==true)return early('Подтвердите обработку учебных слов выбранными бесплатными сервисами.','hosted_consent_required');
+  if(typeof systemPrompt!=='string'||typeof userContent!=='string'||utf8Bytes(systemPrompt)+utf8Bytes(userContent)+GROQ_DEFAULT_COMPLETION_CAP+100>7900)
+    return early('Материал превышает безопасный объём короткого запроса. Разделите его; внешние сервисы не вызывались.','invalid_input');
+  const configuredProviders=vocabFreeProviders(env),attemptedProviders=[],exhaustedProviders=[],diagnostics=[];
+  const metadata=()=>({providerAttempts:attemptedProviders.length,attemptedProviders:[...attemptedProviders],exhaustedProviders:[...exhaustedProviders],diagnostics:[...diagnostics]});
+  const failed=(error,code,retryAfterSeconds)=>({error,code,...metadata(),...(retryAfterSeconds?{retryAfterSeconds}:{}),...(diagnostics.length?{diagnostic:diagnostics.at(-1)}:{})});
+  const candidates=VOCAB_PROVIDER_ORDER.filter(p=>allowedProviders.includes(p)&&!skipped.includes(p));
+  const messages=safeMessages(systemPrompt,userContent,true);
+  let quota=false,invalid=false,retryAfterSeconds;
+  for(const provider of candidates){
+    if(!configuredProviders.includes(provider)){
+      exhaustedProviders.push(provider);diagnostics.push({provider,kind:'not_configured'});continue;
+    }
+    if(attemptedProviders.length>=attemptBudget)break;
+    // Candidate attempts include failed metadata preflight, conservatively
+    // charging one against the client-approved attempt ceiling even though
+    // no inference or teacher material is sent during that preflight.
+    attemptedProviders.push(provider);
+    let result;
+    if(provider==='groq')result=await inferProgressiveGroq(env,{systemPrompt,userContent,allowHosted:true,acceptRaw,useDefaultReasoning:true,reportIncompleteReason:true});
+    else {
+      const model=provider==='openrouter'?vocabRouter(env)?.model:singleCloudflareModel();
+      try {
+        let raw;
+        if(provider==='openrouter'){
+          const selected=vocabRouter(env);
+          if(!selected||!await verifyFreeOpenRouterEndpoint(env,selected)){
+            result={code:'provider_unavailable',diagnostic:{provider,kind:'price_unverified'}};
+          }else{
+            // Fixed concrete :free model with a freshly verified pinned
+            // endpoint; no models array, plugins, search or provider fallback.
+            // Routing price caps re-check pricing atomically at inference time.
+            raw=openAiText(await postJson('https://openrouter.ai/api/v1/chat/completions',{'Authorization':'Bearer '+env.OPENROUTER_API_KEY.trim()},
+              {model,stream:false,temperature:.3,max_tokens:GROQ_DEFAULT_COMPLETION_CAP,messages,response_format:{type:'json_object'},
+                provider:{only:[selected.provider],allow_fallbacks:false,require_parameters:true,data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0,request:0,image:0}}},13000));
+          }
+        }else raw=await singleCloudflareRaw(env,model,messages,GROQ_DEFAULT_COMPLETION_CAP,12000,true);
+        if(!result){const data=acceptRaw(raw);result=data?{data,provider,model}:{code:'invalid_stage',diagnostic:{provider,kind:'invalid_response'}};}
+      }catch(error){
+        const diagnostic=error?.outputLimit?{provider,kind:'output_limit'}:providerDiagnostic(provider,error);
+        const isQuota=['daily_quota','busy','quota'].includes(diagnostic.kind)||quotaError(error);
+        // Daily Workers Free allowance resets at UTC midnight; never sleep or
+        // retry automatically. Other genuine quota errors use safe Retry-After.
+        const dailyWait=diagnostic.kind==='daily_quota'?Math.max(1,Math.ceil((Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate()+1)-Date.now())/1000)):undefined;
+        result={code:isQuota?'free_quota':error?.message==='Incomplete output'?'invalid_stage':'provider_unavailable',diagnostic,...(isQuota?{retryAfterSeconds:error?.retryAfterSeconds||dailyWait||60}:{})};
+      }
+    }
+    if(result?.data)return {...result,...metadata(),isFallback:provider!=='groq'};
+    exhaustedProviders.push(provider);
+    const diagnostic=result?.diagnostic||{provider,kind:result?.code==='free_quota'?'quota':result?.code==='invalid_stage'?'invalid_response':'provider_error'};
+    diagnostics.push(diagnostic);
+    if(result?.code==='free_quota'){
+      quota=true;const wait=result.retryAfterSeconds;if(Number.isInteger(wait)&&wait>0)retryAfterSeconds=retryAfterSeconds?Math.min(retryAfterSeconds,wait):wait;
+    }
+    if(result?.code==='invalid_stage')invalid=true;
+  }
+  const note=diagnostics.length?' '+diagnostics.map(safeDiagnosticMessage).join(' '):'';
+  if(quota)return failed('В разрешённых бесплатных сервисах исчерпан лимит либо не получен результат. Уже подготовленные слова сохранены. Продолжите вручную после указанного интервала; платные модели не вызывались.'+note,'free_quota',retryAfterSeconds||60);
+  if(invalid)return failed('Разрешённые бесплатные сервисы не вернули пригодных новых предложений. Предыдущие слова сохранены; платные модели не вызывались.'+note,'invalid_stage');
+  return failed((attemptedProviders.length?'Разрешённые бесплатные сервисы недоступны.':'Нет оставшихся настроенных и разрешённых бесплатных сервисов в этом запросе.')+' Предыдущие слова сохранены; платные модели не вызывались.'+note,attemptedProviders.length?'provider_unavailable':'provider_not_configured');
+}
+
+// Dynamic endpoint check using only the pinned operator model ID and secret,
+// never user text. Model-catalog pricing alone may hide provider-specific fees.
+// https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model
+// https://openrouter.ai/docs/guides/routing/provider-selection
+async function verifyFreeOpenRouterEndpoint(env,entry){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+  try {
+    const path=entry.model.split('/').map(encodeURIComponent).join('/');
+    const response=await fetch('https://openrouter.ai/api/v1/models/'+path+'/endpoints',{method:'GET',redirect:'manual',signal:controller.signal,
+      headers:{'Authorization':'Bearer '+env.OPENROUTER_API_KEY.trim(),'Accept':'application/json','Cache-Control':'no-cache'}});
+    if(!response.ok)throw wrapError(response);
+    const {data}=await readJson(response);
+    // Avoid numeric underflow turning an extremely small nonzero price into 0.
+    const zero=v=>typeof v==='string'&&/^(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?$/.test(v.trim())||typeof v==='number'&&v===0;
+    return data?.id===entry.model&&Array.isArray(data.endpoints)&&data.endpoints.some(endpoint=>
+      endpoint?.model_id===entry.model&&typeof endpoint.tag==='string'&&(entry.provider.includes('/')?endpoint.tag===entry.provider:endpoint.tag.toLowerCase()===entry.provider.toLowerCase())&&
+      endpoint.pricing&&typeof endpoint.pricing==='object'&&!Array.isArray(endpoint.pricing)&&zero(endpoint.pricing.prompt)&&zero(endpoint.pricing.completion)&&Object.values(endpoint.pricing).every(zero)&&
+      Array.isArray(endpoint.supported_parameters)&&endpoint.supported_parameters.includes('response_format')&&endpoint.supported_parameters.includes('max_tokens')&&
+      (!Number.isFinite(endpoint.max_completion_tokens)||endpoint.max_completion_tokens>=GROQ_DEFAULT_COMPLETION_CAP));
+  }finally{clearTimeout(timer);}
 }
