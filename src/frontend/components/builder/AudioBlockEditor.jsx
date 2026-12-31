@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../../utils/api.js';
 import { useFeedback } from '../ui/FeedbackProvider.jsx';
 import { DeviceVoiceControl } from '../ui/DeviceVoiceControl.jsx';
+import { LocalWavImport } from './LocalWavImport.jsx';
 
 const field = 'w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-900';
 const action = 'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50';
@@ -10,6 +11,7 @@ const action = 'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white 
 export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceText, level, extractLessonContext }) {
   const { toast } = useFeedback();
   const [busy, setBusy] = useState('');
+  const [localBusy,setLocalBusy]=useState(false);
   const [topic, setTopic] = useState('');
   const [custom, setCustom] = useState(false);
   const [allowHosted, setAllowHosted] = useState(false);
@@ -80,7 +82,8 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
   }
 
   return (
-    <fieldset disabled={!!busy} className="min-w-0 space-y-4 rounded-2xl bg-indigo-50 p-4">
+    <div className="space-y-3">
+    <fieldset disabled={!!busy || localBusy} className="min-w-0 space-y-4 rounded-2xl bg-indigo-50 p-4">
       <h3 className="font-bold text-indigo-950">Аудирование на английском</h3>
       <div className="space-y-2 rounded-xl border border-slate-200 bg-white/80 p-3 text-xs text-slate-700">
         {aiStatus ? <p role="status">{textAvailable ? 'ИИ сценариев настроен' : 'ИИ сценариев не настроен'} · {audioAvailable ? 'озвучка настроена' : 'озвучка не настроена'}. Доступность проверяется при запросе.</p> :
@@ -137,5 +140,10 @@ export function AudioBlockEditor({ block, onChange, pages, lessonTitle, sourceTe
         {block.url && <ListeningPlayer key={block.url} src={block.url} speed={speed} onSpeedChange={changeSpeed} />}
       </>}
     </fieldset>
+    <LocalWavImport disabled={!!busy} parts={parts} onBusyChange={setLocalBusy} onApply={(next,transcript)=>{
+      onChange({...block,mode:block.mode==='device_voice'?undefined:block.mode,url:next[0].audioUrl,tracks:next,transcript,scriptDraft:undefined,audioDraft:undefined});
+      toast.success('Локальные записи добавлены в урок');
+    }}/>
+    </div>
   );
 }

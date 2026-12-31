@@ -4,6 +4,8 @@ import { getYouTubeEmbedUrl } from '../utils/youtube.js';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import { DeviceVoiceControl } from './ui/DeviceVoiceControl.jsx';
+import { imagePresentation } from '../utils/imageLayout.js';
+import './image-layout.css';
 
 export const BlockHeading = ({ block }) => {
   const level = block.level || 2;
@@ -211,22 +213,21 @@ export const BlockImage = ({ block, onEditMedia }) => {
 
   if (cleanImages.length === 0) return null;
 
-  const gridCols = cleanImages.length === 1 ? 'grid-cols-1 max-w-2xl mx-auto' :
-    cleanImages.length === 2 ? 'grid-cols-1 sm:grid-cols-2' :
-    cleanImages.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4';
+  const { fit, size } = imagePresentation(block);
 
   const fallbackSvg = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiPjxyZWN0IHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiIGZpbGw9IiNlMmU4ZjAiIC8+PHRleHQgeD0iNTAlIiB5PSI1MCUiIGZvbnQtZmFtaWx5PSJzYW5zLXNlcmlmIiBmb250LXNpemU9IjE0IiBmaWxsPSIjOTRhM2I4IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBkeT0iLjNlbSI+SW1hZ2Ugbm90IGF2YWlsYWJsZTwvdGV4dD48L3N2Zz4=';
 
   return (
-    <div className="my-6 space-y-3 relative group w-full min-w-0">
+    <div className="pe-image-gallery my-6 space-y-3 relative group w-full min-w-0" data-image-fit={fit} data-image-size={size}>
       {block.caption && <h4 className="font-bold text-slate-800 text-base leading-snug">{block.caption}</h4>}
 
-      <div className={`grid ${gridCols} gap-4`}>
+      <div className="pe-image-grid" data-single={cleanImages.length === 1}>
         {cleanImages.map((img, idx) => (
           <div
             key={idx}
             role="button"
             tabIndex={0}
+            aria-label={`Увеличить изображение: ${img.caption || idx + 1}`}
             onClick={() => setLightboxUrl(img.url)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -247,10 +248,10 @@ export const BlockImage = ({ block, onEditMedia }) => {
                   e.target.src = fallbackSvg;
                 }
               }}
-              className="w-full h-48 sm:h-64 object-cover group-hover:scale-105 transition duration-300 block"
+              className="pe-photo-media"
             />
             {img.caption && (
-              <div className="p-2.5 bg-white/95 backdrop-blur-xs text-xs font-semibold text-slate-700 text-center border-t border-slate-100 truncate">
+              <div className="pe-photo-caption p-2.5 bg-white/95 backdrop-blur-xs text-xs font-semibold text-slate-700 text-center border-t border-slate-100">
                 {img.caption}
               </div>
             )}
@@ -276,13 +277,14 @@ export const BlockImage = ({ block, onEditMedia }) => {
           <div className="relative max-w-4xl max-h-[90vh]">
             <img
               src={lightboxUrl}
-              alt="Zoomed Visual"
+              alt={cleanImages.find(img => img.url === lightboxUrl)?.caption || "Увеличенная фотография"}
               referrerPolicy="no-referrer"
               onError={(e) => { e.target.src = fallbackSvg; }}
               className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl object-contain"
             />
             <button
               type="button"
+              aria-label="Закрыть увеличенное изображение"
               onClick={() => setLightboxUrl(null)}
               className="absolute top-2 right-2 bg-slate-900/80 hover:bg-slate-900 text-white w-8 h-8 rounded-full font-bold flex items-center justify-center cursor-pointer shadow-md"
             >

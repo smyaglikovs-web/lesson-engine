@@ -20,8 +20,11 @@ export async function privateRequest(env, target, payload, consume, timeoutMs = 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.min(45000, timeoutMs));
   try {
+    // Workers before compatibility date 2026-12-22 reject redirect:'error'
+    // before sending. Manual + !ok refuses every redirect without leaking
+    // the authorization header or private lesson source to the target.
     const response = await fetch(url, {
-      method: 'POST', redirect: 'error', signal: controller.signal,
+      method: 'POST', redirect: 'manual', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token.trim() }) },
       body: JSON.stringify(payload)
     });

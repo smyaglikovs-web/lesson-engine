@@ -1,5 +1,6 @@
 import { booksApi } from './api/books.js';
 import { generateAudioWithAI } from './api/audio.js';
+import { uploadLocalWav } from './api/localAudioUpload.js';
 import { freeAiStatus } from './api/freeInference.js';
 import { generateProgressiveLessonStage } from './api/progressiveLesson.js';
 import { generateCompactScaffold } from './api/compactScaffold.js';
@@ -45,7 +46,7 @@ import {
 const JSON_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Audio-Share-Consent',
   'Content-Type': 'application/json; charset=utf-8'
 };
 
@@ -383,6 +384,24 @@ Given an English word/phrase and optional context sentence, return JSON ONLY:
           const payload = await request.json();
           const res = await transformBlockWithAI(env, payload);
           return res.error ? jsonResponse({error:res.error,code:res.code,...(res.retryAfterSeconds?{retryAfterSeconds:res.retryAfterSeconds}:{}),...(res.diagnostic?{diagnostic:res.diagnostic}:{})},res.code==='free_quota'?429:res.code==='provider_not_configured'||res.code==='hosted_consent_required'||res.code==='provider_unavailable'?503:422) : jsonResponse(res);
+        }
+
+        if (path === '/api/ai/audio-upload' && method === 'POST') {
+          // New public-by-ID uploads fail closed without an independently
+          // configured signing secret. Do not alter legacy login/audio routes.
+          const reply=(data,status)=>new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,'Cache-Control':'no-store'}});
+          if(typeof env.JWT_SECRET!=='string'||env.JWT_SECRET.trim().length<16||typeof userContext?.id!=='string'||!userContext.id)
+            return reply({error:'Безопасная загрузка записи не настроена.',code:'audio_storage_unavailable'},503);
+          // Soft per-isolate abuse limit in addition to the general AI limit.
+          // This is a guardrail, not a distributed/guaranteed per-account quota.
+          const minute=checkRateLimit('audio_upload_min:'+userContext.id,3,60000);
+          const limited=rate=>reply({error:'Слишком много загрузок аудио. Скачайте WAV или повторите позже.',code:'audio_upload_rate',retryAfterSeconds:rate.resetInSeconds},429);
+          if(!minute.allowed)return limited(minute);
+          // A minute-rejected retry need not consume another hourly attempt.
+          const hour=checkRateLimit('audio_upload_hour:'+userContext.id,12,3600000);
+          if(!hour.allowed)return limited(hour);
+          const result=await uploadLocalWav(env,request);
+          return reply(result.data,result.status);
         }
 
         if (path === '/api/ai/speak' && method === 'POST') {

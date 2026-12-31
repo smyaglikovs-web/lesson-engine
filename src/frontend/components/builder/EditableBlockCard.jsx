@@ -2,7 +2,8 @@ import { needsReview } from '../../../gradingMode.js';
 import { AudioBlockEditor } from './AudioBlockEditor.jsx';
 import { discussionMarker } from '../../../gradingMode.js';
 import React, { useState } from 'react';
-import { BlockVideo } from '../BlockMedia.jsx';
+import { BlockImage, BlockVideo } from '../BlockMedia.jsx';
+import { imagePresentation, IMAGE_FIT_OPTIONS, IMAGE_SIZE_OPTIONS } from '../../utils/imageLayout.js';
 import { compressAndUploadImage } from '../../utils/youtube.js';
 import { normalizeBlockType } from '../BlockRenderer.jsx';
 import { apiFetch } from '../../utils/api.js';
@@ -329,8 +330,10 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
   const [imageStyle, setImageStyle] = useState('cinematic, photorealistic, 4k, natural lighting');
 
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [showLessonPreview, setShowLessonPreview] = useState(false);
+  const { fit, size } = imagePresentation(block);
 
-  const images = Array.isArray(block.images) ? block.images.map(image=>typeof image==='string'?{url:image,caption:''}:image) : (block.url ? [{ url: block.url, caption: block.caption || '' }] : []);
+  const images = Array.isArray(block.images) && block.images.length ? block.images.map(image=>typeof image==='string'?{url:image,caption:''}:image) : (block.url ? [{ url: block.url, caption: block.caption || '' }] : []);
 
   const updateImg = (idx, field, val) => {
     const updated = images.map((img, i) => i === idx ? { ...img, [field]: val } : img);
@@ -456,12 +459,32 @@ const ImageBlockEditor = ({ block, onChange, lessonTitle = '', sourceText = '' }
         className="p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold w-full outline-none focus:border-indigo-500"
       />
 
+      <section className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2" aria-label="Отображение фото в уроке">
+        <h4 className="font-bold text-sm text-slate-800">Отображение фото в уроке</h4>
+        <div className="pe-image-editor-controls">
+          <label>Размер
+            <select aria-label="Размер фото в уроке" value={size} onChange={e => onChange({ ...block, imageSize: e.target.value })}>
+              {IMAGE_SIZE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label>Кадр
+            <select aria-label="Кадрирование фото в уроке" value={fit} onChange={e => onChange({ ...block, imageFit: e.target.value })}>
+              {IMAGE_FIT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="text-xs text-slate-600">По умолчанию фото показывается полностью, без обрезки и растяжения. Размер ограничивает ширину и высоту; на телефоне фото уменьшается автоматически. Изображение всегда можно увеличить.</p>
+        {images.length > 0 && <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700"
+          aria-expanded={showLessonPreview} onClick={() => setShowLessonPreview(v => !v)}>{showLessonPreview ? 'Скрыть вид в уроке' : 'Показать вид в уроке'}</button>}
+        {showLessonPreview && images.length > 0 && <BlockImage block={block} />}
+      </section>
+
       {images.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
           {images.map((img, i) => (
             <div key={i} className="p-2.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 relative group shadow-2xs">
               <div className="w-full h-32 relative bg-slate-100 rounded-xl overflow-hidden flex items-center justify-center border border-slate-200">
-                <img src={img.url} alt="Visual" referrerPolicy="no-referrer" loading="lazy" className="w-full h-full object-cover" />
+                <img src={img.url} alt={img.caption || "Visual"} referrerPolicy="no-referrer" loading="lazy" className="pe-editor-thumbnail w-full h-full object-contain" />
               </div>
               <input
                 type="text"

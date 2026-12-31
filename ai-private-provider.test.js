@@ -15,7 +15,7 @@ const answer = { prompt: 'Introduce yourself.', studentText: 'An example.' };
 test('private text sends only the configured request and honors structured output', async t => {
   const request = t.mock.method(globalThis, 'fetch', async (url, opts) => {
     assert.equal(String(url), 'http://127.0.0.1:11434/v1/chat/completions');
-    assert.equal(opts.redirect, 'error');
+    assert.equal(opts.redirect, 'manual');
     const body = JSON.parse(opts.body);
     assert.equal(body.model, 'qwen2.5:7b');
     assert.deepEqual(body.response_format, { type: 'json_object' });
@@ -29,7 +29,7 @@ test('private text sends only the configured request and honors structured outpu
 test('private mode never falls through to cloud, Wikipedia, or a redirect', async t => {
   const cloud = t.mock.fn(() => { throw Error('unexpected hosted invocation'); });
   const request = t.mock.method(globalThis, 'fetch', async (_url, opts) => {
-    assert.equal(opts.redirect, 'error');
+    assert.equal(opts.redirect, 'manual');
     return new Response('private failure details', { status: 503 });
   });
   const env = { ...privateEnv, AI: { run: cloud }, GROQ_API_KEY: 'test-key', GEMINI_API_KEY: 'test-key', LESSON_WEB_REFERENCES: 'true' };

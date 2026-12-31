@@ -97,7 +97,10 @@ async function readJson(response) {
 async function postJson(url,headers,payload,ms) {
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),ms);
   try {
-    const response=await fetch(url,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...headers},
+    // The deployed compat date predates Workers redirect:'error' support;
+    // its runtime throws before making any request. Manual + !ok fails closed
+    // on all 3xx without forwarding credentials or source to a new host.
+    const response=await fetch(url,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json',...headers},
       body:JSON.stringify(payload),signal:controller.signal});
     if(!response.ok)throw wrapError(response);
     return await readJson(response);
@@ -133,33 +136,47 @@ function providerDiagnostic(provider,error) {
   if(code===3036||/3036|daily free allocation/i.test(String(error?.message||'')))kind='daily_quota';
   else if(code===3040||/3040|capacity temporarily exceeded/i.test(String(error?.message||'')))kind='busy';
   else if(status===402||status===429)kind='quota';
+  else if(status>=300&&status<=399)kind='redirect_rejected';
   else if(status===400||status===422)kind='request_rejected';
   else if(status===401||status===403)kind='access_rejected';
   else if(status>=500&&status<=599)kind='upstream';
   else if(error?.name==='AbortError'||error?.message==='Timeout')kind='timeout';
-  else if(error?.name==='SyntaxError'||error?.message==='Empty response'||error?.message==='AI response too large')kind='invalid_response';
+  else if(error?.name==='SyntaxError'||error?.message==='Empty response'||error?.message==='AI response too large'||error?.message==='Unsupported response'||error?.message==='Incomplete output')kind='invalid_response';
   else if(error?.name==='TypeError')kind='network';
-  return {provider,kind,...(Number.isInteger(status)&&status>=400&&status<=599?{httpStatus:status}:{})};
+  return {provider,kind,...(Number.isInteger(status)&&status>=300&&status<=599?{httpStatus:status}:{})};
 }
 export function safeDiagnosticMessage(d) {
   if(!d)return '';
   const name=d.provider==='cloudflare'?'Cloudflare':'Groq';
-  const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
+  const descriptions={daily_quota:'дневной бесплатный лимит исчерпан',busy:'модель сейчас занята',quota:'временный бесплатный лимит',redirect_rejected:'сервис вернул недопустимое перенаправление',request_rejected:'сервис отклонил формат запроса',access_rejected:'сервис отклонил доступ; требуется проверка настройки владельцем',upstream:'сервис вернул ошибку',timeout:'истекло время ожидания',network:'сервис недоступен по сети',invalid_response:'сервис вернул неподдерживаемый ответ',provider_error:'сервис недоступен'};
   return `${name}: ${descriptions[d.kind]||descriptions.provider_error}${d.httpStatus?` (HTTP ${d.httpStatus})`:''}.`;
 }
 // New separately-consented fallback is pinned to the audited inexpensive
 // Workers Free Gemma endpoint. Legacy policy retains its configured ordering.
 function singleCloudflareModel() {return CF_SINGLE_DEFAULT;}
-async function singleCloudflareRaw(env,model,messages,maxTokens,ms) {
-  // Official Workers AI rejectIfBusy is a binding option (third arg), not a
-  // model field. Avoid waiting in a capacity queue. Timeout bounds our wait,
-  // not a claim that the binding cancels already-running inference.
-  const response=await raceWithTimeout(env.AI.run(model,{messages,stream:false,temperature:.3,max_tokens:Math.min(maxTokens,3500),
-    ...(model===CF_SINGLE_DEFAULT?{chat_template_kwargs:{enable_thinking:false}}:model.includes('/qwen/')?{reasoning_effort:'low'}:{})},{rejectIfBusy:true}),ms);
+async function singleCloudflareRaw(env,model,messages,maxTokens,ms,expectJson=true) {
+  // Official Gemma synchronous schema documents JSON-object mode,
+  // max_completion_tokens (max_tokens is deprecated) and reasoning control:
+  // https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/sync-input.json
+  // rejectIfBusy is a binding option (third arg), not a model field. Timeout
+  // bounds our wait, not a claim that it cancels already-running inference.
+  const response=await raceWithTimeout(env.AI.run(model,{messages,stream:false,temperature:.3,max_completion_tokens:Math.min(maxTokens,3500),store:false,
+    ...(expectJson?{response_format:{type:'json_object'}}:{}),
+    chat_template_kwargs:{enable_thinking:false}},{rejectIfBusy:true}),ms);
   if(response?.success===false||response?.error){const code=Number(response?.errors?.[0]?.code??response?.error?.code);const error=Error('Workers AI error');error.providerCode=code;
     if(code===3036||code===3040)error.status=429;throw error;}
+  // The documented chat completion envelope and binding JSON mode's
+  // {response: <string or JSON object>} are the only supported shapes.
+  // Keep the existing lesson validator; never search nested arbitrary fields.
   const result=response?.result??response;
-  return result?.choices?openAiText(result):result?.response??result;
+  if(Array.isArray(result?.choices)) {
+    const choice=result.choices[0];
+    if(choice?.finish_reason!=='stop'||choice?.message?.refusal||choice?.message?.tool_calls?.length||typeof choice?.message?.content!=='string')throw Error('Unsupported response');
+    return choice.message.content;
+  }
+  const content=result?.response;
+  if(typeof content==='string'||content&&typeof content==='object'&&!Array.isArray(content))return content;
+  throw Error('Unsupported response');
 }
 
 // Free-only routing. A provider key or Workers binding is NOT permission to
@@ -212,7 +229,7 @@ export async function inferFree(env,{systemPrompt,userContent,maxTokens=2600,exp
       // routes which do not opt into this policy retain their original route.
       if(cloudflarePolicy==='single') {
         const model=singleCloudflareModel();
-        candidates.push({provider:'cloudflare',model,ms:16000,invoke:ms=>singleCloudflareRaw(env,model,messages,maxOutput,ms)});
+        candidates.push({provider:'cloudflare',model,ms:16000,invoke:ms=>singleCloudflareRaw(env,model,messages,maxOutput,ms,expectJson)});
       } else {
         const preferred=CF_MODELS.includes(env.AI_CLOUDFLARE_TEXT_MODEL)?env.AI_CLOUDFLARE_TEXT_MODEL:CF_MODELS[0];
         for(const model of [preferred,...CF_MODELS.filter(x=>x!==preferred)]) candidates.push({provider:'cloudflare',model,ms:12000,invoke:async ms=>{

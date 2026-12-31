@@ -1,0 +1,13 @@
+# Local Kokoro WAV upload (bounded MVP)
+
+The teacher generates/edits a recording on their device. Download and local preview do **not** upload it. An explicit separate action may publish a short recording through the platform's existing shared-lesson audio capability. No inference provider or external URL is called by the upload endpoint.
+
+**Visibility:** existing `/api/audio/<uuid>` URLs are readable by anyone who obtains the URL (including via a shared lesson); the browser cache is public/immutable. This is not a private or revocable recording store. Do not upload student personal data or confidential speech. Once uploaded, a recording may remain even if the draft/lesson is discarded; this MVP does not introduce deletion or garbage collection. Saving an audio block still requires the separate ordinary lesson save.
+
+## Contract
+
+`POST /api/ai/audio-upload` with teacher/admin Bearer authentication, configured JWT secret, `Content-Type: audio/wav`, and **`X-Audio-Share-Consent: public-by-id-v1`**. Request body is the raw binary WAV, not JSON/base64/multipart. The UI must ask the teacher to explicitly confirm public-by-link visibility before adding the consent header; consent is not persistent.
+
+Canonical PCM mono, signed little-endian 16-bit, 24,000 Hz; exactly the 44-byte RIFF/WAVE `fmt ` (16-byte PCM) + `data` header, matching RIFF/data lengths, no trailing chunks/metadata. At most 24 seconds, 1,152,044 bytes. Longer material may still be downloaded locally and edited/split; no hidden truncation. Success (201): `{success:true, audioUrl:"/api/audio/<uuid>", engine:"kokoro-local", durationSeconds, bytes, visibility:"public-by-id"}`. Store `audioUrl` in the same native audio block/track fields as existing server-generated audio. Upload is not idempotent: a repeated successful explicit publish creates a separate recording. Preserve the local WAV on an error/missing acknowledgement rather than automatically retrying.
+
+413 size; 415 MIME; 422 malformed WAV; 403 unauthorized/missing explicit consent; 429 rate guard (`retryAfterSeconds`); 503 secret/storage not configured or D1 write failure. No raw database errors or provider data in response. The extra upload guard is per Worker isolate and per teacher: 3 requests/minute and 12/hour (not a distributed durable quota). The existing generic AI guard remains. Each max upload uses 24 existing `audio_clips` rows, ~1.54 MB of base64 before SQLite overhead, atomic batch. D1 schema unchanged. Existing MP3 and older WAV streaming/ranges untouched. Monitor actual Free Worker CPU and D1 usage on a consenting small staging upload before general production use; local CPU measurements are not production measurements.

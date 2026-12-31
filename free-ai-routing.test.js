@@ -31,7 +31,7 @@ test('existing provider keys and binding alone or incomplete hard-free settings 
 test('local succeeds without hosted consent; private mode never falls through even with configured free providers',async t=>{
   let ok=true;const fetch=t.mock.method(globalThis,'fetch',async(url,request)=>{
     assert.equal(String(url),'http://127.0.0.1:11434/v1/chat/completions');
-    assert.equal(request.redirect,'error');
+    assert.equal(request.redirect,'manual');
     return ok?aiResult({value:42}):new Response('private failure',{status:503});
   });
   const ai={run:t.mock.fn(async()=>{throw Error('unexpected hosted call')})};
