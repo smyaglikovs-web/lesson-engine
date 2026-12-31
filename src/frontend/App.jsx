@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { ArrowUpRight, GraduationCap, MessagesSquare, PanelsTopLeft } from 'lucide-react';
 import { TeacherHeader } from './components/TeacherHeader.jsx';
 import { StudentHeader } from './components/StudentHeader.jsx';
 import { TeacherAuthModal } from './components/TeacherAuthModal.jsx';
@@ -13,13 +14,16 @@ import { DictionaryView } from './components/DictionaryView.jsx';
 import { StudentDashboard } from './components/StudentDashboard.jsx';
 import { generateVocabLesson } from './utils/vocabParser.js';
 import { apiFetch, getAuthHeaders, getAuthToken } from './utils/api.js';
+import { roomExitTarget } from './utils/classroomMode.js';
 import { useFeedback } from './components/ui/FeedbackProvider.jsx';
 
 export default function App() {
   const { toast, confirm } = useFeedback();
 
   const [view, setView] = useState('loading');
+  const [studentHomeRevision, setStudentHomeRevision] = useState(0);
   const [lessons, setLessons] = useState([]);
+  const [lessonListError, setLessonListError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeLesson, setActiveLesson] = useState(null);
   const [editingLesson, setEditingLesson] = useState(null);
@@ -33,6 +37,7 @@ export default function App() {
   const [loginError, setLoginError] = useState(false);
 
   const [roomId, setRoomId] = useState('');
+  const [roomMode, setRoomMode] = useState('live');
   const [viewSubmissionsLesson, setViewSubmissionsLesson] = useState(null);
 
   const didInitRef = useRef(false);
@@ -44,6 +49,10 @@ export default function App() {
     localStorage.removeItem('ls_student_id');
     setIsAuthenticated(false);
     setIsTeacher(false);
+    setLessons([]);
+    setEditingLesson(null);
+    setActiveLesson(null);
+    setViewSubmissionsLesson(null);
     setCurrentUser(null);
     currentUserRef.current = null;
     window.history.pushState({}, '', '/');
@@ -52,6 +61,7 @@ export default function App() {
 
   const fetchLessons = useCallback(async (scope = '') => {
     setLoading(true);
+    setLessonListError(false);
     try {
       const scopeParam = scope ? `?scope=${encodeURIComponent(scope)}` : '';
       const res = await fetch(`/api/lessons${scopeParam}`, { headers: getAuthHeaders() });
@@ -59,65 +69,91 @@ export default function App() {
         handleLogout();
         return;
       }
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) setLessons(data);
-      }
+      if (!res.ok) throw new Error('Lesson list unavailable');
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('Invalid lesson list');
+      setLessons(data);
     } catch (e) {
+      setLessonListError(true);
       console.error('Could not fetch lessons:', e);
     } finally {
       setLoading(false);
     }
   }, [handleLogout]);
 
-  const openLesson = useCallback(async (lessonId, _navigate = true, teacherRole = true) => {
+  const exitClassroom = useCallback((replace = false) => {
+    const target = roomExitTarget(currentUserRef.current);
+    window.history[replace ? 'replaceState' : 'pushState']({}, '', target.path);
+    setIsTeacher(target.isTeacher);
+    setActiveLesson(null);
+    setRoomId('');
+    if (target.isTeacher) fetchLessons();
+    setView(target.view);
+  }, [fetchLessons]);
+
+  const openLesson = useCallback(async (lessonId, navigate = true, teacherRole = true, mode = teacherRole ? 'live' : 'homework') => {
     try {
-      const res = await fetch(`/api/lessons/${lessonId}`, { headers: getAuthHeaders() });
+      const res = await fetch(`/api/lessons/${encodeURIComponent(lessonId)}`, { headers: getAuthHeaders() });
       if (!res.ok) {
         toast.error('Урок не найден или был удалён');
-        setView(teacherRole ? 'library' : 'student_dashboard');
+        exitClassroom(true);
         return;
       }
       const data = await res.json();
       if (data?.error) {
         toast.error(data.error);
+        exitClassroom(true);
         return;
       }
+      if (navigate) {
+        const key = mode === 'practice' ? 'trainer' : mode === 'homework' ? 'homework' : 'room';
+        const params = new URLSearchParams({ [key]: lessonId });
+        if (mode === 'live' && teacherRole) params.set('role', 'teacher');
+        window.history.pushState({}, '', '/?' + params);
+      }
+      setRoomMode(mode);
       setActiveLesson(data);
       setRoomId(lessonId);
       setIsTeacher(teacherRole);
       setView('room');
     } catch {
       toast.error('Ошибка загрузки урока');
+      exitClassroom(true);
     }
-  }, [toast]);
+  }, [toast, exitClassroom]);
 
-  const openRoomSession = useCallback(async (targetRoomId, teacherRole = true) => {
+  const openRoomSession = useCallback(async (targetRoomId, teacherRole = true, navigate = false) => {
     try {
-      const stateRes = await fetch(`/api/rooms/${targetRoomId}/state`, { headers: getAuthHeaders() });
+      const stateRes = await fetch(`/api/rooms/${encodeURIComponent(targetRoomId)}/state`, { headers: getAuthHeaders() });
       if (!stateRes.ok) {
-        await openLesson(targetRoomId, false, teacherRole);
+        await openLesson(targetRoomId, navigate, teacherRole, 'live');
         return;
       }
       const stateData = await stateRes.json();
       const targetLessonId = stateData.lessonId || targetRoomId;
 
-      const lessonRes = await fetch(`/api/lessons/${targetLessonId}`, { headers: getAuthHeaders() });
+      const lessonRes = await fetch(`/api/lessons/${encodeURIComponent(targetLessonId)}`, { headers: getAuthHeaders() });
       if (!lessonRes.ok) {
         toast.error('Урок для этой комнаты не найден');
-        setView(teacherRole ? 'library' : 'student_dashboard');
+        exitClassroom(true);
         return;
       }
       const lessonData = await lessonRes.json();
 
+      if (navigate) {
+        const params = new URLSearchParams({ room: targetRoomId });
+        if (teacherRole) params.set('role', 'teacher');
+        window.history.pushState({}, '', '/?' + params);
+      }
+      setRoomMode('live');
       setActiveLesson(lessonData);
       setRoomId(targetRoomId);
       setIsTeacher(teacherRole);
       setView('room');
     } catch {
-      await openLesson(targetRoomId, false, teacherRole);
+      await openLesson(targetRoomId, navigate, teacherRole, 'live');
     }
-  }, [openLesson, toast]);
+  }, [openLesson, toast, exitClassroom]);
 
   const resolveRoute = useCallback((explicitUser) => {
     const user = explicitUser !== undefined ? explicitUser : currentUserRef.current;
@@ -134,13 +170,13 @@ export default function App() {
 
     if (trainerParam) {
       setIsTeacher(false);
-      openLesson(trainerParam, false, false);
+      openLesson(trainerParam, false, false, 'practice');
       return;
     }
 
     if (hwParam) {
       setIsTeacher(false);
-      openLesson(hwParam, false, false);
+      openLesson(hwParam, false, false, 'homework');
       return;
     }
 
@@ -301,6 +337,7 @@ export default function App() {
         window.history.pushState({}, '', `/?room=${createData.sessionId}&role=teacher`);
         setActiveLesson(lessonData);
         setRoomId(createData.sessionId);
+        setRoomMode('live');
         setIsTeacher(true);
         setView('room');
       }
@@ -368,18 +405,24 @@ export default function App() {
     const generatedLesson = generateVocabLesson('My Saved Vocabulary', 'B2', wordsList);
     setActiveLesson(generatedLesson);
     setRoomId(generatedLesson.id);
+    setRoomMode('practice');
     setView('room');
     setIsTeacher(false);
   };
 
   const isMasterUser = Boolean(currentUser?.isMaster || currentUser?.role === 'admin');
+  const teacherWorkspace = isTeacher && isAuthenticated && view !== 'room';
 
   return (
-    <div className="min-h-screen bg-calm-canvas text-slate-900 font-sans">
+    <div className={`min-h-screen bg-calm-canvas text-slate-900 font-sans ${teacherWorkspace ? 'teacher-workspace' : ''}`}>
+      {isAuthenticated && view !== 'room' && <a className="studio-skip" href="#lesson-content">Перейти к содержимому</a>}
       {isTeacher && isAuthenticated && view !== 'room' && (
         <TeacherHeader
           view={view}
-          setView={setView}
+          setView={next => {
+            if (next === 'create' && view !== 'create') handleCreateNew();
+            else setView(next);
+          }}
           user={currentUser}
           onLogout={handleLogout}
         />
@@ -388,12 +431,13 @@ export default function App() {
       {!isTeacher && isAuthenticated && view !== 'room' && (
         <StudentHeader
           user={currentUser}
+          onHome={() => { setStudentHomeRevision(n => n + 1); setView('student_dashboard'); }}
           onLogout={handleLogout}
           onOpenDictionary={() => setView('dictionary')}
         />
       )}
 
-      <main className={view === 'room' ? 'w-full' : 'max-w-6xl mx-auto px-4 py-8'}>
+      <main id="lesson-content" tabIndex={-1} className={view === 'room' ? 'w-full' : teacherWorkspace ? 'teacher-workspace-main' : 'max-w-6xl mx-auto px-4 py-5 sm:py-8'}>
         {view === 'loading' && (
           <div className="max-w-md mx-auto my-24 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto text-xl animate-pulse">
@@ -404,55 +448,28 @@ export default function App() {
         )}
 
         {view === 'role_select' && (
-          <div className="max-w-md mx-auto my-14 bg-white p-8 sm:p-10 rounded-3xl border border-slate-200/90 shadow-soft text-center space-y-6 animate-slide-up">
-            <div className="w-16 h-16 bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-100 text-indigo-600 rounded-3xl flex items-center justify-center mx-auto text-3xl font-extrabold shadow-2xs">
-              🎓
+          <section aria-labelledby="welcome-heading" className="studio-welcome">
+            <div className="studio-welcome__intro">
+              <p className="studio-eyebrow"><GraduationCap size={21} aria-hidden="true"/> Lesson Engine</p>
+              <h1 id="welcome-heading">Язык начинается<br/>с разговора<span aria-hidden="true">.</span></h1>
+              <p className="studio-lead">Пространство для уроков один на один: учитель готовит занятие, ученик практикуется и видит свой прогресс.</p>
+              <div aria-hidden="true" className="studio-welcome__marks"><span>Aa</span><span>¿?</span><span>…</span></div>
             </div>
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Lesson Engine</h2>
-              <p className="text-slate-500 text-xs mt-1.5 leading-relaxed">
-                Выберите ваш профиль для входа на платформу
-              </p>
+            <div className="studio-welcome__roles">
+              <p className="studio-kicker">Вход на платформу</p>
+              <h2>Выберите кабинет</h2>
+              {[
+                { path: '/student', target: 'auth_student', label: 'Я ученик', text: 'Войти в класс, повторить урок и открыть словарь.', icon: MessagesSquare },
+                { path: '/teacher', target: 'auth_teacher', label: 'Я преподаватель', text: 'Собрать урок, пригласить ученика и проверить работы.', icon: PanelsTopLeft },
+              ].map(({ path, target, label, text, icon: Icon }) => (
+                <button key={target} type="button" className="studio-role" onClick={() => { window.history.pushState({}, '', path); setView(target); }}>
+                  <span className="studio-role__icon"><Icon size={22} aria-hidden="true"/></span>
+                  <span><strong>{label}</strong><small>{text}</small></span>
+                  <ArrowUpRight size={17} aria-hidden="true"/>
+                </button>
+              ))}
             </div>
-
-            <div className="space-y-3 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  window.history.pushState({}, '', '/student');
-                  setView('auth_student');
-                }}
-                className="w-full p-4 rounded-2xl border border-indigo-200 hover:border-indigo-500 bg-indigo-50/40 hover:bg-indigo-50/80 transition text-left flex items-center justify-between cursor-pointer group shadow-2xs"
-              >
-                <div className="flex items-center gap-3.5">
-                  <span className="w-10 h-10 rounded-xl bg-white border border-indigo-100 flex items-center justify-center text-xl shadow-2xs">🧑‍🎓</span>
-                  <div>
-                    <h4 className="font-extrabold text-slate-900 text-sm">Я Ученик</h4>
-                    <p className="text-[11px] text-slate-500 font-medium">Мой словарь, задания и вход в класс</p>
-                  </div>
-                </div>
-                <span className="text-indigo-600 font-extrabold text-sm group-hover:translate-x-1 transition">➔</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  window.history.pushState({}, '', '/teacher');
-                  setView('auth_teacher');
-                }}
-                className="w-full p-4 rounded-2xl border border-slate-200 hover:border-indigo-500 bg-white hover:bg-slate-50 transition text-left flex items-center justify-between cursor-pointer group shadow-2xs"
-              >
-                <div className="flex items-center gap-3.5">
-                  <span className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xl">👨‍🏫</span>
-                  <div>
-                    <h4 className="font-extrabold text-slate-900 text-sm">Я Преподаватель</h4>
-                    <p className="text-[11px] text-slate-500 font-medium">Конструктор уроков, библиотека, ученики</p>
-                  </div>
-                </div>
-                <span className="text-slate-400 group-hover:text-indigo-600 font-extrabold text-sm group-hover:translate-x-1 transition">➔</span>
-              </button>
-            </div>
-          </div>
+          </section>
         )}
 
         {view === 'auth_student' && (
@@ -481,8 +498,10 @@ export default function App() {
 
         {view === 'student_dashboard' && isAuthenticated && (
           <StudentDashboard
-            onOpenLesson={(id) => openLesson(id, true, false)}
-            onJoinRoom={(targetRoomId) => openRoomSession(targetRoomId, false)}
+            key={studentHomeRevision}
+            user={currentUser}
+            onOpenLesson={(id) => openLesson(id, true, false, 'practice')}
+            onJoinRoom={(targetRoomId) => openRoomSession(targetRoomId, false, true)}
             onLaunchVocabTrainer={handleLaunchTrainerFromDictionary}
             onLogout={handleLogout}
           />
@@ -498,6 +517,7 @@ export default function App() {
         {view === 'library' && isTeacher && isAuthenticated && (
           <LibraryView
             lessons={lessons}
+            loadError={lessonListError}
             loading={loading}
             isMaster={isMasterUser}
             onOpenLesson={handleLaunchClassroom}
@@ -527,17 +547,16 @@ export default function App() {
           />
         )}
 
-        {view === 'prompts' && isTeacher && isAuthenticated && <AIPromptsView />}
+        {view === 'prompts' && isTeacher && isAuthenticated && <AIPromptsView onCreateLesson={handleCreateNew} />}
 
         {view === 'room' && activeLesson && (
           <RoomView
+            key={roomMode + ':' + roomId}
+            mode={roomMode}
             activeLesson={activeLesson}
             roomId={roomId}
             isTeacher={isTeacher}
-            onExitRoom={() => {
-              window.history.pushState({}, '', isTeacher ? '/teacher' : '/student');
-              setView(isTeacher && isAuthenticated ? 'library' : 'student_dashboard');
-            }}
+            onExitRoom={() => exitClassroom()}
           />
         )}
 
