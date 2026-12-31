@@ -303,3 +303,13 @@ test('book ZIP reads JSON only and produces repeatable IDs in natural order', as
   assert.deepEqual(await readBookArchive(zip,'book.zip',result),result);
   await assert.rejects(readBookArchive(zipSync({'bad.json':strToU8('!')}),'x.zip'),/bad.json/);
 });
+
+import {remainingPairs} from './src/frontend/utils/lessonOrder.js';
+test('matching consumes one pair, including repeated labels on either side',()=>{
+  const {pairs}=prepareBlock({type:'matching',pairs:[['A','one'],['B','one'],['B','two'],['B','two']]});
+  assert.deepEqual(remainingPairs(pairs,[pairs[0]]),pairs.slice(1));
+  assert.deepEqual(remainingPairs(pairs,[pairs[2]]),pairs.slice(0,3));
+  assert.deepEqual(remainingPairs(pairs,[{left:'A',right:'two'}]),pairs);
+  assert.deepEqual(remainingPairs(pairs,pairs),[]);
+  assert.throws(()=>prepareBlock({type:'matching',pairs:[['','one']]}));
+});

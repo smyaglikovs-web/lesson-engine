@@ -83,8 +83,11 @@ export async function submitHomework(env, payload) {
             const expectedPairs = Array.isArray(b.pairs) ? b.pairs : [];
             blockMax = expectedPairs.length;
             const submittedPairs = Array.isArray(studentAns?.matched) ? studentAns.matched : [];
+            const unused = submittedPairs.slice();
             expectedPairs.forEach(exp => {
-              if (submittedPairs.some(sub => areAnswersEquivalent(sub?.left, exp.left) && areAnswersEquivalent(sub?.right, exp.right))) {
+              const index = unused.findIndex(sub => areAnswersEquivalent(sub?.left, exp.left) && areAnswersEquivalent(sub?.right, exp.right));
+              if (index >= 0) {
+                unused.splice(index, 1);
                 blockEarned++;
               }
             });

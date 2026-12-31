@@ -1,10 +1,10 @@
-import { lessonOrder } from '../utils/lessonOrder.js';
+import { lessonOrder, remainingPairs } from '../utils/lessonOrder.js';
 import React, { useState, useMemo } from 'react';
 import { Link2, ArrowRight, RotateCcw, CheckCircle2 } from 'lucide-react';
 import { playCorrectSound, playWrongSound } from '../utils/sounds.js';
 
 export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
-  const matched = value?.matched || [];
+  const matched = Array.isArray(value?.matched) ? value.matched : [];
   const mistakes = value?.mistakes || 0;
   const [selectedLeft, setSelectedLeft] = useState(null);
   const [wrongPair, setWrongPair] = useState(false);
@@ -12,21 +12,22 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
   const pairs = Array.isArray(block.pairs) ? block.pairs : [];
 
   const rightItems = useMemo(() => {
-    return lessonOrder(pairs.map((p, idx) => ({ id: `r-${idx}`, text: p.right, origIndex: idx })), block.id);
+    return lessonOrder([...new Set(pairs.map(p => p.right))], block.id);
   }, [block.id, JSON.stringify(pairs)]);
 
-  const unmatchedPairs = pairs.filter(p => !matched.some(m => m.left === p.left));
-  const unmatchedRightItems = rightItems.filter(r => !matched.some(m => m.right === r.text));
+  const remaining = remainingPairs(pairs, matched);
+  const leftItems = [...new Set(remaining.map(p => p.left))];
+  const availableRight = new Set(remaining.map(p => p.right));
+  const unmatchedRightItems = rightItems.filter(text => availableRight.has(text));
 
   const handleLeftClick = (leftText) => {
-    if (matched.some(m => m.left === leftText)) return;
     setSelectedLeft(leftText);
     setWrongPair(false);
   };
 
   const handleRightClick = (rightText) => {
-    if (!selectedLeft || matched.some(m => m.right === rightText)) return;
-    const correctPair = pairs.find(p => p.left === selectedLeft && p.right === rightText);
+    if (!leftItems.includes(selectedLeft) || !availableRight.has(rightText)) return;
+    const correctPair = remaining.find(p => p.left === selectedLeft && p.right === rightText);
 
     if (correctPair) {
       playCorrectSound();
@@ -48,7 +49,7 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
     if (onChange) onChange({ matched: [], mistakes: 0 });
   };
 
-  const isCompleted = matched.length === pairs.length && pairs.length > 0;
+  const isCompleted = remaining.length === 0 && pairs.length > 0;
   if (pairs.length === 0) return null;
 
   return (
@@ -91,38 +92,38 @@ export const BlockMatching = ({ block = {}, value = {}, onChange }) => {
       {!isCompleted && (
         <div className="grid grid-cols-2 gap-2.5 sm:gap-4 pt-1">
           <div className="space-y-2">
-            {unmatchedPairs.map((p, idx) => {
-              const isSelected = selectedLeft === p.left;
+            {leftItems.map((leftText) => {
+              const isSelected = selectedLeft === leftText;
               return (
                 <button
-                  key={`left-${idx}`}
+                  key={leftText}
                   type="button"
-                  onClick={() => handleLeftClick(p.left)}
+                  onClick={() => handleLeftClick(leftText)}
                   className={`w-full p-3 min-h-[46px] text-left rounded-xl border font-semibold transition text-xs sm:text-sm flex items-center cursor-pointer break-words leading-snug ${
                     isSelected
                       ? 'bg-indigo-50 border-indigo-500 text-indigo-950 ring-2 ring-indigo-500/20'
                       : 'bg-slate-50/70 border-slate-200 hover:border-indigo-300 hover:bg-white text-slate-800'
                   }`}
                 >
-                  {p.left}
+                  {leftText}
                 </button>
               );
             })}
           </div>
 
           <div className="space-y-2">
-            {unmatchedRightItems.map((rightObj, idx) => (
+            {unmatchedRightItems.map((rightText) => (
               <button
-                key={`right-${idx}`}
+                key={rightText}
                 type="button"
-                onClick={() => handleRightClick(rightObj.text)}
+                onClick={() => handleRightClick(rightText)}
                 className={`w-full p-3 min-h-[46px] text-left rounded-xl border font-semibold transition text-xs sm:text-sm flex items-center cursor-pointer break-words leading-snug ${
-                  wrongPair === rightObj.text && selectedLeft
+                  wrongPair === rightText && selectedLeft
                     ? 'bg-rose-50 border-rose-400 text-rose-900 animate-pulse'
                     : 'bg-slate-50/70 border-slate-200 hover:border-indigo-300 hover:bg-white text-slate-800'
                 }`}
               >
-                {rightObj.text}
+                {rightText}
               </button>
             ))}
           </div>

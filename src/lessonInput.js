@@ -111,10 +111,8 @@ export function prepareBlock(input) {
     requireValue([b.title,b.formula,b.explanation].some(hasText) && (!b.examples || (Array.isArray(b.examples) && b.examples.every(v=>typeof v==='string'))),'Проверьте правило и примеры');
   } else if (type === 'matching') {
     b.pairs=array(b.pairs || b.matches).map(p=>({left:p?.left ?? p?.[0] ?? p?.term,right:p?.right ?? p?.[1] ?? p?.definition}));
-    for (const side of ['left','right']) {
-      const values=b.pairs.map(p=>p[side]);
-      requireValue(strings(values) && new Set(values).size===values.length,'Пустая или повторяющаяся пара');
-    }
+    requireValue(b.pairs.length && b.pairs.every(p=>hasText(p.left) && hasText(p.right)),
+      'Заполните обе стороны каждой пары');
   } else if (type === 'flashcards') {
     b.cards=array(b.cards || b.flashcards).map(c=>({...c,front:c?.front || c?.word || c?.term,back:c?.back || c?.translation || c?.definition || ''}));
     requireValue(b.cards.length && b.cards.every(c=>hasText(c.front)&&typeof c.back==='string'&&(!c.example||hasText(c.example))),'Проверьте текст карточек');

@@ -10,3 +10,13 @@ export function lessonOrder(items, blockId = '') {
   }
   return result;
 }
+
+// A label can belong to several pairs. Consume one occurrence per correct match.
+export function remainingPairs(pairs, matched) {
+  const remaining = pairs.slice();
+  for (const answer of matched) {
+    const index = remaining.findIndex(p => p.left === answer?.left && p.right === answer?.right);
+    if (index >= 0) remaining.splice(index, 1);
+  }
+  return remaining;
+}
