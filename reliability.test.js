@@ -313,3 +313,44 @@ test('matching consumes one pair, including repeated labels on either side',()=>
   assert.deepEqual(remainingPairs(pairs,pairs),[]);
   assert.throws(()=>prepareBlock({type:'matching',pairs:[['','one']]}));
 });
+
+import {planBookUpdate} from './src/bookArchive.js';
+import {booksApi} from './src/api/books.js';
+
+test('owner can back up, rename, delete and restore a book without losing personal work',async()=>{
+  const call=(part,input,master=true)=>booksApi(DB,{method:'POST',json:async()=>input},
+    '/api/books/'+part,'owner',master,(data,status=200)=>({data,status}));
+  const rows=[1,2].map(n=>({id:'shelf-'+n,book:'Shelf',title:'Title '+n,level:'A2',unit:1,section:'Part',pos:n,
+    pages:[{blocks:[{type:'text',text:'Exercise'}]}]}));
+  const spec={book:'Shelf',ids:rows.map(r=>r.id)};
+  await call('import',rows);
+  const {data:{id}}=await call('shelf-1/copy');
+  await submitHomework(env,{lessonId:id,answers:{}});
+  const personal=()=>db.prepare('SELECT * FROM lessons WHERE id=?').get(id);
+  const scores=()=>db.prepare('SELECT * FROM homework_submissions WHERE lesson_id=?').all(id);
+  const original=personal(),saved=scores();
+  assert.ok(original && saved.length);
+  for (const action of ['delete','export','rename'])
+    assert.equal((await call('manage/'+action,{...spec,name:'New'},false)).status,403);
+  assert.equal((await call('manage/delete',{...spec,ids:['shelf-1']})).status,409);
+  assert.equal((await call('manage/delete',{...spec,ids:['shelf-1','other']})).status,409);
+  assert.equal((await call('manage/rename',{...spec,name:'Demo'})).status,409);
+  assert.equal((await call('manage/rename',{...spec,name:'New'})).data.changed,2);
+  assert.equal((await call('manage/delete',spec)).status,409);
+  spec.book='New';
+  const backup=(await call('manage/export',spec)).data;
+  assert.equal(backup.length,2);
+  assert.equal(backup[1].folder_name,'New / Part');
+  const plan=planBookUpdate([{...rows[0],title:'Revised'},{...rows[1],id:'shelf-3',pos:3}],backup);
+  assert.equal(plan.kept,1);
+  assert.equal(plan.added,1);
+  assert.equal(plan.replaced,1);
+  assert.equal((await call('import',plan.items)).data.changed,2);
+  assert.equal((await call('manage/delete',spec)).status,409);
+  assert.equal((await call('manage/delete',{...spec,ids:[...spec.ids,'shelf-3']})).data.changed,3);
+  assert.deepEqual(personal(),original);
+  assert.deepEqual(scores(),saved);
+  assert.equal((await call('import',backup)).data.changed,2);
+  assert.deepEqual((await call('manage/export',spec)).data,backup);
+  assert.throws(()=>planBookUpdate([{...rows[0],section:'Unrelated'}],backup));
+});

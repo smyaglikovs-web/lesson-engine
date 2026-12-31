@@ -12,6 +12,45 @@ function valid(row) {
     row.pages.every(p => Array.isArray(p?.blocks) && p.blocks.every(b => typeof b?.type === 'string'));
 }
 
+// Compare the confirmed set inside the write, so a stale tab cannot remove new lessons.
+const confirmedBook = `book = ?
+  AND (SELECT count(*) FROM book_lessons WHERE book = ?) = json_array_length(?)
+  AND NOT EXISTS (SELECT 1 FROM book_lessons
+    WHERE book = ? AND id NOT IN (SELECT value FROM json_each(?)))`;
+
+async function manageBook(db, request, action, respond) {
+  const {book, ids, name} = await request.json().catch(()=>null) || {};
+  if (typeof book !== 'string' || !book.trim() || !Array.isArray(ids) || !ids.length ||
+      !ids.every(id=>typeof id==='string') || new Set(ids).size!==ids.length)
+    return respond({error:'Проверьте название и список уроков'},400);
+
+  if (action === 'export') {
+    if (ids.length>12) return respond({error:'Слишком много уроков в запросе'},400);
+    const {results}=await db.prepare(`SELECT * FROM book_lessons WHERE book=? AND id IN
+      (SELECT value FROM json_each(?)) ORDER BY unit,pos`).bind(book,JSON.stringify(ids)).all();
+    if (results.length!==ids.length) return respond({error:'Обновите список учебников'},409);
+    return respond(results.map(({data,...row})=>({...JSON.parse(data),...row})));
+  }
+
+  const confirmed=[book,book,JSON.stringify(ids),book,JSON.stringify(ids)];
+  let statement;
+  if (action === 'rename') {
+    if (typeof name!=='string' || !name.trim() || name.trim().length>180 || name.trim()===book)
+      return respond({error:'Введите новое название до 180 символов'},400);
+    statement=db.prepare(`UPDATE book_lessons SET book=?,
+      data=json_set(data,'$.folder_name',? || ' / ' || section)
+      WHERE ${confirmedBook} AND NOT EXISTS
+      (SELECT 1 FROM book_lessons WHERE book=? COLLATE NOCASE)`)
+      .bind(name.trim(),name.trim(),...confirmed,name.trim());
+  } else {
+    statement=db.prepare(`DELETE FROM book_lessons WHERE ${confirmedBook}`).bind(...confirmed);
+  }
+  const result=await statement.run();
+  const changed=result.meta?.changes ?? result.changes;
+  if (!changed) return respond({error:'Состав учебника изменился или название занято. Обновите библиотеку.'},409);
+  return respond({changed});
+}
+
 export async function booksApi(db, request, path, owner, master, respond) {
   if (!owner) return respond({error:'Требуется вход преподавателя'}, 403);
   if (path === '/api/books' && request.method === 'GET') {
@@ -19,6 +58,11 @@ export async function booksApi(db, request, path, owner, master, respond) {
       'SELECT id,book,level,unit,section,pos,title FROM book_lessons ORDER BY book,unit,pos'
     ).all();
     return respond(results);
+  }
+  const management=path.match(/^\/api\/books\/manage\/(export|rename|delete)$/);
+  if (management && request.method==='POST') {
+    if (!master) return respond({error:'Только для владельца'},403);
+    return manageBook(db,request,management[1],respond);
   }
   if (path === '/api/books/import' && request.method === 'POST') {
     if (!master) return respond({error:'Только для владельца'}, 403);

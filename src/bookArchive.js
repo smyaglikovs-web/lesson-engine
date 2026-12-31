@@ -50,3 +50,23 @@ export async function readBookArchive(bytes,fileName,existing=[]) {
   }
   return result;
 }
+
+// Match the selected volume even after a rename. Missing ZIP entries are never removed.
+export function planBookUpdate(incoming, current) {
+  const book=current[0]?.book;
+  if (!book || !incoming.length || new Set(incoming.map(r=>r.book)).size!==1)
+    throw Error('Выберите ZIP с одним учебником');
+  const slot = r=>JSON.stringify([r.section,r.pos]);
+  const existing=new Map(current.map(r=>[slot(r),r]));
+  if (existing.size!==current.length || new Set(incoming.map(slot)).size!==incoming.length)
+    throw Error('Повторяются номера уроков в разделе');
+  let replaced=0;
+  const items=incoming.map(row=>{
+    const before=existing.get(slot(row));
+    if (before) replaced++;
+    return {...row,book,level:before?.level || current[0].level,
+      id:before?.id || row.id,before};
+  });
+  if (!replaced) throw Error('Разделы и номера уроков не совпадают. Проверьте ZIP.');
+  return {items,replaced,added:items.length-replaced,kept:current.length-replaced};
+}
