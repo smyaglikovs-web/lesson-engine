@@ -31,12 +31,15 @@ const mf=new Miniflare({modules:true,script:bundle.outputFiles[0].text,compatibi
   const body=await request.json();
   if(body.model===model&&body.max_completion_tokens===850&&body.messages?.[0]?.content.includes('distinct English vocabulary items for an adult learner')){
    const data=JSON.parse(body.messages[1].content);const {topic,level,count,avoidWords}=data;
-   if(Object.keys(data).sort().join(',')!=='avoidWords,count,level,topic'||!Array.isArray(avoidWords)||!Number.isInteger(count)||count<1||count>8||avoidWords.length+count>40||JSON.stringify(avoidWords)!==JSON.stringify(rows40.slice(0,avoidWords.length).map(w=>w.word))){unexpected++;return new Response('Unexpected topic data blocked',{status:403});}
-   if(!(topic==='Working with a new team'&&level==='C1')&&!(topic==='Workplace dialogue retry'&&level==='B2')){unexpected++;return new Response('Unexpected topic blocked',{status:403});}
+   if(Object.keys(data).sort().join(',')!=='avoidWords,count,level,topic'||!Array.isArray(avoidWords)||!Number.isInteger(count)||count<1||count>(topic==='legacy batch'?8:5)||avoidWords.length+count>40||JSON.stringify(avoidWords)!==JSON.stringify(rows40.slice(0,avoidWords.length).map(w=>w.word))){unexpected++;return new Response('Unexpected topic data blocked',{status:403});}
+   if(!(['Working with a new team','legacy batch'].includes(topic)&&level==='C1')&&!(['Workplace dialogue retry','work','work length','work invalid'].includes(topic)&&level==='B2')){unexpected++;return new Response('Unexpected topic blocked',{status:403});}
    topicCalls.push({topic,level,count,avoidWords});
-   if(topic==='Workplace dialogue retry'&&avoidWords.length===8&&!quotaInjected){quotaInjected=true;return new Response('Unpublished mock quota body',{status:429,headers:{'Retry-After':'1'}});}
-   if(topic==='Workplace dialogue retry'&&avoidWords.length===16&&!errorInjected){errorInjected=true;return new Response('Unpublished mock service body',{status:503});}
-   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({words:rows40.slice(avoidWords.length,avoidWords.length+count)})}}]});
+   if(topic==='Workplace dialogue retry'&&avoidWords.length===5&&!quotaInjected){quotaInjected=true;return new Response('Unpublished mock quota body',{status:429,headers:{'Retry-After':'1'}});}
+   if(topic==='Workplace dialogue retry'&&avoidWords.length===10&&!errorInjected){errorInjected=true;return new Response('Unpublished mock service body',{status:503});}
+   let words=rows40.slice(avoidWords.length,avoidWords.length+count).map(w=>({...w}));
+   if(topic==='work'&&avoidWords.length===0){words[2].example='I followed up after the meeting.';words[4]={...words[0],word:' NEGOTIATE ',example:'We negotiate a price.'};}
+   if(topic==='work invalid')words=words.map(w=>({...w,translation:'unknown'}));
+   return Response.json({choices:[{finish_reason:topic==='work length'?'length':'stop',message:{content:JSON.stringify({words})}}]});
   }
   if(body.model!==model||body.max_completion_tokens!==850||!body.messages?.[0]?.content.includes('Suggest bilingual vocabulary')){unexpected++;return new Response('Unexpected task blocked',{status:403});}
   const data=JSON.parse(body.messages[1].content);if(!Array.isArray(data.items)||data.items.length>6||data.items.some(it=>Object.keys(it).some(k=>!['index','word','translation','needTranslation','needExample'].includes(k)))){unexpected++;return new Response('Unexpected data blocked',{status:403});}

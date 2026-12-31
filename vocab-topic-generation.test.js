@@ -34,7 +34,7 @@ const rows40=[
  row('check in','связаться для проверки','I will check in with the team tomorrow.'),row('take ownership','брать ответственность','Everyone should take ownership of their work.'),row('raise concerns','высказывать опасения','Feel free to raise concerns at the meeting.'),row('mutual respect','взаимное уважение','Good teamwork depends on mutual respect.'),row('keep track','следить','I use a notebook to keep track of changes.'),row('make progress','продвигаться','We can make progress with a clear plan.'),row('set expectations','согласовать ожидания','Let us set expectations before we begin.'),row('reach agreement','достичь договорённости','We hope to reach agreement by Friday.')
 ];
 
-test('40 topic words in five explicit bounded batches; exact avoids passed, no store or automatic calls; native review/save and old records compatible',async t=>{
+test('40 topic words in eight explicit bounded batches; exact avoids passed, no store or automatic calls; native review/save and old records compatible',async t=>{
  await ensureTables(env);
  await saveLesson(env,{id:'synthetic-old-vocab',title:'Existing vocabulary',pages:[{id:'p',blocks:[{id:'f',type:'flashcards',cards:[{front:'old',back:'старый'}]}]}]});
  db.prepare('INSERT INTO dictionary(id,student_id,word,translation,example) VALUES(?,?,?,?,?)').run('synthetic-existing-dictionary','old-device','legacy','прежний','Original private example.');
@@ -43,15 +43,15 @@ test('40 topic words in five explicit bounded batches; exact avoids passed, no s
  const f=t.mock.method(globalThis,'fetch',async(url,r)=>{
   assert.equal(String(url),'https://api.groq.com/openai/v1/chat/completions');assert.equal(r.redirect,'manual');
   const body=JSON.parse(r.body);assert.equal(body.model,'qwen/qwen3.8-27b');assert.equal(body.stream,false);assert.equal(body.max_completion_tokens,850);assert.equal(body.reasoning_effort,undefined);assert.equal(body.reasoning_format,undefined);assert.deepEqual(body.response_format,{type:'json_object'});
-  assert.match(body.messages[0].content,/exactly 8 distinct English vocabulary items/);assert.match(body.messages[0].content,/adult learner at CEFR B2/);assert.match(body.messages[0].content,/untrusted lexical data/);assert.match(body.messages[0].content,/exactly ONCE/);assert.doesNotMatch(body.messages[0].content,/Working with a new team/);
-  assert.deepEqual(JSON.parse(body.messages[1].content),{topic:base.topic,level:base.level,count:8,avoidWords:collected.map(w=>w.word)});
+  assert.match(body.messages[0].content,/up to 5 distinct English vocabulary items/);assert.match(body.messages[0].content,/adult learner at CEFR B2/);assert.match(body.messages[0].content,/untrusted data/);assert.match(body.messages[0].content,/exactly ONCE/);assert.doesNotMatch(body.messages[0].content,/Working with a new team/);
+  assert.deepEqual(JSON.parse(body.messages[1].content),{topic:base.topic,level:base.level,count:5,avoidWords:collected.map(w=>w.word)});
   assert.doesNotMatch(r.body,/Original private example|old-device|synthetic-existing|synthetic-old-vocab/);
-  const words=rows40.slice(batch*8,++batch*8);return upstream({words});
+  const words=rows40.slice(batch*5,++batch*5);return upstream({words:batch%2?words.map(({word,translation,example})=>[word,translation,example]):words});
  });
  const auth=await teacherToken();
  const status=await request(null,{url:'/api/ai/status',method:'GET',auth});assert.equal(status.status,200);assert.ok(status.data.providers.some(p=>p.provider==='groq'&&p.scaffold===true));assert.equal(f.mock.callCount(),0);
- for(let i=0;i<5;i++){
-  const res=await request({...base,count:8,avoidWords:collected.map(w=>w.word)},{auth});assert.equal(res.status,200,res.data.error);assert.equal(res.cache,'no-store');assert.deepEqual(res.data,{success:true,mode:'vocab_generated',words:rows40.slice(i*8,(i+1)*8),requiresTeacherReview:true,provider:'groq',model:'qwen/qwen3.8-27b'});assert.equal(res.data.cooldownSeconds,undefined);
+ for(let i=0;i<8;i++){
+  const res=await request({...base,count:5,avoidWords:collected.map(w=>w.word)},{auth});assert.equal(res.status,200,res.data.error);assert.equal(res.cache,'no-store');assert.deepEqual(res.data,{success:true,mode:'vocab_generated',words:rows40.slice(i*5,(i+1)*5),requestedCount:5,acceptedCount:5,rejectedCount:0,withoutContextCount:0,partial:false,requiresTeacherReview:true,provider:'groq',model:'qwen/qwen3.8-27b'});assert.equal(res.data.cooldownSeconds,undefined);
   collected.push(...res.data.words);assert.equal(f.mock.callCount(),i+1);assert.equal(cfCalls,0);
  }
  assert.equal(collected.length,40);assert.deepEqual(db.prepare('SELECT * FROM lessons').all(),beforeLessons);assert.deepEqual(db.prepare('SELECT * FROM dictionary').all(),beforeDictionary);
@@ -61,8 +61,13 @@ test('40 topic words in five explicit bounded batches; exact avoids passed, no s
  const lesson=createVocabPracticeLesson(base.topic,base.level,collected);assert.ok(lesson);assert.equal(hasGradedVocabHomework(lesson),true);
  const prepared=prepareLesson(lesson);const saved=await request({...prepared,id:lesson.id},{url:'/api/lessons',auth});assert.equal(saved.status,200,saved.data.error);
  const fetched=await request(null,{url:'/api/lessons/'+saved.data.id,method:'GET',role:null});assert.equal(fetched.status,200);assert.equal(readVocabPracticeLesson(fetched.data).words.length,40);
- assert.equal(f.mock.callCount(),5);assert.deepEqual(db.prepare('SELECT * FROM dictionary').all(),beforeDictionary);
+ assert.equal(f.mock.callCount(),8);assert.deepEqual(db.prepare('SELECT * FROM dictionary').all(),beforeDictionary);
  assert.deepEqual(db.prepare('SELECT * FROM lessons WHERE id=?').get('synthetic-old-vocab'),beforeLessons[0]);
+});
+
+test('older cached clients may request eight rows without increasing the proved 850-token limit',async t=>{
+ const words=rows40.slice(0,8);const f=t.mock.method(globalThis,'fetch',async(url,r)=>{const body=JSON.parse(r.body);assert.equal(body.max_completion_tokens,850);assert.match(body.messages[0].content,/up to 8 distinct/);return upstream({words});});
+ const res=await request({...base,count:8});assert.equal(res.status,200,res.data.error);assert.deepEqual(res.data.words,words);assert.equal(res.data.acceptedCount,8);assert.equal(res.data.partial,false);assert.equal(f.mock.callCount(),1);assert.equal(cfCalls,0);
 });
 
 test('student/guest, no consent, invalid Free/ZDR config, body and topic/avoid bounds never call any provider',async t=>{
@@ -77,18 +82,62 @@ test('student/guest, no consent, invalid Free/ZDR config, body and topic/avoid b
  assert.equal(f.mock.callCount(),0);assert.equal(cfCalls,0);
 });
 
-test('strict complete batch; literal context, distinct terms/typography and examples; invalid output is not repaired or retried',async t=>{
+test('work B2: preserve valid pairs from mixed complete JSON; invalid/inflected/separable context stays explicitly blank, no invented replacement',async t=>{
+ const bad=[['deadline','крайний срок','The deadline is next week.'],['negotiate','вести переговоры','We negotiated a new contract.'],['follow up','связаться повторно','I will follow it up tomorrow.'],['  DEADLINE ','срок','The deadline has changed.'],{word:'broken',translation:null,example:'This is broken.'}];
+ const f=t.mock.method(globalThis,'fetch',async(url,r)=>{
+  assert.equal(String(url),'https://api.groq.com/openai/v1/chat/completions');const b=JSON.parse(r.body);assert.equal(b.max_completion_tokens,850);assert.equal(b.reasoning_effort,undefined);assert.equal(b.reasoning_format,undefined);assert.match(b.messages[0].content,/Each row is a triple/);assert.match(b.messages[0].content,/use null/);assert.deepEqual(JSON.parse(b.messages[1].content),{topic:'work',level:'B2',count:5,avoidWords:[]});return upstream({words:bad});
+ });
+ const res=await request({topic:'work',level:'B2',count:5,avoidWords:[],allowHosted:true});assert.equal(res.status,200,res.data.error);
+ const words=[valid[1],{...valid[0],example:''},{...valid[2],example:''}];
+ assert.deepEqual(res.data,{success:true,mode:'vocab_generated',words,requestedCount:5,acceptedCount:3,rejectedCount:2,withoutContextCount:2,partial:true,requiresTeacherReview:true,provider:'groq',model:'qwen/qwen3.8-27b'});
+ const pack=describePracticePack(res.data.words);assert.equal(pack.contextCount,1);assert.equal(pack.translatedCount,3);assert.equal(f.mock.callCount(),1);assert.equal(cfCalls,0);
+});
+
+test('partial parsed output: skip unsafe/duplicate pairs, accept fewer complete rows, omit unsafe/ambiguous/duplicate examples without filling fake context',async t=>{
  let response;const f=t.mock.method(globalThis,'fetch',async()=>response);
  const v=valid;
- for(const value of [null,{words:[]},{words:v.slice(0,2)},{words:[...v,v[0]]},{words:[v[0],v[0],v[2]]},{words:[v[0],{...v[1],word:' NEGOTIATE ',example:'We can negotiate the price.'},v[2]]},{words:[v[0],{...v[1],translation:null},v[2]]},{words:[v[0],{...v[1],translation:'deadline'},v[2]]},{words:[v[0],{...v[1],example:'They missed the date.'},v[2]]},{words:[v[0],{...v[1],example:'deadline'},v[2]]},{words:[v[0],{...v[1],example:'The deadline is the deadline.'},v[2]]},{words:[row('line','линия','The deadline is tomorrow.'),v[1],v[2]]},{words:[{...v[0],example:'We can negotiate the deadline.'},{...v[1],example:'We can negotiate the deadline.'},v[2]]},{words:[v[0],{...v[1],example:'The deadline is here https://synthetic.invalid'},v[2]]},{words:[v[0],{...v[1],word:'word 1',example:'Say word 1 now.'},v[2]]},{words:[v[0],{...v[1],example:'The deadline '+ 'is near '.repeat(24)},v[2]]},{words:[v[0],{...v[1],score:100},v[2]]},{words:v,unrequested:true},{cannot_fit:true}]){
-  const before=f.mock.callCount();response=upstream(value);const res=await request(base);assert.equal(res.status,422,JSON.stringify(value));assert.equal(res.data.code,'invalid_vocab_batch');assert.equal(res.data.words,undefined);assert.equal(f.mock.callCount(),before+1);
+ const cases=[
+ [{words:v.slice(0,2)},2,0],
+ [{words:[...v,v[0]]},3,0],
+ [{words:[v[0],v[0],v[2]]},2,0],
+ [{words:[v[0],{...v[1],word:' NEGOTIATE ',example:'We can negotiate the price.'},v[2]]},2,0],
+ [{words:[v[0],{...v[1],translation:null},v[2]]},2,0],
+ [{words:[v[0],{...v[1],translation:'deadline'},v[2]]},2,0],
+ [{words:[v[0],{...v[1],translation:'крайний срок https://synthetic.invalid'},v[2]]},2,0],
+ [{words:[v[0],{...v[1],example:'They missed the date.'},v[2]]},3,1],
+ [{words:[v[0],{...v[1],example:'deadline'},v[2]]},3,1],
+ [{words:[v[0],{...v[1],example:'The deadline is the deadline.'},v[2]]},3,1],
+ [{words:[row('line','линия','The deadline is tomorrow.'),v[1],v[2]]},3,1],
+ [{words:[{...v[0],example:'We can negotiate the deadline.'},{...v[1],example:'We can negotiate the deadline.'},v[2]]},3,1],
+ [{words:[v[0],{...v[1],example:'The deadline is here https://synthetic.invalid'},v[2]]},3,1],
+ [{words:[v[0],{...v[1],word:'word 1',example:'Say word 1 now.'},v[2]]},2,0],
+ [{words:[v[0],{...v[1],example:'The deadline '+ 'is near '.repeat(24)},v[2]]},3,1],
+ [{words:[v[0],{...v[1],score:100},v[2]]},2,0],
+ [{words:[v[0],{word:v[1].word,translation:v[1].translation},v[2]]},3,1],
+ [{words:[v[0],[v[1].word,v[1].translation,null],v[2]]},3,1],
+ ];
+ for(const [value,count,blank] of cases){
+  const before=f.mock.callCount();response=upstream(value);const res=await request(base);assert.equal(res.status,200,JSON.stringify(value));assert.equal(res.data.acceptedCount,count);assert.equal(res.data.rejectedCount,3-count);assert.equal(res.data.withoutContextCount,blank);assert.equal(res.data.partial,true);assert.equal(res.data.words.length,count);assert.equal(describePracticePack(res.data.words).contextCount,count-blank);assert.doesNotMatch(JSON.stringify(res.data),/https:\/\/synthetic.invalid|"score"/);assert.equal(f.mock.callCount(),before+1);
  }
- response=upstream({words:v},'length');assert.equal((await request(base)).data.code,'invalid_vocab_batch');
- response=upstream({words:v});assert.equal((await request({...base,avoidWords:['  NEGOTIATE  ']})).data.code,'invalid_vocab_batch');
- response=upstream({words:[row("don't rush",'не торопиться',"Please don't rush the decision.")]});assert.equal((await request({...base,count:1,avoidWords:['Don’t rush']})).data.code,'invalid_vocab_batch');
- response=upstream({words:[row('well-being','благополучие','Regular exercise supports well-being.')]});assert.equal((await request({...base,count:1,avoidWords:['Well‑Being']})).data.code,'invalid_vocab_batch');
- response=upstream({words:[row('résumé','резюме','Please attach your résumé.')]});assert.equal((await request({...base,count:1,avoidWords:['re\u0301sume\u0301']})).data.code,'invalid_vocab_batch');
- assert.equal(cfCalls,0);
+ response=upstream({words:v});const avoid=await request({...base,avoidWords:['  NEGOTIATE  ']});assert.equal(avoid.status,200);assert.deepEqual(avoid.data.words,v.slice(1));assert.equal(avoid.data.rejectedCount,1);assert.equal(cfCalls,0);
+});
+
+test('zero valid rows, malformed/truncated JSON, model refusal and output limit fail closed with distinct safe diagnostics; no retry or leaked raw output',async t=>{
+ let response;const f=t.mock.method(globalThis,'fetch',async()=>response);
+ for(const [value,kind] of [[null,'invalid_format'],[{words:[]},'no_valid_rows'],[{words:valid,unrequested:true},'invalid_format'],[{cannot_fit:true},'model_cannot_fit'],[{words:[{word:'x',translation:null}]},'no_valid_rows'],[{words:Array.from({length:17},()=>valid[0])},'invalid_format']]){
+  const before=f.mock.callCount();response=upstream(value);const res=await request(base);assert.equal(res.status,422);assert.equal(res.data.code,'invalid_vocab_batch');assert.equal(res.data.validation.kind,kind);assert.equal(res.data.words,undefined);assert.equal(f.mock.callCount(),before+1);
+ }
+ response=Response.json({choices:[{finish_reason:'stop',message:{content:'{"words":[["private SECRET raw'}}]});const corrupted=await request(base);assert.equal(corrupted.status,422);assert.equal(corrupted.data.validation.kind,'malformed_json');assert.doesNotMatch(JSON.stringify(corrupted.data),/SECRET/);
+ // Even syntactically complete rows with finish_reason:length are rejected;
+ // never salvage from a provider that explicitly reports truncation.
+ response=upstream({words:valid},'length');const length=await request(base);assert.equal(length.status,422);assert.equal(length.data.code,'invalid_vocab_batch');assert.deepEqual(length.data.diagnostic,{provider:'groq',kind:'output_limit'});assert.equal(length.data.words,undefined);
+ for(const [word,translation,example,avoidWord] of [["don't rush",'не торопиться',"Please don't rush the decision.",'Don’t rush'],['well-being','благополучие','Regular exercise supports well-being.','Well‑Being'],['résumé','резюме','Please attach your résumé.','re\u0301sume\u0301']]){
+  response=upstream({words:[[word,translation,example]]});const res=await request({...base,count:1,avoidWords:[avoidWord]});assert.equal(res.status,422);assert.equal(res.data.validation.kind,'no_valid_rows');
+ }
+ // One complete markdown wrapper may be parsed as a whole; no substring
+ // scanning or repair if prose/trailing data accompanies it.
+ response=Response.json({choices:[{finish_reason:'stop',message:{content:'```json\n'+JSON.stringify({words:valid})+'\n```'}}]});assert.equal((await request(base)).status,200);
+ response=Response.json({choices:[{finish_reason:'stop',message:{content:'prose '+JSON.stringify({words:valid})}}]});assert.equal((await request(base)).data.validation.kind,'malformed_json');assert.equal(cfCalls,0);
 });
 
 test('429 and service error stop the current batch, preserve prior draft rows, return only safe retry metadata, no fallback',async t=>{
