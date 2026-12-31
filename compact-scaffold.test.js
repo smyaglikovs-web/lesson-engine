@@ -33,7 +33,7 @@ function verifyDraft(result,expected){
 
 test('actual teacher scaffold API makes exactly one bounded free call, native heading pages/read/MC, separate exact audio script and explicit save',async t=>{
   const f=t.mock.method(globalThis,'fetch',async(url,r)=>{assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');const b=JSON.parse(r.body);
-    assert.equal(b.max_completion_tokens,850);assert.equal(b.reasoning_effort,'none');assert.equal(b.model,'qwen/qwen3.8-27b');assert.match(b.messages[0].content,/ONLY ONE factual/);assert.match(b.messages[0].content,/EDITABLE STARTER/);assert.equal(JSON.parse(b.messages[1].content).sourceText,'');return response(fixture);});
+    assert.equal(b.max_completion_tokens,850);assert.equal(b.reasoning_effort,undefined);assert.equal(b.reasoning_format,undefined);assert.equal(b.model,'qwen/qwen3.8-27b');assert.match(b.messages[0].content,/ONLY ONE factual/);assert.match(b.messages[0].content,/EDITABLE STARTER/);assert.equal(JSON.parse(b.messages[1].content).sourceText,'');return response(fixture);});
   const e={...env,DB},before=(await request(e,undefined,'teacher','synthetic-scaffold-teacher','/api/lessons')).data;
   const r=await request(e,payload);assert.equal(r.status,200,r.data.error);const lesson=verifyDraft(r.data,reading);
   assert.equal(f.mock.callCount(),1);assert.ok(freeAiStatus(e).providers.some(p=>p.provider==='groq'&&p.scaffold));
