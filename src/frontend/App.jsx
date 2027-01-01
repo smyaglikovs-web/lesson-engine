@@ -10,7 +10,7 @@ import { roomExitTarget } from './utils/classroomMode.js';
 import { useFeedback } from './components/ui/FeedbackProvider.jsx';
 import { DeferredView, lazyView } from './components/ui/DeferredView.jsx';
 import { StudentInviteView } from './components/StudentInviteView.jsx';
-import { inviteFromHash,studentAssignmentUrl } from './utils/managedStudentLinks.js';
+import { inviteFromHash,telegramAccessFromHash,studentAssignmentUrl } from './utils/managedStudentLinks.js';
 
 const LibraryView = lazyView(() => import('./components/LibraryView.jsx'), 'LibraryView');
 const StudentsView = lazyView(() => import('./components/StudentsView.jsx'), 'StudentsView');
@@ -35,6 +35,7 @@ export default function App() {
   const [activeAssignment,setActiveAssignment]=useState(null);
   const [assignmentNotice,setAssignmentNotice]=useState('');
   const pendingInviteRef=useRef(null);
+  const pendingTelegramRef=useRef(null);
   const assignmentRequest=useRef(0);
   const [editingLesson, setEditingLesson] = useState(null);
 
@@ -55,7 +56,7 @@ export default function App() {
   const didInitRef = useRef(false);
 
   const handleLogout = useCallback(() => {
-    lessonRequestVersion.current++;assignmentRequest.current++;pendingInviteRef.current=null;
+    lessonRequestVersion.current++;assignmentRequest.current++;pendingInviteRef.current=null;pendingTelegramRef.current=null;
     const expected=getBoundAuthToken()??getAuthToken();
     if(!clearAuthTokens(expected)){window.location.reload();return;}
     for(const key of ['ls_student_name','ls_student_id'])try{localStorage.removeItem(key);}catch{}
@@ -197,14 +198,15 @@ export default function App() {
     const pathname = window.location.pathname.toLowerCase();
     const params = new URLSearchParams(window.location.search);
     assignmentRequest.current++;
-    const invite=inviteFromHash(window.location.hash);
-    if(invite){
-      pendingInviteRef.current=invite;
+    const invite=inviteFromHash(window.location.hash),telegram=telegramAccessFromHash(window.location.hash);
+    if(invite||telegram){
+      pendingInviteRef.current=invite;pendingTelegramRef.current=telegram;
       window.history.replaceState({},'',window.location.pathname+window.location.search);
     }
     if(pendingInviteRef.current){
       setIsTeacher(false);setView('student_invite');return;
     }
+    if(pendingTelegramRef.current){setIsTeacher(false);setView('student_handoff');return;}
     const assignmentParam=params.get('assignment');
     if(assignmentParam){openAssignment(assignmentParam,false,user);return;}
     setActiveAssignment(null);
@@ -288,9 +290,9 @@ export default function App() {
     invalidateAuthSession();setView('loading');setAuthCheckError(false);
     // Remove the token fragment immediately: never include it in request URLs
     // or history. Reading the invitation does not consume it.
-    const invite=inviteFromHash(window.location.hash);
-    if(invite){
-      pendingInviteRef.current=invite;
+    const invite=inviteFromHash(window.location.hash),telegram=telegramAccessFromHash(window.location.hash);
+    if(invite||telegram){
+      pendingInviteRef.current=invite;pendingTelegramRef.current=telegram;
       window.history.replaceState({},'',window.location.pathname+window.location.search);
     }
     let identifiedUser=null;let token=getAuthToken();
@@ -301,7 +303,7 @@ export default function App() {
         const data=await apiFetch('/api/auth/me',{auth:false,headers:{Authorization:`Bearer ${token}`},timeoutMs:12000});
         if(getAuthToken()!==token){window.location.reload();return;}
         if(!data?.user)throw Error('Сервер не подтвердил профиль.');
-        identifiedUser=data.user;
+        identifiedUser={...data.user,telegramEnabled:data.features?.telegram===true};
       }catch(e){
         if(getAuthToken()!==token){window.location.reload();return;}
         if(e.status===401||e.status===403){if(!clearAuthTokens(token)){window.location.reload();return;}token='';}
@@ -342,12 +344,13 @@ export default function App() {
     };
   }, []);
 
-  const handleAuthSuccess = (user,token) => {
+  const handleAuthSuccess = (user,token,targetPath) => {
     // Login itself intentionally switches the account. Start a fresh document
     // and verify the exact saved JWT there; never bind it to a prior UI.
     if(!token||getAuthToken()!==token){invalidateAuthSession();window.location.reload();return;}
     invalidateAuthSession();
-    window.location.replace(user.role==='teacher'||user.role==='admin'||user.isMaster?'/teacher':'/student');
+    const safeTarget=user.managedStudent&&typeof targetPath==='string'&&(targetPath==='/student'||/^\/\?assignment=asn_[a-f0-9-]{36}$/.test(targetPath));
+    window.location.replace(safeTarget?targetPath:user.role==='teacher'||user.role==='admin'||user.isMaster?'/teacher':'/student');
   };
 
   const handleTeacherLogin = async (passwordInput) => {
@@ -459,7 +462,7 @@ export default function App() {
 
   const adaptiveVocab = useMemo(() => roomMode === 'practice' ? readVocabPracticeLesson(activeLesson) : null, [roomMode, activeLesson]);
   const isMasterUser = Boolean(currentUser?.isMaster || currentUser?.role === 'admin');
-  const entryView=view==='student_invite'||view==='assignment_access';
+  const entryView=view==='student_invite'||view==='student_handoff'||view==='assignment_access';
   const teacherWorkspace = isTeacher && isAuthenticated && view !== 'room' && !entryView;
 
   return (
@@ -497,6 +500,8 @@ export default function App() {
           </div>
         )}
 
+        {view==='student_handoff'&&pendingTelegramRef.current&&<StudentInviteView telegram token={pendingTelegramRef.current} user={currentUser}
+          onAccepted={handleAuthSuccess} onCancel={()=>{pendingTelegramRef.current=null;resolveRouteRef.current();}}/>}
         {view==='student_invite'&&pendingInviteRef.current&&<StudentInviteView token={pendingInviteRef.current} user={currentUser}
           onAccepted={handleAuthSuccess} onCancel={()=>{pendingInviteRef.current=null;resolveRouteRef.current();}}/>}
         {view==='assignment_access'&&<section className="paper-auth" aria-labelledby="assignment-access-title">
@@ -584,6 +589,7 @@ export default function App() {
             loadError={lessonListError}
             loading={loading}
             isMaster={isMasterUser}
+            telegramEnabled={Boolean(currentUser?.telegramEnabled)}
             onOpenLesson={handleLaunchClassroom}
             onCreateNew={handleCreateNew}
             onEditLesson={handleEditLesson}
@@ -593,7 +599,7 @@ export default function App() {
           />
         )}
 
-        {view === 'students' && isTeacher && isAuthenticated && <StudentsView />}
+        {view === 'students' && isTeacher && isAuthenticated && <StudentsView user={currentUser}/>}
 
         {view === 'vocab' && isTeacher && isAuthenticated && (
           <VocabTrainerView

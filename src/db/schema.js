@@ -1,3 +1,5 @@
+import {ensureTelegramBridgeTables} from '../api/telegramBridge.js';
+import {ensureTelegramVocabTables} from '../api/telegramVocab.js';
 let tablesInitialized = false;
 
 export async function ensureTables(env) {
@@ -188,6 +190,9 @@ export async function ensureTables(env) {
     for (const sql of indexes) {
       try { await env.DB.prepare(sql).run(); } catch {}
     }
+
+    await ensureTelegramBridgeTables(env);
+    await ensureTelegramVocabTables(env);
 
     tablesInitialized = true;
   } catch (e) {

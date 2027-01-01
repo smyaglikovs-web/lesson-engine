@@ -4,3 +4,5 @@ export const inviteFromHash = hash => {
 };
 export const studentInviteUrl = (origin,token) => origin+'/#student-invite='+token;
 export const studentAssignmentUrl = (origin,id) => origin+'/?assignment='+encodeURIComponent(id);
+
+export const telegramAccessFromHash=hash=>String(hash||'').match(/^#telegram-access=([A-Za-z0-9_-]{43})$/)?.[1]||null;

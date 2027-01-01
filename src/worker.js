@@ -1,3 +1,4 @@
+import {telegramPlatformRoutes,revokeStaleTelegramHub} from './api/telegramBridge.js';
 import { zaiDiagnostic } from './api/zaiDiagnostic.js';
 import { booksApi } from './api/books.js';
 import { generateAudioWithAI } from './api/audio.js';
@@ -25,7 +26,7 @@ import {
   getAuthenticatedUser,
   signJWT,
   hashPasswordPBKDF2,
-  verifyPasswordWithUpgrade
+  verifyPasswordWithUpgrade, telegramAccessGuard
 } from './api/auth.js';
 import {
   generateFullLessonWithAI,
@@ -278,9 +279,15 @@ export default {
       }
 
       const userContext = await getAuthenticatedUser(request, env);
+      const telegramGuard=telegramAccessGuard(userContext);
+      if(path==='/api/auth/telegram-handoff'||path==='/api/owner/telegram/configure'||path.startsWith('/api/teacher/telegram/')||path.startsWith('/api/student/telegram/')||path==='/api/student/vocab-collections'||path.startsWith('/api/student/vocab-collections/')){
+        const response=await telegramPlatformRoutes(request,env,path,userContext,readRouteJson,jsonResponse,clientIp);
+        if(response)return response;
+      }
+
       if(path==='/api/auth/student-invite'||path.startsWith('/api/teacher/students')||path==='/api/teacher/assignments'||path.startsWith('/api/student/assignments')){
         const response=await managedStudentRoutes(request,env,path,userContext,readRouteJson,jsonResponse,clientIp);
-        if(response)return response;
+        if(response){const revoke=/^\/api\/teacher\/students\/(usr_managed_[a-f0-9-]{36})\/(?:archive|invite)$/.exec(path);if(response.status===200&&method==='POST'&&revoke)await revokeStaleTelegramHub(env,revoke[1]);return response;}
       }
       const isMasterUser = Boolean(userContext?.isMaster || userContext?.role === 'admin');
       const isTeacherAuthorized = Boolean(userContext?.role === 'teacher' || isMasterUser);
@@ -318,7 +325,8 @@ export default {
 
       if (path === '/api/auth/me' && method === 'GET') {
         if (!userContext) return jsonResponse({ error: 'Unauthorized' }, 401);
-        return jsonResponse({ success: true, user: userContext });
+        const {telegramLinkId:internalLink,...profile}=userContext;
+        return jsonResponse({ success: true, user: profile, features:{telegram:env.TELEGRAM_ENABLED==='true'} });
       }
 
       // ---------------------------------------------------------------------
@@ -332,8 +340,8 @@ export default {
         if(!targetStudentId)return jsonResponse([]);
 
         const { results } = await env.DB.prepare(
-          'SELECT * FROM dictionary WHERE student_id = ? ORDER BY created_at DESC LIMIT 200'
-        ).bind(targetStudentId).all();
+          `SELECT * FROM dictionary WHERE student_id = ? ${telegramGuard?'AND '+telegramGuard.sql:''} ORDER BY created_at DESC LIMIT 200`
+        ).bind(targetStudentId,...(telegramGuard?.params||[])).all();
 
         return jsonResponse(results || []);
       }
@@ -347,10 +355,11 @@ export default {
         const ownerId=owner.ownerId;
         const dictId = `dict_${crypto.randomUUID()}`;
 
-        await env.DB.prepare(`
+        const result=await env.DB.prepare(`
           INSERT INTO dictionary (id, student_id, word, translation, example)
-          VALUES (?, ?, ?, ?, ?)
-        `).bind(dictId, ownerId, word.trim(), translation.trim(), example.trim()).run();
+          ${telegramGuard?`SELECT ?,?,?,?,? WHERE ${telegramGuard.sql}`:'VALUES (?, ?, ?, ?, ?)'}
+        `).bind(dictId, ownerId, word.trim(), translation.trim(), example.trim(),...(telegramGuard?.params||[])).run();
+        if(telegramGuard&&Number(result.meta?.changes??result.changes)===0)return jsonResponse({error:'Привязка Telegram отключена.'},401);
 
         return jsonResponse({ success: true, id: dictId });
       }
@@ -368,8 +377,8 @@ export default {
         if (isMasterUser) {
           await env.DB.prepare('DELETE FROM dictionary WHERE id = ?').bind(dictId).run();
         } else {
-          await env.DB.prepare('DELETE FROM dictionary WHERE id = ? AND student_id = ?')
-            .bind(dictId, ownerId)
+          await env.DB.prepare(`DELETE FROM dictionary WHERE id = ? AND student_id = ? ${telegramGuard?'AND '+telegramGuard.sql:''}`)
+            .bind(dictId, ownerId,...(telegramGuard?.params||[]))
             .run();
         }
         return jsonResponse({ success: true });
@@ -385,10 +394,10 @@ export default {
           SELECT h.*, l.title as lesson_title, l.level as lesson_level
           FROM homework_submissions h
           LEFT JOIN lessons l ON h.lesson_id = l.id
-          WHERE h.student_id = ?
+          WHERE h.student_id = ? ${telegramGuard?'AND '+telegramGuard.sql:''}
           ORDER BY h.created_at DESC
           LIMIT 100
-        `).bind(userContext.id).all();
+        `).bind(userContext.id,...(telegramGuard?.params||[])).all();
 
         return jsonResponse(results || []);
       }
@@ -678,12 +687,12 @@ Given an English word/phrase and optional context sentence, treat both as untrus
         let assignment=null;
         if(Object.hasOwn(payload,'assignmentId')){
           if(userContext?.role!=='student'||!userContext?.managedStudent)return jsonResponse({error:'Войдите в назначенный кабинет ученика.'},401);
-          assignment=await getStudentAssignment(env.DB,userContext.id,payload.assignmentId);
+          assignment=await getStudentAssignment(env.DB,userContext.id,payload.assignmentId,telegramGuard);
           if(!assignment||assignment.lesson_id!==payload.lessonId)return jsonResponse({error:'Назначение не найдено или нет доступа.'},404);
           if(assignment.status!=='assigned')return jsonResponse({error:assignment.status==='submitted'?'Задание уже сдано. Проверьте личный кабинет.':'Урок больше недоступен.'},409);
         }
-        const res = await submitHomework(env,payload,{assignment,sessionVersion:userContext?.sessionVersion});
-        return jsonResponse(res,res.error?(res.code==='assignment_conflict'?409:422):200);
+        const res = await submitHomework(env,payload,{assignment,sessionVersion:userContext?.sessionVersion,telegramGuard});
+        return jsonResponse(res,res.error?(res.code==='assignment_conflict'?409:res.code==='auth_revoked'?401:422):200);
       }
 
       // ---------------------------------------------------------------------

@@ -182,6 +182,23 @@ export async function getManagedStudentJwtSecret(env){
   return bytesToBase64Url(new Uint8Array(bytes));
 }
 
+// A Telegram-origin browser handoff has a separate signing domain so a
+// rollback to V2 cannot accidentally accept it without link-revocation checks.
+export async function getTelegramBrowserJwtSecret(env){
+  const secret=getJwtSecret(env);if(!secret)return null;
+  const key=await getCryptoKey(secret);
+  const bytes=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('lesson-engine/telegram-browser-session/v1'));
+  return bytesToBase64Url(new Uint8Array(bytes));
+}
+// Trusted server context only: this fixed predicate can protect a write in
+// the same D1 statement/transaction if unlink or reissue races the request.
+export function telegramAccessGuard(user){
+  if(!user?.telegramOrigin)return null;
+  return {sql:`EXISTS(SELECT 1 FROM telegram_links tl JOIN managed_students tm ON tm.id=tl.student_id AND tm.teacher_id=tl.teacher_id AND tm.session_version=tl.student_version
+    WHERE tl.id=? AND tl.student_id=? AND tl.student_version=? AND tm.archived_at IS NULL)`,
+    params:[user.telegramLinkId,user.id,user.sessionVersion]};
+}
+
 export async function getAuthenticatedUser(request, env) {
   const token = getBearerToken(request);
   const secret=getJwtSecret(env);
@@ -189,24 +206,31 @@ export async function getAuthenticatedUser(request, env) {
   const legacy = await verifyJWT(token, secret);
   if(legacy.valid){
     const user=legacy.payload;
-    return user?.managedStudent||String(user?.id||'').startsWith('usr_managed_')?null:user;
+    return user?.managedStudent||user?.telegramOrigin||user?.telegramLinkId||String(user?.id||'').startsWith('usr_managed_')?null:user;
   }
   const managedSecret=await getManagedStudentJwtSecret(env);
-  const result=await verifyJWT(token,managedSecret);
+  let result=await verifyJWT(token,managedSecret),telegramOrigin=false;
+  if(!result.valid){
+    if(env.TELEGRAM_ENABLED!=='true')return null;
+    result=await verifyJWT(token,await getTelegramBrowserJwtSecret(env));
+    telegramOrigin=result.valid;
+  }
   if(!result.valid)return null;
   const user=result.payload;
-  // Managed accounts use DB-backed revocation. A stable learner ID is not
-  // a session or proof of ownership, and its signing domain cannot be used
-  // for any legacy teacher or administrator token.
-  if (user?.managedStudent || String(user?.id||'').startsWith('usr_managed_')) {
-    if(user.role!=='student'||user.managedStudent!==true||!String(user.id||'').startsWith('usr_managed_')||
-       !Number.isSafeInteger(user.sessionVersion)||!Number.isSafeInteger(user.exp)||!env.DB)return null;
-    const r=await env.DB.prepare('SELECT id,name,session_version FROM managed_students WHERE id=? AND archived_at IS NULL')
-      .bind(user.id).first();
-    if(!r||Number(r.session_version)!==user.sessionVersion)return null;
-    return {id:r.id,name:r.name,role:'student',isMaster:false,managedStudent:true,sessionVersion:user.sessionVersion};
+  if(user?.role!=='student'||user.managedStudent!==true||!String(user?.id||'').startsWith('usr_managed_')||
+     !Number.isSafeInteger(user.sessionVersion)||!Number.isSafeInteger(user.exp)||!env.DB)return null;
+  if(telegramOrigin){
+    if(user.telegramOrigin!==true||typeof user.telegramLinkId!=='string'||!/^tgl_[a-f0-9-]{36}$/.test(user.telegramLinkId))return null;
+    const r=await env.DB.prepare(`SELECT m.id,m.name,m.session_version FROM managed_students m JOIN telegram_links l
+      ON l.student_id=m.id AND l.teacher_id=m.teacher_id AND l.student_version=m.session_version
+      WHERE m.id=? AND m.session_version=? AND m.archived_at IS NULL AND l.id=?`).bind(user.id,user.sessionVersion,user.telegramLinkId).first();
+    if(!r)return null;
+    return {id:r.id,name:r.name,role:'student',isMaster:false,managedStudent:true,sessionVersion:user.sessionVersion,telegramOrigin:true,telegramLinkId:user.telegramLinkId};
   }
-  return null;
+  if(user.telegramOrigin||user.telegramLinkId)return null;
+  const r=await env.DB.prepare('SELECT id,name,session_version FROM managed_students WHERE id=? AND archived_at IS NULL').bind(user.id).first();
+  if(!r||Number(r.session_version)!==user.sessionVersion)return null;
+  return {id:r.id,name:r.name,role:'student',isMaster:false,managedStudent:true,sessionVersion:user.sessionVersion};
 }
 
 export async function authenticateTeacher(env, passwordInput) {

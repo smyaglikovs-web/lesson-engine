@@ -1,8 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Archive,ArrowRight,BookOpen,Check,Clipboard,KeyRound,Plus,UserRound,X} from 'lucide-react';
+import {Archive,ArrowRight,BookOpen,Check,Clipboard,KeyRound,Plus,Send,Link2,UserRound,X} from 'lucide-react';
 import {apiFetch} from '../utils/api.js';
 import {studentAssignmentUrl,studentInviteUrl} from '../utils/managedStudentLinks.js';
 import {useFeedback} from './ui/FeedbackProvider.jsx';
+import {readVocabPracticeLesson} from '../utils/vocabPractice.js';
 import './managed-students.css';
 
 const rosterPath='/api/teacher/students';
@@ -45,7 +46,65 @@ function AssignmentList({rows,teacher,onOpenAssignment}){
   </li>)}</ul>;
 }
 
-export function ManagedStudentCards(){
+const tgPath='/api/teacher/telegram';
+function TelegramPairingPanel({studentId}){
+  const [state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[link,setLink]=useState(''),[code,setCode]=useState(''),[disconnect,setDisconnect]=useState(false);
+  const mounted=useRef(false),flight=useRef(false);
+  const load=async()=>{try{const data=await apiFetch(tgPath+'/status?studentId='+encodeURIComponent(studentId));if(mounted.current)setState(data);}catch(e){if(mounted.current)setError(e.message);}};
+  useEffect(()=>{mounted.current=true;load();return()=>{mounted.current=false;};},[studentId]);
+  async function act(action,body){
+    if(flight.current)return;flight.current=true;setBusy(true);setError('');setNote('');
+    try{
+      const data=await apiFetch(tgPath+'/'+action,{method:'POST',body:JSON.stringify(body)});
+      if(!data?.success)throw Error('Изменение не подтверждено.');
+      if(mounted.current){
+        if(action==='pair'){setLink(data.url);setCode('');setNote('Ссылка действует 15 минут. Отправьте её только этому ученику.');}
+        if(action==='approve'){setCode('');setLink('');setNote(data.message||'Telegram связан.');}
+        if(action==='unlink'){setLink('');setDisconnect(false);setNote('Telegram отключён. История обучения сохранена.');}
+        await load();
+      }
+    }catch(e){if(mounted.current)setError(e.message);}
+    finally{flight.current=false;if(mounted.current)setBusy(false);}
+  }
+  if(!state)return <div role="status">{error?<><p role="alert" className="paper-error">{error}</p><button className="paper-primary" type="button" onClick={load}>Повторить</button></>:'Проверяем привязку…'}</div>;
+  const linked=state.state==='linked',revoked=state.state==='revoked';
+  return <div className="ms-telegram-panel">
+    <p>Telegram — дополнительный кабинет для совершеннолетних учеников с подходящим аккаунтом. Сайт работает и без Telegram. Учитель не получает пароль или телефон ученика.</p>
+    <p className="ms-muted">Статус: <strong>{linked?'Связан':revoked?'Привязка отключена новой сессией или архивом':state.state==='archived'?'В архиве':state.state==='consented'?'Ученик подтвердил согласие':state.state==='claimed'?'Ожидает согласия ученика':state.state==='issued'?'Приглашение выдано':'Не связан'}</strong></p>
+    {state.displayName&&<p>Профиль Telegram: <strong>{state.displayName}</strong></p>}
+    {note&&<p role="status">{note}</p>}
+    {error&&<p role="alert" className="paper-error">{error}</p>}
+    {link&&<CopyLink url={link} label="Одноразовая ссылка Telegram"/>}
+    {(linked||revoked)?disconnect?<div className="ms-send-form"><p>Отвязать Telegram? Веб-кабинет, задания и словарные коллекции останутся.</p><button className="paper-primary" type="button" disabled={busy} onClick={()=>act('unlink',{studentId})}>Подтвердить отключение</button><button type="button" className="paper-control" onClick={()=>setDisconnect(false)}>Отмена</button></div>:
+      <button className="paper-primary" type="button" disabled={busy} onClick={()=>setDisconnect(true)}>Отключить Telegram</button>:
+      state.state!=='archived'&&<div className="ms-send-form">
+        {state.state==='consented'&&!state.locked&&<form className="ms-send-form" onSubmit={e=>{e.preventDefault();act('approve',{pairId:state.pairId,code});}}>
+          <label htmlFor="ms-tg-code">6-значный код от ученика</label>
+          <p>Попросите ученика назвать код лично, чтобы проверить, что приглашение получил именно он.</p>
+          <input id="ms-tg-code" className="paper-control" value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,'').slice(0,6))} inputMode="numeric" autoComplete="off" maxLength={6} placeholder="000000"/>
+          <button type="submit" className="paper-primary" disabled={busy||code.length!==6}>Подтвердить привязку</button>
+        </form>}
+        {state.locked&&<p className="paper-error">Лимит попыток исчерпан. Выдайте новое приглашение.</p>}
+        <button type="button" className="paper-primary" disabled={busy} onClick={()=>act('pair',{studentId})}><Link2 size={16}/> {state.state==='unlinked'?'Создать ссылку Telegram':'Выдать новое приглашение'}</button>
+        {state.state!=='unlinked'&&<small>Новая ссылка отменяет прежнее неподтверждённое приглашение.</small>}
+      </div>}
+    <button className="paper-control" type="button" disabled={busy} onClick={load}>Обновить статус</button>
+  </div>;
+}
+
+export function TelegramStudentLink({studentId,telegramOrigin=false}){
+  const {confirm,toast}=useFeedback();
+  const [state,setState]=useState(null),[busy,setBusy]=useState(false);
+  useEffect(()=>{let active=true;setState(null);apiFetch('/api/student/telegram/status').then(v=>{if(active)setState(v);}).catch(()=>{});return()=>{active=false;};},[studentId]);
+  const unlink=async()=>{
+    if(!await confirm({title:'Отключить Telegram?',message:'Личные задания и словарные коллекции останутся на сайте.'+(telegramOrigin?' Для повторного входа попросите преподавателя выдать новое приглашение.':''),confirmText:'Отключить'}))return;
+    setBusy(true);try{const r=await apiFetch('/api/student/telegram/unlink',{method:'POST',body:'{}'});if(r.success){setState({linked:false,displayName:''});toast.success('Telegram отключён.');if(telegramOrigin)window.location.reload();}}catch(e){toast.error(e.message);}finally{setBusy(false);}
+  };
+  if(!state)return null;
+  return <section className="ms-student-assignments"><p className="sd-kicker">Дополнительный кабинет</p><h2>Telegram</h2>{state.linked?<div className="ms-send-form"><p>Аккаунт связан. Задания и слова остаются в вашем кабинете.</p><button className="paper-primary" type="button" disabled={busy} onClick={unlink}>Отключить Telegram</button></div>:<p className="ms-muted">Если хотите пользоваться ботом, преподаватель выдаст личное приглашение. Это необязательно.</p>}</section>;
+}
+
+export function ManagedStudentCards({user}){
   const {toast,confirm,prompt}=useFeedback();
   const [rows,setRows]=useState([]),[status,setStatus]=useState('loading'),[revision,setRevision]=useState(0);
   const [name,setName]=useState(''),[busy,setBusy]=useState(false),[showArchive,setShowArchive]=useState(false);
@@ -61,6 +120,11 @@ export function ManagedStudentCards(){
     return()=>{live=false;};
   },[revision]);
   function reload(){setRevision(v=>v+1);}
+  async function configureBot(){
+    if(!await confirm({title:'Подключить Telegram-бота?',message:'Будет настроен webhook только подготовленного Worker. Данные учеников не отправляются.',confirmText:'Настроить'}))return;
+    mutate('/api/owner/telegram/configure',{confirm:true},()=>toast.success('Webhook Telegram настроен.'));
+  }
+
   async function mutate(path,body,onSuccess){
     if(flight.current)return;flight.current=true;setBusy(true);
     try{const data=await apiFetch(path,{method:'POST',body:JSON.stringify(body)});
@@ -80,7 +144,7 @@ export function ManagedStudentCards(){
       mutate(rosterPath+'/'+row.id+'/archive',{},()=>toast.success('Карточка в архиве.'));
   }
   async function issue(row){
-    if((row.activated_at||row.invite_pending)&&!await confirm({title:'Выдать новое приглашение?',message:'Старая ссылка и прежние сессии ученика перестанут действовать. История сохранится.',confirmText:'Выдать'}))return;
+    if((row.activated_at||row.invite_pending)&&!await confirm({title:'Выдать новое приглашение?',message:'Старая ссылка, прежние сессии и привязка Telegram ученика перестанут действовать. История сохранится.',confirmText:'Выдать'}))return;
     mutate(rosterPath+'/'+row.id+'/invite',{},data=>{
       if(typeof data.token!=='string')throw Error('Приглашение не подтверждено.');
       setModal({kind:'invite',name:row.name,url:studentInviteUrl(window.location.origin,data.token)});
@@ -98,6 +162,8 @@ export function ManagedStudentCards(){
   return <section className="ms-roster" aria-labelledby="ms-roster-title">
     <div className="ms-heading"><div><p className="library-kicker">Личные кабинеты</p><h2 id="ms-roster-title">Мои ученики</h2><p>Создайте карточку и отправьте персональное приглашение. Email и пароль не нужны.</p></div>
       <span className="ms-stamp"><UserRound size={23}/>{rows.filter(s=>!s.archived_at).length}</span></div>
+    {user?.telegramEnabled&&user?.isMaster&&user.id==='master_owner'&&<button type="button" className="paper-control" disabled={busy} onClick={configureBot}><Send size={16}/> Настроить Telegram (владелец)</button>}
+
     <form className="ms-create" onSubmit={create}>
       <label htmlFor="ms-new-name">Имя ученика</label><input id="ms-new-name" className="paper-control" placeholder="Например, Анна" maxLength={120} value={name} onChange={e=>setName(e.target.value)}/>
       <button type="submit" className="paper-primary" disabled={busy||!name.trim()}><Plus size={19}/> Добавить ученика</button>
@@ -115,6 +181,7 @@ export function ManagedStudentCards(){
        <div className="ms-actions">
          {!row.archived_at&&<button type="button" className="paper-primary" disabled={busy} onClick={()=>issue(row)}><KeyRound size={17}/> {row.activated_at||row.invite_pending?'Новое приглашение':'Пригласить'}</button>}
          <button type="button" disabled={busy} onClick={()=>details(row)}><BookOpen size={17}/> Задания</button>
+         {user?.telegramEnabled&&<button type="button" disabled={busy} onClick={()=>setModal({kind:'telegram',name:row.name,studentId:row.id})}><Send size={16}/> Telegram</button>}
          <button type="button" disabled={busy} onClick={()=>rename(row)}>Переименовать</button>
          <button type="button" disabled={busy} onClick={()=>archive(row)}><Archive size={16}/> {row.archived_at?'Восстановить':'В архив'}</button>
        </div>
@@ -123,13 +190,14 @@ export function ManagedStudentCards(){
       <p>Ссылка действует 24 часа и только один раз. Отправьте её лично этому ученику. Если он сменит устройство или выйдет из аккаунта, выдайте новую ссылку.</p>
       <CopyLink url={modal.url} label="Одноразовая ссылка"/>
     </Dialog>}
+    {modal?.kind==='telegram'&&<Dialog title={'Telegram · '+modal.name} onClose={()=>setModal(null)}><TelegramPairingPanel studentId={modal.studentId}/></Dialog>}
     {modal?.kind==='details'&&<Dialog title={'Задания · '+modal.name} onClose={()=>setModal(null)}><AssignmentList rows={modal.rows} teacher/></Dialog>}
   </section>;
 }
 
-export function SendLessonDialog({lesson,onClose}){
+export function SendLessonDialog({lesson,onClose,telegramEnabled=false}){
   const [rows,setRows]=useState([]),[status,setStatus]=useState('loading'),[id,setId]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[link,setLink]=useState('');
-  const [revision,setRevision]=useState(0);
+  const [revision,setRevision]=useState(0),[isVocab,setIsVocab]=useState(false),[kind,setKind]=useState('homework'),[assigned,setAssigned]=useState(null),[delivered,setDelivered]=useState(false);
   const flight=useRef(false),live=useRef(false);
   useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
   useEffect(()=>{
@@ -140,18 +208,38 @@ export function SendLessonDialog({lesson,onClose}){
     }).catch(e=>{if(current){setError(e.message);setStatus('error');}});
     return()=>{current=false;};
   },[revision]);
+  useEffect(()=>{
+    if(!telegramEnabled)return;
+    let current=true;
+    apiFetch('/api/lessons/'+encodeURIComponent(lesson.id)).then(full=>{if(current)setIsVocab(Boolean(readVocabPracticeLesson(full)));}).catch(()=>{});
+    return()=>{current=false;};
+  },[lesson.id,telegramEnabled]);
   async function send(e){
     e.preventDefault();if(!id||flight.current)return;flight.current=true;setBusy(true);setError('');
     try{
-      const data=await apiFetch('/api/teacher/assignments',{method:'POST',body:JSON.stringify({studentId:id,lessonId:lesson.id})});
-      if(!data?.success||!data.id)throw Error('Назначение не подтверждено.');
-      if(live.current)setLink(studentAssignmentUrl(window.location.origin,data.id));
+      const data=await apiFetch(kind==='vocab'?tgPath+'/collections':'/api/teacher/assignments',{method:'POST',body:JSON.stringify({studentId:id,lessonId:lesson.id})});
+      const assignmentId=kind==='vocab'?data?.collection?.id:data?.id;
+      if(!data?.success||!assignmentId)throw Error('Назначение не подтверждено.');
+      if(live.current){setAssigned({id:assignmentId,kind});if(kind==='homework')setLink(studentAssignmentUrl(window.location.origin,assignmentId));}
+    }catch(e){if(live.current)setError(e.message);}
+    finally{flight.current=false;if(live.current)setBusy(false);}
+  }
+  async function sendTelegram(){
+    if(!assigned||flight.current)return;flight.current=true;setBusy(true);setError('');
+    try{
+      const result=await apiFetch(tgPath+(assigned.kind==='vocab'?'/send-collection':'/send'),{method:'POST',body:JSON.stringify(assigned.kind==='vocab'?{collectionId:assigned.id}:{assignmentId:assigned.id})});
+      if(result?.success!==true)throw Error('Telegram не подтвердил обновление.');
+      if(live.current)setDelivered(true);
     }catch(e){if(live.current)setError(e.message);}
     finally{flight.current=false;if(live.current)setBusy(false);}
   }
   return <Dialog title="Отправить урок" onClose={onClose}>
     <p className="ms-dialog-lesson"><BookOpen size={19}/> {lesson.title}</p>
-    {link?<><p>Урок появился в личном кабинете выбранного ученика. Ссылка не заменяет вход.</p><CopyLink url={link} label="Ссылка на назначенный урок"/></>:
+    {assigned?<><p>{assigned.kind==='vocab'?'Персональная коллекция слов назначена. Прогресс хранится в личном кабинете.':'Урок появился в личном кабинете выбранного ученика. Ссылка не заменяет вход.'}</p>{link&&<CopyLink url={link} label="Ссылка на назначенный урок"/>}
+      {telegramEnabled&&<button className="paper-primary" type="button" disabled={busy} onClick={sendTelegram}><Send size={17}/>{busy?'Обновляем Telegram…':delivered?'Обновить панель Telegram':'Отправить в Telegram'}</button>}
+      {delivered&&<p role="status">Telegram подтвердил обновление панели ученика.</p>}
+      {error&&<p role="alert" className="paper-error">{error}</p>}
+    </>:
     status==='loading'?<p role="status">Загружаем учеников…</p>:
     status==='error'?<><p role="alert" className="paper-error">{error}</p><button className="paper-primary" type="button" onClick={()=>setRevision(n=>n+1)}>Повторить</button></>:
     !rows.length?<p>Сначала добавьте ученика в разделе «Мои ученики».</p>:
@@ -159,9 +247,10 @@ export function SendLessonDialog({lesson,onClose}){
       <select id="ms-choose" className="paper-control" value={id} onChange={e=>setId(e.target.value)} required disabled={busy}>
         <option value="">Выберите ученика</option>{rows.map(s=><option key={s.id} value={s.id}>{s.name} · карточка {s.id.slice(-5)}</option>)}
       </select>
+      {isVocab&&<label>Вид назначения<select className="paper-control" value={kind} onChange={e=>setKind(e.target.value)} disabled={busy}><option value="homework">Домашнее задание на сайте</option><option value="vocab">Личная коллекция Word Lab</option></select></label>}
       <p>Назначение будет видно только в его личном кабинете.</p>
       {error&&<p role="alert" className="paper-error">{error}</p>}
-      <button className="paper-primary" type="submit" disabled={!id||busy}>{busy?'Назначаем…':'Назначить и получить ссылку'} <ArrowRight size={17}/></button>
+      <button className="paper-primary" type="submit" disabled={!id||busy}>{busy?'Назначаем…':kind==='vocab'?'Назначить коллекцию':'Назначить и получить ссылку'} <ArrowRight size={17}/></button>
     </form>}
   </Dialog>;
 }
