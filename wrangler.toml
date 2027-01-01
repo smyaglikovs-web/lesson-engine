@@ -12,6 +12,11 @@ binding = "DB"
 database_name = "lesson-engine-db"
 database_id = "37e843d9-622c-434a-9de1-1e61d2c31dce"
 
+[[services]]
+binding = "TELEGRAM"
+service = "lesson-engine-telegram"
+entrypoint = "TelegramTransport"
+
 [ai]
 binding = "AI"
 
@@ -20,7 +25,7 @@ binding = "AI"
 [vars]
 # Phase 2 bridge first, disabled by default until the separate bot Worker is
 # deployed and its private outbound service binding/secrets are configured.
-TELEGRAM_ENABLED = "false"
+TELEGRAM_ENABLED = "true"
 AI_PROVIDER_MODE = "free"
 AI_ENABLE_GROQ_FREE = "true"
 AI_GROQ_HARD_FREE_CONFIRMED = "true"
