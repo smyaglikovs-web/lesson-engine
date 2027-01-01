@@ -126,6 +126,41 @@ export async function ensureTables(env) {
       );
     `).run();
 
+    // Passwordless learner cards and explicit assignments are additive. Do not
+    // rewrite legacy users, guest work, dictionaries or lesson/book records.
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS managed_students (
+        id TEXT PRIMARY KEY, teacher_id TEXT NOT NULL, name TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        archived_at INTEGER, activated_at INTEGER,
+        session_version INTEGER NOT NULL DEFAULT 0,
+        invite_hash TEXT, invite_expires_at INTEGER
+      )
+    `).run();
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS student_assignments (
+        id TEXT PRIMARY KEY, teacher_id TEXT NOT NULL, student_id TEXT NOT NULL,
+        lesson_id TEXT NOT NULL, title TEXT NOT NULL, level TEXT,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        submission_id TEXT, submitted_at INTEGER
+      )
+    `).run();
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_managed_students_owner ON managed_students(teacher_id,archived_at)').run();
+    await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_students_invite ON managed_students(invite_hash)').run();
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_student_assignments_student ON student_assignments(student_id,created_at)').run();
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_student_assignments_lesson ON student_assignments(lesson_id)').run();
+    // Prevent an assignment/submission from being orphaned by the existing
+    // lesson deletion transaction, including concurrent assignment creation
+    // or a rollback to a Worker whose delete function has no precheck.
+    await env.DB.prepare(`
+      CREATE TRIGGER IF NOT EXISTS protect_managed_assignment_lesson
+      BEFORE DELETE ON lessons
+      WHEN EXISTS (SELECT 1 FROM student_assignments WHERE lesson_id=OLD.id)
+      BEGIN SELECT RAISE(ABORT,'managed_assignment_retention'); END
+    `).run();
+
+    await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_student_assignment_pending ON student_assignments(student_id,lesson_id) WHERE submission_id IS NULL').run();
+
     const migrations = [
       `ALTER TABLE lessons ADD COLUMN book_ref TEXT`,
       `ALTER TABLE lessons ADD COLUMN folder_name TEXT DEFAULT ''`,
