@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ArrowUpRight, GraduationCap, MessagesSquare, PanelsTopLeft } from 'lucide-react';
+import { isDiagnosticOwner } from '../diagnosticOwner.js';
 import { TeacherHeader } from './components/TeacherHeader.jsx';
 import { StudentHeader } from './components/StudentHeader.jsx';
 import { TeacherAuthModal } from './components/TeacherAuthModal.jsx';
@@ -515,7 +516,7 @@ export default function App() {
           />
         )}
 
-        {view === 'prompts' && isTeacher && isAuthenticated && <AIPromptsView onCreateLesson={handleCreateNew} />}
+        {view === 'prompts' && isTeacher && isAuthenticated && <AIPromptsView onCreateLesson={handleCreateNew} isOwner={isDiagnosticOwner(currentUser)} />}
 
         {view === 'room' && activeLesson && adaptiveVocab && (
           <VocabPracticeView key={'adaptive-vocab:'+roomId} sessionKey={roomId} {...adaptiveVocab} onExit={() => exitClassroom()} />
