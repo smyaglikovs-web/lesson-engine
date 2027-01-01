@@ -1,3 +1,4 @@
+import { ZaiDiagnostic } from './ZaiDiagnostic.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, ClipboardCopy, MessageCircle, Sparkles } from 'lucide-react';
 
@@ -66,7 +67,7 @@ const notes = [
   { title: 'Разговорная практика по видео', description: 'Используйте расшифровку видео для вопросов на понимание, лексики и обсуждения.', icon: MessageCircle, tone: 'lavender' },
 ];
 
-export const AIPromptsView = ({ onCreateLesson }) => {
+export const AIPromptsView = ({ onCreateLesson, isOwner = false }) => {
   const [copyState, setCopyState] = useState(null);
   const timers = useRef(null);
   const fields = useRef({});
@@ -104,6 +105,7 @@ export const AIPromptsView = ({ onCreateLesson }) => {
       <ol><li><b>1</b> Выберите шаблон</li><li><b>2</b> Замените поля в запросе в своей AI-модели</li><li><b>3</b> Проверьте и импортируйте JSON в конструктор</li></ol>
       {onCreateLesson && <button className="paper-primary" onClick={onCreateLesson}>Открыть конструктор <ArrowUpRight size={17}/></button>}
     </section>
+    {isOwner && <ZaiDiagnostic />}
     <div className="paper-prompt-stack">
       {PROMPT_TEMPLATES.map((item, index) => {
         const { title,description,icon:Icon,tone } = notes[index];
