@@ -1,3 +1,4 @@
+import { zaiDiagnostic } from './api/zaiDiagnostic.js';
 import { booksApi } from './api/books.js';
 import { generateAudioWithAI } from './api/audio.js';
 import { uploadLocalWav } from './api/localAudioUpload.js';
@@ -111,6 +112,7 @@ export default {
     }
 
     try {
+      if (path === '/api/owner/zai-diagnostic') return await zaiDiagnostic(request, env, readRouteJson);
       await ensureTables(env);
 
       // ---------------------------------------------------------------------
