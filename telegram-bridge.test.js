@@ -77,10 +77,10 @@ test('actual two local Workers + named RPC + D1: pairing, identity, handoff, hub
   });
   await t.test('student explicit consent, owner proof code, no mixed identity/early cabinet access',async()=>{
    assert.equal((await web(prefix+'approve',ta,{pairId,code:'000000'})).status,409);
-   const c=await rpc('consentPairing',{...tg,pairId});assert.equal(c.status,200,JSON.stringify(c));code=c.data.code;
+   const c=await rpc('consentPairing',{...tg,pairId,approvalMode:'auto'});assert.equal(c.status,200,JSON.stringify(c));code=c.data.code;
    assert.match(code,/^\d{6}$/);assert.equal((await rpc('consentPairing',{...tg,pairId})).data.code,code);
    const p=await ok(prefix+'status?studentId='+student,ta);assert.equal(p.state,'consented');assert.equal(p.displayName,tg.displayName);
-   assert.doesNotMatch(JSON.stringify(p),/token_hash|telegram_user_id|123456789|"code"/);
+   assert.doesNotMatch(JSON.stringify(p),/token_hash|telegram_user_id|123456789|"code":/);
    assert.equal((await web(prefix+'approve',tb,{pairId,code})).status,409);
    assert.equal((await web(prefix+'approve',ta,{pairId,code:code==='000000'?'111111':'000000'})).status,400);
    assert.equal((await rpc('getCabinet',tg)).data.linked,false);
@@ -131,6 +131,11 @@ test('actual two local Workers + named RPC + D1: pairing, identity, handoff, hub
    const next=(await rpc('reserveHub',{...tg,expectedLinkId})).data;assert.equal(next.hub.message_id,123);assert.equal(next.hub.revision,1);
    await rpc('recordHub',{...tg,lease:next.lease,release:true});
    assert.equal((await rpc('getCabinet',tg)).data.hub.message_id,123);
+   const migrate=(await rpc('reserveHub',{...tg,expectedLinkId})).data;
+   const photo=await rpc('recordHub',{...tg,lease:migrate.lease,expectedMessageId:123,expectedRevision:migrate.hub.revision,messageId:124,kind:'photo',screen:'home'});
+   assert.equal(photo.status,200);assert.equal(photo.data.hub.kind,'photo');assert.equal(photo.data.hub.message_id,124);
+   assert.equal((await rpc('recordHub',record)).status,409);
+   assert.equal((await rpc('getCabinet',tg)).data.hub.kind,'photo');
    assert.equal((await rpc('reserveHub',stranger)).status,401);
   });
   await t.test('teacher only configure and unlink/reissue revocation; legacy records retained',async()=>{
@@ -154,5 +159,93 @@ test('actual two local Workers + named RPC + D1: pairing, identity, handoff, hub
    // Named RPC is unavailable via an arbitrary public HTTP path.
    assert.equal((await web('/api/telegramBridge/getCabinet',null,tg)).status,404);
   });
+  await t.test('legacy issued invitation keeps code mode even if new bot claims it',async()=>{
+   const p=await ok(prefix+'pair',ta,{studentId:student});
+   // Simulate the additive migration of a pre-release issued invitation.
+   await sql("UPDATE telegram_pairings SET approval_mode='code' WHERE student_id=?",student).run();
+   const claim=await rpc('claimPairing',{...tg,token:new URL(p.url).searchParams.get('start'),approvalMode:'auto'});
+   assert.equal(claim.data.approvalMode,'code');const c=await rpc('consentPairing',{...tg,pairId:claim.data.pairId,approvalMode:'auto'});
+   assert.match(c.data.code,/^\d{6}$/);assert.equal((await rpc('getCabinet',tg)).data.linked,false);
+   await ok(prefix+'reject',ta,{studentId:student,pairId:claim.data.pairId});
+  });
+  await t.test('auto mode is pinned at issuance and claim; forwarded link can be revoked, no access before explicit consent',async()=>{
+   const p=await ok(prefix+'pair',ta,{studentId:student}),token=new URL(p.url).searchParams.get('start');
+   const leaked=await rpc('claimPairing',{...stranger,token,approvalMode:'auto',displayName:'Wrong person'});
+   assert.equal(leaked.status,200);assert.equal(leaked.data.approvalMode,'auto');
+   const id=leaked.data.pairId;
+   assert.equal((await rpc('claimPairing',{...tg,token,approvalMode:'auto'})).status,409);
+   assert.equal((await rpc('getCabinet',stranger)).data.linked,false);
+   assert.equal((await rpc('createWebHandoff',stranger)).status,401);
+   assert.equal((await rpc('consentPairing',{...tg,pairId:id,approvalMode:'auto'})).status,409);
+   assert.equal((await web(prefix+'reject',tb,{studentId:student,pairId:id})).status,409);
+   assert.equal((await web(prefix+'reject',ta,{studentId:otherStudent,pairId:id})).status,409);
+   assert.equal((await ok(prefix+'reject',ta,{studentId:student,pairId:id})).revoked,true);
+   assert.equal((await rpc('consentPairing',{...stranger,pairId:id,approvalMode:'auto'})).status,409);
+   assert.equal((await rpc('getCabinet',stranger)).data.linked,false);
+   // Deliberate user-approved tradeoff: possession of the personal link plus
+   // consent is the proof. A forwarded recipient can bind the original card
+   // unless the teacher has revoked it; no name matching or silent remapping.
+   const forwarded=await ok(prefix+'pair',ta,{studentId:student});
+   const received=await rpc('claimPairing',{...stranger,token:new URL(forwarded.url).searchParams.get('start'),approvalMode:'auto',displayName:'Other'});
+   const bound=await rpc('consentPairing',{...stranger,pairId:received.data.pairId,approvalMode:'auto'});
+   assert.equal(bound.status,200);const wrongCabinet=(await rpc('getCabinet',stranger)).data;
+   assert.equal(wrongCabinet.name,'Synthetic student');assert.deepEqual(wrongCabinet.assignments.map(a=>a.id),[assignment]);
+   await ok(prefix+'unlink',ta,{studentId:student});
+   assert.equal((await rpc('getCabinet',stranger)).data.linked,false);
+  });
+  await t.test('new auto consent atomically binds one active identity, idempotent retry, no code, no reassignment',async()=>{
+   const p=await ok(prefix+'pair',ta,{studentId:student});
+   const displayName='Anna\u202e\u0000 Synthetic';
+   const request={...tg,displayName,token:new URL(p.url).searchParams.get('start'),approvalMode:'auto'};
+   const claim=await rpc('claimPairing',request);assert.equal(claim.status,200);const id=claim.data.pairId;
+   const pending=await ok(prefix+'status?studentId='+student,ta);
+   assert.equal(pending.approvalMode,'auto');assert.equal(pending.displayName,'Anna Synthetic');assert.doesNotMatch(JSON.stringify(pending),/123456789|token_hash|telegram_user_id/);
+   assert.equal((await rpc('getCabinet',tg)).data.linked,false);
+   assert.equal((await rpc('consentPairing',{...tg,pairId:id})).status,409,'old client must not auto-consent');
+   assert.equal((await web(prefix+'approve',ta,{pairId:id,code:'000000'})).status,409);
+   const result=await Promise.all([rpc('consentPairing',{...tg,pairId:id,approvalMode:'auto'}),rpc('consentPairing',{...tg,pairId:id,approvalMode:'auto'})]);
+   assert.deepEqual(result.map(r=>r.status),[200,200]);assert.equal(result[0].data.linkId,result[1].data.linkId);
+   assert.equal(result[0].data.linked,true);assert.equal(result[0].data.code,undefined);
+   assert.equal((await sql('SELECT COUNT(*) AS n FROM telegram_links WHERE student_id=?',student).first()).n,1);
+   assert.equal((await sql('SELECT COUNT(*) AS n FROM telegram_pairings WHERE student_id=?',student).first()).n,0);
+   const cabinet=(await rpc('getCabinet',tg)).data;assert.equal(cabinet.linked,true);assert.deepEqual(cabinet.assignments.map(a=>a.id),[assignment]);assert.equal(cabinet.name,'Synthetic student');
+   const otherInvite=await ok(prefix+'pair',tb,{studentId:otherStudent});
+   assert.equal((await rpc('claimPairing',{...tg,token:new URL(otherInvite.url).searchParams.get('start'),approvalMode:'auto'})).status,409);
+   assert.equal((await web(prefix+'reject',ta,{studentId:student,pairId:id})).status,409);
+   await ok(prefix+'unlink',ta,{studentId:student});
+   assert.equal((await rpc('consentPairing',{...tg,pairId:id,approvalMode:'auto'})).status,409);
+   assert.equal((await rpc('getCabinet',tg)).data.linked,false);
+  });
+  await t.test('expired, rotated, archived, reissued or declined claims never bind',async()=>{
+   const issue=async()=>{const p=await ok(prefix+'pair',ta,{studentId:student});const r=await rpc('claimPairing',{...tg,token:new URL(p.url).searchParams.get('start'),approvalMode:'auto'});assert.equal(r.status,200);return r.data.pairId;};
+   const accept=pairId=>rpc('consentPairing',{...tg,pairId,approvalMode:'auto'});
+   let id=await issue();await sql('UPDATE telegram_pairings SET expires_at=unixepoch()-1 WHERE id=?',id).run();assert.equal((await accept(id)).status,409);
+   id=await issue();let rotated=await issue();assert.equal((await accept(id)).status,409);
+   await ok(roster+'/'+student+'/archive',ta,{});assert.equal((await accept(rotated)).status,409);
+   await ok(roster+'/'+student+'/restore',ta,{});
+   id=await issue();await ok(roster+'/'+student+'/invite',ta,{});assert.equal((await accept(id)).status,409);
+   id=await issue();assert.equal((await rpc('unlinkTelegram',tg)).status,200);assert.equal((await accept(id)).status,409);
+   id=await issue();const [acceptResult,rejectResult]=await Promise.all([accept(id),web(prefix+'reject',ta,{studentId:student,pairId:id})]);
+   assert.ok([acceptResult.status,rejectResult.status].includes(200));assert.equal([acceptResult.status,rejectResult.status].filter(r=>r===200).length,1);
+   const actual=(await rpc('getCabinet',tg)).data.linked;assert.equal(actual,acceptResult.status===200);
+   if(actual)await ok(prefix+'unlink',ta,{studentId:student});
+   assert.equal((await sql('SELECT COUNT(*) AS n FROM student_assignments').first()).n,2);
+  });
+ }finally{await mf.dispose();}
+});
+
+test('additive approval mode migration preserves existing legacy pending row; fresh default remains code',async()=>{
+ const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("ok")}}',compatibilityDate:date,d1Databases:{DB:'synthetic-legacy-pairing-only'}});
+ try{
+  const db=await mf.getD1Database('DB');
+  await db.prepare(`CREATE TABLE telegram_pairings (
+    id TEXT PRIMARY KEY,student_id TEXT NOT NULL UNIQUE,teacher_id TEXT NOT NULL,student_version INTEGER NOT NULL,
+    token_hash TEXT UNIQUE,expires_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('issued','claimed','consented')),
+    telegram_user_id TEXT,chat_id TEXT,display_name TEXT,approve_attempts INTEGER NOT NULL DEFAULT 0)`).run();
+  await db.prepare("INSERT INTO telegram_pairings(id,student_id,teacher_id,student_version,expires_at,state,telegram_user_id,chat_id,display_name,approve_attempts) VALUES('legacy','student','teacher',4,unixepoch()+600,'consented','123','123','Legacy',2)").run();
+  const {ensureTelegramBridgeTables}=await import('./src/api/telegramBridge.js');
+  await Promise.all([ensureTelegramBridgeTables({DB:db}),ensureTelegramBridgeTables({DB:db})]);
+  const row=await db.prepare("SELECT approval_mode,state,approve_attempts,student_version,display_name FROM telegram_pairings WHERE id='legacy'").first();
+  assert.deepEqual(row,{approval_mode:'code',state:'consented',approve_attempts:2,student_version:4,display_name:'Legacy'});
  }finally{await mf.dispose();}
 });

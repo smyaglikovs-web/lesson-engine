@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHmac,createHash} from 'node:crypto';
 import {Miniflare} from 'miniflare';
 import {signJWT} from './src/api/auth.js';
 import {createVocabPracticeLesson} from './src/frontend/utils/vocabPractice.js';
@@ -19,12 +19,21 @@ const signed=()=>{
  return new URLSearchParams({...fields,hash:createHmac('sha256',key).update(data).digest('hex')}).toString();
 };
 test('real Lesson Engine + actual Telegram Worker + private RPC + shared local D1 integration, no network',async t=>{
- const calls=[];let nextMessage=50,webhookConfigured=false;
+ const calls=[];let nextMessage=50,webhookConfigured=false,rejectWidget=false;
  const mockTelegram=async request=>{
   assert.equal(new URL(request.url).origin,'https://api.telegram.org');
-  const method=new URL(request.url).pathname.split('/').at(-1),body=await request.json();calls.push({method,body});
+  const method=new URL(request.url).pathname.split('/').at(-1);
+  let body;
+  if(method==='sendPhoto'){
+    const form=await request.formData(),photo=form.get('photo');
+    assert.equal(photo.type,'image/jpeg');assert.equal(photo.name,'lesson-engine.jpg');
+    assert.equal(createHash('sha256').update(Buffer.from(await photo.arrayBuffer())).digest('hex'),'c521629c2de6611ec1973a9d6c789f212341e00cd575a3293b64dc633499eef2');
+    body={...Object.fromEntries([...form].filter(([k])=>k!=='photo')),reply_markup:JSON.parse(form.get('reply_markup'))};
+  }else body=await request.json();
+  calls.push({method,body});
   assert.equal(body.allow_paid_broadcast,undefined);
-  if(method==='sendMessage'||method==='sendWidget')return Response.json({ok:true,result:{message_id:++nextMessage}});
+  if(method==='sendWidget'&&rejectWidget)return Response.json({ok:false,error_code:400,description:'Bad Request: invalid widget HTML synthetic fixture'},{status:400});
+  if(method==='sendMessage'||method==='sendWidget'||method==='sendPhoto')return Response.json({ok:true,result:{message_id:++nextMessage}});
   if(method==='getMe')return Response.json({ok:true,result:{id:123456789,is_bot:true,username:'lessonenginebot'}});
   if(method==='setWebhook')webhookConfigured=true;
   if(method==='getWebhookInfo')return Response.json({ok:true,result:{url:webhookConfigured?origin+'/webhook':'',has_custom_certificate:false,max_connections:1,allowed_updates:['message','callback_query','widget_query'],pending_update_count:0}});
@@ -64,7 +73,7 @@ test('real Lesson Engine + actual Telegram Worker + private RPC + shared local D
   const assignment=(await ok('/api/teacher/assignments',teacherToken,{studentId:learner,lessonId:'lesson-demo'})).id;
   const collection=(await ok('/api/teacher/telegram/collections',teacherToken,{studentId:learner,lessonId:pack.id})).collection;
   let siteToken,hubId;
-  await t.test('owner config via private service, secret gate, pair then consensual verified teacher approval creates one pinned widget',async()=>{
+  await t.test('owner config via private service, secret gate, one explicit student consent creates one pinned widget without any teacher approval',async()=>{
    assert.equal((await web('/api/owner/telegram/configure',teacherToken,{confirm:true})).status,403);
    assert.equal((await ok('/api/owner/telegram/configure',masterToken,{confirm:true})).configured,true);
    const set=calls.find(c=>c.method==='setWebhook').body;assert.equal(set.url,origin+'/webhook');assert.equal(set.secret_token,webhookSecret);assert.deepEqual(set.allowed_updates,['message','callback_query','widget_query']);
@@ -73,13 +82,14 @@ test('real Lesson Engine + actual Telegram Worker + private RPC + shared local D
    assert.equal((await webhook(message(1,'/start '+token),'wrong')).status,403);
    assert.equal((await webhook(message(1,'/start '+token))).status,200);
    const prompt=calls.find(c=>c.method==='sendMessage');assert.ok(prompt);
-   const action=prompt.body.reply_markup.inline_keyboard[0][0].callback_data;assert.match(action,/^pair:tgp_/);
+   const action=prompt.body.reply_markup.inline_keyboard[0][0].callback_data;assert.match(action,/^pair:tgp_/);assert.equal(prompt.body.reply_markup.inline_keyboard[0][0].text,'Подключить');
    const before=await mini('cabinet');assert.equal(before.status,200);assert.equal(before.data.linked,false);assert.deepEqual(before.data.assignments,[]);
    assert.equal((await webhook(callback(2,action,51))).status,200);
-   const codeMessage=calls.filter(c=>c.method==='editMessageText').at(-1);assert.ok(codeMessage);
-   const code=codeMessage.body.text.match(/\b\d{6}\b/)[0];assert.match(code,/^\d{6}$/);
-   const status=await ok('/api/teacher/telegram/status?studentId='+learner,teacherToken);assert.equal(status.state,'consented');
-   const linked=await ok('/api/teacher/telegram/approve',teacherToken,{pairId:status.pairId,code});assert.equal(linked.linked,true);assert.equal(linked.delivered,true);
+   const doneMessage=calls.filter(c=>c.method==='editMessageText').at(-1);assert.ok(doneMessage);
+   assert.match(doneMessage.body.text,/Telegram подключён/);assert.doesNotMatch(doneMessage.body.text,/\b\d{6}\b/);
+   const status=await ok('/api/teacher/telegram/status?studentId='+learner,teacherToken);assert.equal(status.state,'linked');
+   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM telegram_pairings WHERE student_id=?').bind(learner).first()).n,0);
+   assert.equal((await mini('cabinet')).data.linked,true);
    assert.equal(calls.filter(c=>c.method==='sendWidget').length,1);assert.equal(calls.filter(c=>c.method==='pinChatMessage').length,1);
    const row=await db.prepare('SELECT message_id,revision FROM telegram_hubs').first();hubId=row.message_id;assert.equal(hubId,52);
    const w=calls.find(c=>c.method==='sendWidget').body;assert.equal(w.protect_content,true);assert.equal(w.is_shared,false);assert.equal(w.public_data,undefined);assert.ok(new TextEncoder().encode(w.chat_data).length<=1024);
@@ -122,6 +132,29 @@ test('real Lesson Engine + actual Telegram Worker + private RPC + shared local D
    assert.equal((await ok('/api/student/assignments/'+assignment,directToken)).status,'assigned');
    assert.equal((await ok('/api/student/vocab-collections',directToken)).collections[0].progress.skipped,1);
    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM telegram_links').first()).n,0);
+  });
+  await t.test('definite widget rejection sends one exact multipart photo, updates caption, migrates legacy text once',async()=>{
+   rejectWidget=true;
+   const p=await ok('/api/teacher/telegram/pair',teacherToken,{studentId:learner});
+   assert.equal((await webhook(message(111,'/start '+new URL(p.url).searchParams.get('start')))).status,200);
+   const prompt=calls.filter(c=>c.method==='sendMessage').at(-1),promptId=nextMessage,action=prompt.body.reply_markup.inline_keyboard[0][0].callback_data;
+   assert.equal((await webhook(callback(112,action,promptId))).status,200);
+   const photoCalls=()=>calls.filter(c=>c.method==='sendPhoto');
+   assert.equal(photoCalls().length,1);const photo=photoCalls()[0].body;
+   assert.equal(photo.protect_content,'true');assert.equal(photo.disable_notification,'true');
+   assert.match(photo.caption,/^Привет, Synthetic student!/);assert.doesNotMatch(photo.caption,/Lesson Engine · личный кабинет/);assert.match(photo.caption,/Твои задания: 1/);assert.match(photo.caption,/Коллекции для тренировки: 1/);assert.ok(photo.reply_markup.inline_keyboard.flat().some(b=>b.style==='success'&&b.text==='Открыть кабинет'));
+   const first=await db.prepare('SELECT message_id,kind FROM telegram_hubs').first();assert.equal(first.kind,'photo');
+   const pinsBefore=calls.filter(c=>c.method==='pinChatMessage').length;
+   await webhook(message(113,'/menu'));await webhook(callback(114,'nav:assign',first.message_id));
+   assert.equal(photoCalls().length,1);assert.equal(calls.filter(c=>c.method==='pinChatMessage').length,pinsBefore);
+   const edits=calls.filter(c=>c.method==='editMessageCaption');assert.ok(edits.length>=2);assert.equal(edits.at(-1).body.message_id,first.message_id);
+   // Exact static known legacy DB state as installed before this release.
+   await db.prepare("UPDATE telegram_hubs SET kind='text' WHERE message_id=?").bind(first.message_id).run();
+   await webhook(message(115,'/menu'));
+   const second=await db.prepare('SELECT message_id,kind FROM telegram_hubs').first();assert.equal(second.kind,'photo');assert.notEqual(second.message_id,first.message_id);
+   assert.equal(photoCalls().length,2);assert.equal(calls.filter(c=>c.method==='pinChatMessage').length,pinsBefore+1);
+   assert.ok(calls.some(c=>c.method==='unpinChatMessage'&&c.body.message_id===first.message_id));
+   await webhook(message(116,'/menu'));assert.equal(photoCalls().length,2);assert.equal(calls.filter(c=>c.method==='pinChatMessage').length,pinsBefore+1);
   });
  }finally{await mf.dispose();}
 });
