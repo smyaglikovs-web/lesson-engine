@@ -1,0 +1,15 @@
+name = "lesson-engine-telegram"
+main = "telegram-worker/entry.js"
+compatibility_date = "2024-09-23"
+workers_dev = true
+
+# Deploy the named TelegramBridge on lessons first, then this transport.
+# No D1, JWT secret or AI binding here. Secrets are dashboard Secret values.
+[[services]]
+binding = "LESSON"
+service = "lessons"
+entrypoint = "TelegramBridge"
+
+[vars]
+TELEGRAM_PUBLIC_ORIGIN = "https://lesson-engine-telegram.smyaglikovs.workers.dev"
+SITE_ORIGIN = "https://lessons.smyaglikovs.workers.dev"
