@@ -1,0 +1,28 @@
+.ms-roster,.ms-student-assignments{margin:0 0 1.4rem;padding:clamp(1rem,3vw,1.65rem);background:#fffaf0;border:1.5px solid #171b30;border-radius:.65rem .92rem .72rem .95rem;box-shadow:3px 4px 0 #171b30;color:#171b30;min-width:0}
+.ms-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+.ms-heading h2,.ms-student-assignments h2{font-size:clamp(1.35rem,3vw,1.85rem);font-weight:770;letter-spacing:-.04em}
+.ms-heading p,.ms-muted,.ms-dialog-body p{color:#55473c;font-size:.92rem;line-height:1.5}
+.ms-stamp{flex:none;display:flex;align-items:center;gap:.45rem;background:#ffe147;border:1.2px solid #171b30;padding:.65rem;transform:rotate(3deg);border-radius:.3rem .6rem .4rem .6rem;font-weight:800}
+.ms-create{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin:1.15rem 0;padding:.85rem 0;border-top:1px dashed #81796699;border-bottom:1px dashed #81796699}
+.ms-create label{font-size:.87rem;font-weight:650}
+.ms-create input{flex:1;min-width:min(100%,13rem)}
+.ms-tabs{display:flex;gap:.45rem;margin:0 0 .85rem}
+.ms-tabs button,.ms-actions button:not(.paper-primary){min-height:2.55rem;padding:.45rem .7rem;border:1px solid #171b30;border-radius:.38rem .55rem .35rem .65rem;background:#fffdf5;font-weight:650;font-size:.82rem;display:inline-flex;align-items:center;gap:.35rem}
+.ms-tabs button[aria-pressed=true]{background:#c9b9f1;box-shadow:1px 2px 0 #171b30}
+.ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}
+.ms-card{position:relative;background:#fffef8;border:1.3px solid #171b30;border-radius:.65rem .85rem .55rem .9rem;box-shadow:2px 3px 0 #171b30;padding:1rem;min-width:0}
+.ms-card:before{content:'';position:absolute;top:-.32rem;left:45%;width:2.6rem;height:.62rem;background:#f1ce6b;transform:rotate(-5deg);opacity:.85}
+.ms-card-head{display:flex;align-items:center;gap:.65rem}.ms-card-head h3{font-weight:750;font-size:1.1rem;overflow-wrap:anywhere}.ms-card-head div{min-width:0}.ms-card-head div>span{display:block;color:#55473c;font-size:.8rem}
+.ms-avatar{flex:none;width:2.7rem;height:2.7rem;display:grid;place-items:center;background:#c9b9f1;border:1px solid #171b30;border-radius:38% 49% 43% 46%;font:700 1.35rem Georgia,serif}
+.ms-card[data-tone="1"] .ms-avatar{background:#f2cc67}.ms-card[data-tone="2"] .ms-avatar{background:#edb1a2}.ms-card[data-tone="3"] .ms-avatar{background:#a9c5a5}
+.ms-counts{display:flex;gap:1rem;margin:.9rem 0;padding:.65rem 0;border-top:1px dashed #81796699;border-bottom:1px dashed #81796699;font-size:.83rem;color:#55473c}.ms-counts strong{color:#171b30;font-size:1.1rem}
+.ms-actions{display:flex;gap:.45rem;flex-wrap:wrap}.ms-actions button:disabled{opacity:.55}.ms-dialog{margin:auto;max-width:min(32rem,calc(100vw - 2rem));width:100%;max-height:calc(100dvh - 2rem);color:#171b30;background:#fffef8;border:1.5px solid #171b30;border-radius:.65rem .92rem .72rem .95rem;box-shadow:4px 6px 0 #171b30;overflow:auto}.ms-dialog::backdrop{background:#171b30a8}
+.ms-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:.8rem;padding:1rem 1.2rem;background:#fff1b1;border-bottom:1px dashed #171b30}.ms-dialog-head h2{font-size:1.25rem;font-weight:750;overflow-wrap:anywhere}.ms-dialog-head button{padding:.35rem;flex:none}
+.ms-dialog-body{padding:1.2rem;display:grid;gap:1rem}.ms-dialog-lesson{display:flex;gap:.5rem;align-items:center;font-weight:700;overflow-wrap:anywhere}.ms-dialog-lesson svg{flex:none}
+.ms-copy,.ms-send-form{display:grid;gap:.65rem;min-width:0}.ms-copy label,.ms-send-form label{font-weight:680;font-size:.88rem}.ms-copy small{color:#55473c;font-size:.8rem}.ms-copy input,.ms-send-form select{min-width:0;width:100%}
+.ms-assignment-list{display:grid;gap:.6rem;list-style:none;padding:0;margin:.8rem 0 0}.ms-assignment-list li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem;padding:.8rem;border:1px solid #81796699;border-radius:.4rem .65rem .45rem .66rem;background:#fffdf5}.ms-assignment-list li div{display:grid;gap:.23rem;min-width:0}.ms-assignment-list li strong{font-weight:700;overflow-wrap:anywhere}.ms-assignment-list li small{font-size:.8rem;color:#55473c}.ms-assignment-list li span{justify-self:start;background:#f2cc67;border:1px solid #171b30;border-radius:.35rem;padding:.15rem .4rem;font-size:.74rem;font-weight:650}.ms-assignment-list li span[data-status=submitted]{background:#a9c5a5}.ms-assignment-list li span[data-status=unavailable]{background:#dedad3}
+.ms-student-assignments{margin-top:1.2rem}
+@media(max-width:480px){.ms-create{display:grid;grid-template-columns:1fr;width:100%}.ms-heading{gap:.5rem}.ms-actions .paper-primary{width:100%}}
+
+@media(max-width:640px){.sd-tabs[data-managed=true]{grid-template-columns:repeat(4,minmax(0,1fr))}.sd-tabs[data-managed=true] button{padding-inline:.25rem;gap:.22rem}}
+@media(max-width:420px){.sd-tabs[data-managed=true] button{flex-direction:column;justify-content:center;min-height:3rem;padding-block:.3rem}}

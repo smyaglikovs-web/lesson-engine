@@ -7,7 +7,7 @@ import { areAnswersEquivalent, numericChoiceIndex, categoryExpectedIndex } from 
 export { normalizeAnswer, areAnswersEquivalent } from '../frontend/utils/grading.js';
 
 const MAX_HOMEWORK_DATA_BYTES=1800000;
-export async function submitHomework(env, payload) {
+export async function submitHomework(env, payload, {assignment=null,sessionVersion=null}={}) {
   await ensureTables(env);
   if(!payload||typeof payload!=='object'||Array.isArray(payload))return {error:'Некорректный формат работы. Ответы остались на устройстве.'};
   const { lessonId, studentId = '', studentName, answers = {} } = payload;
@@ -146,17 +146,29 @@ export async function submitHomework(env, payload) {
   const storedAnswers=JSON.stringify({userAnswers:answers,breakdown,percentage});
   if(new TextEncoder().encode(storedAnswers).length>MAX_HOMEWORK_DATA_BYTES)return {error:'Работа слишком большая для сохранения. Ответы остались на устройстве.'};
 
-  await env.DB.prepare(
-    'INSERT INTO homework_submissions (id, lesson_id, student_id, student_name, score, total_questions, answers) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).bind(
-    id,
-    lessonId,
-    studentId || '',
-    cleanName,
-    finalScore,
-    finalTotal,
-    storedAnswers
-  ).run();
+  const values=[id,lessonId,studentId||'',cleanName,finalScore,finalTotal,storedAnswers];
+  if(assignment){
+    // D1 batch is transactional. The conditional INSERT and completion update
+    // share one transaction: repeat clicks and concurrent submissions cannot
+    // attach a guest's work or create two accepted submissions.
+    const results=await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO homework_submissions (id,lesson_id,student_id,student_name,score,total_questions,answers)
+        SELECT ?,?,?,?,?,?,? FROM student_assignments a
+        JOIN managed_students m ON m.id=a.student_id AND m.teacher_id=a.teacher_id
+        JOIN lessons l ON l.id=a.lesson_id AND (a.teacher_id='master_owner' OR l.teacher_id=a.teacher_id)
+        WHERE a.id=? AND a.student_id=? AND a.lesson_id=? AND a.submission_id IS NULL AND m.archived_at IS NULL AND m.session_version=?
+      `).bind(...values,assignment.id,studentId,lessonId,sessionVersion),
+      env.DB.prepare(`
+        UPDATE student_assignments SET submission_id=?,submitted_at=unixepoch()
+        WHERE id=? AND student_id=? AND lesson_id=? AND submission_id IS NULL
+          AND EXISTS (SELECT 1 FROM homework_submissions WHERE id=? AND student_id=? AND lesson_id=?)
+      `).bind(id,assignment.id,studentId,lessonId,id,studentId,lessonId)
+    ]);
+    if(results.some(r=>Number(r.meta?.changes??r.changes)===0))return {error:'Задание уже сдано или недоступно. Проверьте личный кабинет.',code:'assignment_conflict'};
+  } else {
+    await env.DB.prepare('INSERT INTO homework_submissions (id, lesson_id, student_id, student_name, score, total_questions, answers) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(...values).run();
+  }
 
   return { success: true, id, score: finalScore, total_questions: finalTotal, maxScore: finalTotal, percentage, breakdown };
 }

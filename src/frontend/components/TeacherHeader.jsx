@@ -4,7 +4,7 @@ import { ArrowUpRight, BookOpen, Crown, Layers, LogOut, Menu, Plus, Sparkles, St
 const navGroups = [
   { title: 'Рабочая студия', items: [
     { id: 'library', label: 'Библиотека', icon: BookOpen },
-    { id: 'students', label: 'Ученики', icon: Users },
+    { id: 'students', label: 'Мои ученики', icon: Users },
   ] },
   { title: 'Инструменты', items: [
     { id: 'dictionary', label: 'Словарь', icon: Star },

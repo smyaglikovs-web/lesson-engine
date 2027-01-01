@@ -4,7 +4,7 @@ import { lessonOrder } from '../utils/lessonOrder.js';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { normalizeBlockType } from '../../lessonInput.js';
-import { getAuthHeaders } from '../utils/api.js';
+import { apiFetch } from '../utils/api.js';
 import { makePrintQr } from '../utils/printQr.js';
 
 function PrintQrCode({ value, minSize }) {
@@ -60,8 +60,7 @@ export const PrintWorksheetModal = ({ lesson, onClose }) => {
   useEffect(() => {
     if (!lesson?.pages && lesson?.id) {
       setLoading(true);
-      fetch(`/api/lessons/${lesson.id}`, { headers: getAuthHeaders() })
-        .then(res => res.ok ? res.json() : null)
+      apiFetch(`/api/lessons/${lesson.id}`)
         .then(data => {
           if (data) setFullLesson(data);
           setLoading(false);

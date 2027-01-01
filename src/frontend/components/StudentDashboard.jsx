@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Award, BookOpen, Check, ChevronRight, Clock3, Home, LibraryBig, MessagesSquare, Radio, Sparkles } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Award, BookOpen, Check, ChevronRight, ClipboardList, Clock3, Home, LibraryBig, MessagesSquare, Radio, Sparkles } from 'lucide-react';
 import { DictionaryView } from './DictionaryView.jsx';
 import { apiFetch } from '../utils/api.js';
+import { StudentAssignments } from './ManagedStudents.jsx';
 import './student-design.css';
 
 // D1 returns UTC timestamps without an offset. Count practice on the learner's local day.
@@ -130,7 +131,7 @@ function Submission({ hw, onOpenLesson, index }) {
   );
 }
 
-export const StudentDashboard = ({ user, onOpenLesson, onJoinRoom, onLaunchVocabTrainer }) => {
+export const StudentDashboard = ({ user, onOpenLesson, onJoinRoom, onLaunchVocabTrainer, onOpenAssignment }) => {
   const [tab, setTab] = useState('dashboard');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [historyState, setHistoryState] = useState({ owner: null, status: 'loading', rows: [] });
@@ -170,14 +171,15 @@ export const StudentDashboard = ({ user, onOpenLesson, onJoinRoom, onLaunchVocab
   const latest = history.find(canReplay);
   const tabs = [
     { id: 'dashboard', label: 'Обзор', icon: Home },
-    { id: 'history', label: 'Мои работы', icon: BookOpen },
+    ...(user?.managedStudent?[{id:'assignments',label:'Задания',icon:ClipboardList}]:[]),
+    { id: 'history', label: user?.managedStudent?'Работы':'Мои работы', icon: BookOpen },
     { id: 'dictionary', label: 'Словарь', icon: LibraryBig },
   ];
   return (
     <div className="sd-dashboard">
       <div className="sd-top">
         <p className="sd-page-label"><span aria-hidden="true"/> Моё учебное пространство</p>
-        <div role="group" aria-label="Раздел кабинета" className="sd-tabs">
+        <div role="group" aria-label="Раздел кабинета" className="sd-tabs" data-managed={Boolean(user?.managedStudent)}>
           {tabs.map(({ id, label, icon: Icon }) => (
             <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>
               <Icon size={17} aria-hidden="true"/><span>{label}</span>
@@ -218,7 +220,8 @@ export const StudentDashboard = ({ user, onOpenLesson, onJoinRoom, onLaunchVocab
         </section>
       </div>}
 
-      {tab === 'dictionary'
+      {(tab === 'dashboard'||tab==='assignments') && user?.managedStudent && <StudentAssignments studentId={studentId} onOpenAssignment={onOpenAssignment}/>}
+      {tab==='assignments'?null:tab === 'dictionary'
         ? <section className="sd-dictionary"><DictionaryView onLaunchTrainer={onLaunchVocabTrainer}/></section> :
         <>
           {loading ? <div role="status" className="sd-notice">Загрузка твоих работ…</div> :

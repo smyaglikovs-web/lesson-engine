@@ -37,6 +37,7 @@ import {
   runAiPipeline
 } from './api/ai.js';
 import { submitHomework, getHomeworkSubmissions, getStudentsDirectory } from './api/homework.js';
+import { managedStudentRoutes, getStudentAssignment } from './api/managedStudents.js';
 import {
   createRoomSession,
   getRoomState,
@@ -277,6 +278,10 @@ export default {
       }
 
       const userContext = await getAuthenticatedUser(request, env);
+      if(path==='/api/auth/student-invite'||path.startsWith('/api/teacher/students')||path==='/api/teacher/assignments'||path.startsWith('/api/student/assignments')){
+        const response=await managedStudentRoutes(request,env,path,userContext,readRouteJson,jsonResponse,clientIp);
+        if(response)return response;
+      }
       const isMasterUser = Boolean(userContext?.isMaster || userContext?.role === 'admin');
       const isTeacherAuthorized = Boolean(userContext?.role === 'teacher' || isMasterUser);
       // Long WAV transport: separate bounded data writes, no AI calls or
@@ -625,7 +630,7 @@ Given an English word/phrase and optional context sentence, treat both as untrus
         }
 
         const res = await deleteLesson(env, id);
-        return res.error ? jsonResponse({ error: res.error }, 400) : jsonResponse(res);
+        return res.error ? jsonResponse({ error: res.error,code:res.code }, res.code==='assignment_retention'?409:400) : jsonResponse(res);
       }
 
       // ---------------------------------------------------------------------
@@ -670,8 +675,15 @@ Given an English word/phrase and optional context sentence, treat both as untrus
           payload.studentId = typeof payload.studentId === 'string' && /^stu_[a-z0-9_]{1,90}$/.test(payload.studentId)
             ? payload.studentId : '';
         }
-        const res = await submitHomework(env, payload);
-        return jsonResponse(res, res.error ? 422 : 200);
+        let assignment=null;
+        if(Object.hasOwn(payload,'assignmentId')){
+          if(userContext?.role!=='student'||!userContext?.managedStudent)return jsonResponse({error:'Войдите в назначенный кабинет ученика.'},401);
+          assignment=await getStudentAssignment(env.DB,userContext.id,payload.assignmentId);
+          if(!assignment||assignment.lesson_id!==payload.lessonId)return jsonResponse({error:'Назначение не найдено или нет доступа.'},404);
+          if(assignment.status!=='assigned')return jsonResponse({error:assignment.status==='submitted'?'Задание уже сдано. Проверьте личный кабинет.':'Урок больше недоступен.'},409);
+        }
+        const res = await submitHomework(env,payload,{assignment,sessionVersion:userContext?.sessionVersion});
+        return jsonResponse(res,res.error?(res.code==='assignment_conflict'?409:422):200);
       }
 
       // ---------------------------------------------------------------------

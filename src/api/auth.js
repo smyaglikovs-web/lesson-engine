@@ -171,12 +171,42 @@ export function getBearerToken(request) {
   return authHeader.replace(/^Bearer\s+/i, '').trim();
 }
 
+// Domain-separate managed-student sessions from legacy account JWTs. A
+// rollback to an older Worker must fail closed instead of accepting a
+// previously revoked managed session without the new database checks.
+export async function getManagedStudentJwtSecret(env){
+  const secret=getJwtSecret(env);
+  if(!secret)return null;
+  const key=await getCryptoKey(secret);
+  const bytes=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('lesson-engine/managed-student-session/v1'));
+  return bytesToBase64Url(new Uint8Array(bytes));
+}
+
 export async function getAuthenticatedUser(request, env) {
   const token = getBearerToken(request);
   const secret=getJwtSecret(env);
   if (!token||!secret) return null;
-  const result = await verifyJWT(token, secret);
-  return result.valid ? result.payload : null;
+  const legacy = await verifyJWT(token, secret);
+  if(legacy.valid){
+    const user=legacy.payload;
+    return user?.managedStudent||String(user?.id||'').startsWith('usr_managed_')?null:user;
+  }
+  const managedSecret=await getManagedStudentJwtSecret(env);
+  const result=await verifyJWT(token,managedSecret);
+  if(!result.valid)return null;
+  const user=result.payload;
+  // Managed accounts use DB-backed revocation. A stable learner ID is not
+  // a session or proof of ownership, and its signing domain cannot be used
+  // for any legacy teacher or administrator token.
+  if (user?.managedStudent || String(user?.id||'').startsWith('usr_managed_')) {
+    if(user.role!=='student'||user.managedStudent!==true||!String(user.id||'').startsWith('usr_managed_')||
+       !Number.isSafeInteger(user.sessionVersion)||!Number.isSafeInteger(user.exp)||!env.DB)return null;
+    const r=await env.DB.prepare('SELECT id,name,session_version FROM managed_students WHERE id=? AND archived_at IS NULL')
+      .bind(user.id).first();
+    if(!r||Number(r.session_version)!==user.sessionVersion)return null;
+    return {id:r.id,name:r.name,role:'student',isMaster:false,managedStudent:true,sessionVersion:user.sessionVersion};
+  }
+  return null;
 }
 
 export async function authenticateTeacher(env, passwordInput) {
