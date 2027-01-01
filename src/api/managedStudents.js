@@ -1,4 +1,4 @@
-import { checkRateLimit, getJwtSecret, getManagedStudentJwtSecret, signJWT } from './auth.js';
+import { checkRateLimit, getJwtSecret, getManagedStudentJwtSecret, signJWT, telegramAccessGuard } from './auth.js';
 
 const TTL = 24 * 60 * 60;
 const SESSION_TTL = 30 * TTL;
@@ -32,23 +32,23 @@ const assignmentFields = `
   CASE WHEN a.submission_id IS NOT NULL THEN 'submitted'
        WHEN l.id IS NULL THEN 'unavailable' ELSE 'assigned' END AS status
 `;
-export async function getStudentAssignment(db, student, assignmentId) {
+export async function getStudentAssignment(db, student, assignmentId, guard=null) {
   if(!validId(assignmentId))return null;
   return db.prepare(`
     SELECT ${assignmentFields}
     FROM student_assignments a JOIN managed_students m ON m.id=a.student_id AND m.teacher_id=a.teacher_id
     LEFT JOIN lessons l ON l.id=a.lesson_id AND (a.teacher_id='master_owner' OR l.teacher_id=a.teacher_id)
-    WHERE a.id=? AND a.student_id=? AND m.archived_at IS NULL
-  `).bind(assignmentId,student).first();
+    WHERE a.id=? AND a.student_id=? AND m.archived_at IS NULL ${guard?'AND '+guard.sql:''}
+  `).bind(assignmentId,student,...(guard?.params||[])).first();
 }
-export async function getStudentAssignments(db, student) {
+export async function getStudentAssignments(db, student, guard=null) {
   const {results}=await db.prepare(`
     SELECT ${assignmentFields}
     FROM student_assignments a JOIN managed_students m ON m.id=a.student_id AND m.teacher_id=a.teacher_id
     LEFT JOIN lessons l ON l.id=a.lesson_id AND (a.teacher_id='master_owner' OR l.teacher_id=a.teacher_id)
-    WHERE a.student_id=? AND m.archived_at IS NULL
+    WHERE a.student_id=? AND m.archived_at IS NULL ${guard?'AND '+guard.sql:''}
     ORDER BY a.created_at DESC,a.id DESC LIMIT 200
-  `).bind(student).all();
+  `).bind(student,...(guard?.params||[])).all();
   return results||[];
 }
 
@@ -76,9 +76,9 @@ export async function managedStudentRoutes(request, env, path, user, readJson, r
   if(path==='/api/student/assignments'||path.startsWith('/api/student/assignments/')){
     if(!user?.id||user.role!=='student')return reply({error:'Войдите в личный кабинет ученика.'},401);
     if(method!=='GET')return reply({error:'Метод не поддерживается.'},405);
-    if(path==='/api/student/assignments')return reply(await getStudentAssignments(db,user.id));
+    if(path==='/api/student/assignments')return reply(await getStudentAssignments(db,user.id,telegramAccessGuard(user)));
     const id=path.slice('/api/student/assignments/'.length);
-    const row=await getStudentAssignment(db,user.id,id);
+    const row=await getStudentAssignment(db,user.id,id,telegramAccessGuard(user));
     return row?reply(row):reply({error:missing},404);
   }
 
