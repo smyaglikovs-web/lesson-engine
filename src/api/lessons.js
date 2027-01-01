@@ -238,13 +238,22 @@ export async function getSingleLesson(env, lessonId) {
 
 export async function deleteLesson(env, lessonId) {
   await ensureTables(env);
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM homework_submissions WHERE lesson_id = ?').bind(lessonId),
-    env.DB.prepare('DELETE FROM room_participants WHERE room_id IN (SELECT room_id FROM room_states WHERE lesson_id = ?) OR room_id = ?').bind(lessonId, lessonId),
-    env.DB.prepare('DELETE FROM room_shared_answers WHERE room_id IN (SELECT room_id FROM room_states WHERE lesson_id = ?) OR room_id = ?').bind(lessonId, lessonId),
-    env.DB.prepare('DELETE FROM room_states WHERE room_id = ? OR lesson_id = ?').bind(lessonId, lessonId),
-    env.DB.prepare('DELETE FROM lessons WHERE id = ?').bind(lessonId)
-  ]);
-
+  const conflict={error:'Урок назначен ученику. Удаление недоступно: сохранены задания и история работ.',code:'assignment_retention'};
+  const assigned=()=>env.DB.prepare('SELECT id FROM student_assignments WHERE lesson_id=? LIMIT 1').bind(lessonId).first();
+  if(await assigned())return conflict;
+  try{
+    // D1 batch is transactional. The database trigger aborts the whole
+    // deletion if an assignment was created after the precheck.
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM homework_submissions WHERE lesson_id = ?').bind(lessonId),
+      env.DB.prepare('DELETE FROM room_participants WHERE room_id IN (SELECT room_id FROM room_states WHERE lesson_id = ?) OR room_id = ?').bind(lessonId, lessonId),
+      env.DB.prepare('DELETE FROM room_shared_answers WHERE room_id IN (SELECT room_id FROM room_states WHERE lesson_id = ?) OR room_id = ?').bind(lessonId, lessonId),
+      env.DB.prepare('DELETE FROM room_states WHERE room_id = ? OR lesson_id = ?').bind(lessonId, lessonId),
+      env.DB.prepare('DELETE FROM lessons WHERE id = ?').bind(lessonId)
+    ]);
+  }catch(error){
+    if(await assigned())return conflict;
+    throw error;
+  }
   return { success: true };
 }
