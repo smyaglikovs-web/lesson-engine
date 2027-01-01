@@ -16,6 +16,7 @@ export function roomExitTarget(user) {
 
 // Keep established live/homework drafts; private replay must not read or erase them.
 export function roomDraftKey(mode, roomId, studentId) {
+  if(mode==='assigned')return 'ls_assignment_'+JSON.stringify([roomId,studentId]);
   return mode === 'practice'
     ? 'ls_practice_' + JSON.stringify([roomId, studentId])
     : 'ls_ans_' + roomId;
