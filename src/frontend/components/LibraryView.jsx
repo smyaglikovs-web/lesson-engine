@@ -159,6 +159,7 @@ export const LibraryView = ({
   loading,
   loadError = false,
   isMaster = false,
+  telegramEnabled = false,
   onOpenLesson,
   onCreateNew,
   onDeleteLesson,
@@ -412,7 +413,7 @@ export const LibraryView = ({
       )}
         </>}
       </section>
-      {sendLesson&&<SendLessonDialog lesson={sendLesson} onClose={()=>setSendLesson(null)}/>}
+      {sendLesson&&<SendLessonDialog lesson={sendLesson} telegramEnabled={telegramEnabled} onClose={()=>setSendLesson(null)}/>}
       {preview && <DeferredView onDismiss={() => setPreview(null)}><LessonPreview lesson={preview} onClose={() => setPreview(null)}/></DeferredView>}
       {printLesson && (
         <DeferredView onDismiss={() => setPrintLesson(null)}><PrintWorksheetModal lesson={printLesson} onClose={() => setPrintLesson(null)}/></DeferredView>

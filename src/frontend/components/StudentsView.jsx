@@ -14,7 +14,7 @@ const dateLabel = value => {
   return date ? new Date(date).toLocaleDateString('ru-RU', {day:'2-digit', month:'short', year:'numeric'}) : '—';
 };
 
-export const StudentsView = () => {
+export const StudentsView = ({user}) => {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -55,7 +55,7 @@ export const StudentsView = () => {
         <h1>Ученики и <em>прогресс</em><span aria-hidden="true">.</span></h1>
         <p>Управляйте личными кабинетами. Журнал ниже включает и прежние гостевые работы.</p>
       </header>
-      <ManagedStudentCards/>
+      <ManagedStudentCards user={user}/>
       {!error && <div className="paper-stats" aria-busy={loading}>
         {[
           {label:'Участников журнала',value:students.length,icon:Users,tone:'lavender'},

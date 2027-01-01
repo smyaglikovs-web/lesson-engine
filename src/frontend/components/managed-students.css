@@ -26,3 +26,5 @@
 
 @media(max-width:640px){.sd-tabs[data-managed=true]{grid-template-columns:repeat(4,minmax(0,1fr))}.sd-tabs[data-managed=true] button{padding-inline:.25rem;gap:.22rem}}
 @media(max-width:420px){.sd-tabs[data-managed=true] button{flex-direction:column;justify-content:center;min-height:3rem;padding-block:.3rem}}
+
+.ms-telegram-panel{display:grid;gap:.8rem;min-width:0}.ms-telegram-panel p{overflow-wrap:anywhere}.ms-telegram-panel button{justify-self:start}
