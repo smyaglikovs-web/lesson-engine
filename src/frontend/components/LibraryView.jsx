@@ -2,12 +2,13 @@ import { prepareLesson } from '../../lessonInput.js';
 import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
 import {
   ArrowUpRight, Plus, Upload, Search, Folder, FolderPlus, Printer, Download, Grid2X2, List,
-  Pencil, BarChart2, Trash2, Play, Link2, BookOpen, MoreHorizontal, Eye
+  Pencil, BarChart2, Trash2, Play, Link2, BookOpen, MoreHorizontal, Eye, Send
 } from 'lucide-react';
 import { LessonCardSkeleton } from './ui/Skeleton.jsx';
 import { apiFetch } from '../utils/api.js';
 import { useFeedback } from './ui/FeedbackProvider.jsx';
 import { DeferredView, lazyView } from './ui/DeferredView.jsx';
+import { SendLessonDialog } from './ManagedStudents.jsx';
 
 const BookShelf = lazyView(() => import('./BookShelf.jsx'), 'BookShelf');
 const LessonPreview = lazyView(() => import('./LessonPreview.jsx'), 'LessonPreview');
@@ -175,6 +176,7 @@ export const LibraryView = ({
   const [scope, setScope] = useState('all');
   const [layout, setLayout] = useState('cards');
   const [preview, setPreview] = useState(null);
+  const [sendLesson,setSendLesson]=useState(null);
   async function showPreview(id) {
     try { setPreview(await apiFetch('/api/lessons/' + id)); }
     catch (e) { toast.error(e.message); }
@@ -399,6 +401,7 @@ export const LibraryView = ({
                   }}><Play size={15}/> Провести урок</button>
                   <button className="tool" aria-label={"Предпросмотр · " + l.title} title="Предпросмотр" onClick={() => showPreview(l.id)}><Eye size={17}/></button>
                   <button className="tool" aria-label={"Редактировать · " + l.title} title="Редактировать" onClick={() => onEditLesson(l)}><Pencil size={16}/></button>
+                  <button className="tool text-indigo-700" aria-label={"Отправить урок · " + l.title} title="Отправить урок ученику" onClick={()=>setSendLesson(l)}><Send size={16}/> Отправить</button>
                   <button className="tool text-indigo-700" aria-label={"Скопировать ссылку на ДЗ · " + l.title} title="Скопировать ссылку на ДЗ" onClick={() => handleCopyHomeworkLink(l.id)}><Link2 size={16}/>ДЗ</button>
                 </div>
                 </div>
@@ -409,6 +412,7 @@ export const LibraryView = ({
       )}
         </>}
       </section>
+      {sendLesson&&<SendLessonDialog lesson={sendLesson} onClose={()=>setSendLesson(null)}/>}
       {preview && <DeferredView onDismiss={() => setPreview(null)}><LessonPreview lesson={preview} onClose={() => setPreview(null)}/></DeferredView>}
       {printLesson && (
         <DeferredView onDismiss={() => setPrintLesson(null)}><PrintWorksheetModal lesson={printLesson} onClose={() => setPrintLesson(null)}/></DeferredView>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Award, BookOpenCheck, GraduationCap, Search, Users } from 'lucide-react';
 import { studentAccuracy, averageAccuracy, compareAccuracy } from '../utils/studentProgress.js';
 import { apiFetch } from '../utils/api.js';
+import { ManagedStudentCards } from './ManagedStudents.jsx';
 
 const count = n => Number(n) || 0;
 const dateNumber = value => {
@@ -52,11 +53,12 @@ export const StudentsView = () => {
       <header className="paper-page-heading">
         <p className="library-kicker"><span aria-hidden="true"/> Рабочая студия / Ученики</p>
         <h1>Ученики и <em>прогресс</em><span aria-hidden="true">.</span></h1>
-        <p>Посмотрите сданные работы, баллы и последнюю активность учеников.</p>
+        <p>Управляйте личными кабинетами. Журнал ниже включает и прежние гостевые работы.</p>
       </header>
+      <ManagedStudentCards/>
       {!error && <div className="paper-stats" aria-busy={loading}>
         {[
-          {label:'Учеников с работами',value:students.length,icon:Users,tone:'lavender'},
+          {label:'Участников журнала',value:students.length,icon:Users,tone:'lavender'},
           {label:'Сдано работ',value:totalCompletedHw,icon:BookOpenCheck,tone:'green'},
           {label:'Средняя точность',value:overallAvg === null ? '—' : overallAvg+'%',icon:Award,tone:'yellow'},
         ].map(({label,value,icon:Icon,tone}) => <div key={label} className="paper-stat-note" data-tone={tone}>

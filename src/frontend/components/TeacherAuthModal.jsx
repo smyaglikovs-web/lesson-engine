@@ -50,7 +50,7 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
         }
 
         if (onAuthSuccess) {
-          onAuthSuccess(data.user);
+          onAuthSuccess(data.user,data.token);
         } else if (onLogin) {
           onLogin(password.trim());
         }
@@ -96,6 +96,7 @@ export const TeacherAuthModal = ({ initialRole = 'teacher', onLogin, onAuthSucce
             <label htmlFor="paper-auth-name">Ваше имя</label>
             <input id="paper-auth-name" name="name" type="text" autoComplete="name" required value={name} onChange={e=>setName(e.target.value)} placeholder="Анна Смирнова"/>
           </>}
+          {initialRole==='student'&&!register&&<p className="text-sm text-slate-600">Если преподаватель создал вам личную карточку, просто откройте полученную одноразовую ссылку. Email и пароль для такого входа не нужны.</p>}
           <label htmlFor="paper-auth-email">Email</label>
           <input id="paper-auth-email" name="email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@example.com"/>
           <label htmlFor="paper-auth-password">Пароль</label>

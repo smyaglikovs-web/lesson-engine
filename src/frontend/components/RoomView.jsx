@@ -48,7 +48,7 @@ const LessonPaperArt = () => (
   </svg>
 );
 
-export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) => {
+export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom, assignmentId, assignedStudent }) => {
   const { toast, confirm } = useFeedback();
   const [storageLimited,setStorageLimited]=useState(false);
   const roomStorage=useMemo(()=>createRoomStorage(()=>localStorage,()=>setStorageLimited(true)),[]);
@@ -65,10 +65,11 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
   const isHomeworkMode = roomMode !== 'live';
 
   // Student Identity & Progress
-  const [studentId, setStudentId] = useState('');
-  const [studentName, setStudentName] = useState('');
-  const [hasStarted, setHasStarted] = useState(isTeacher || isPractice);
-  const draftKey = roomDraftKey(roomMode, roomId, studentId);
+  const [studentId, setStudentId] = useState(assignedStudent?.id||'');
+  const [studentName, setStudentName] = useState(assignedStudent?.name||'');
+  const [hasStarted, setHasStarted] = useState(isTeacher || isPractice || Boolean(assignmentId&&assignedStudent?.id));
+  const draftMode=assignmentId?'assigned':roomMode;
+  const draftKey = roomDraftKey(draftMode, roomId, studentId);
 
   // Unified Live Co-Op Answers
   const [roomAnswers, setRoomAnswers] = useState({});
@@ -245,14 +246,14 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
 
   // Student Identity & Local Cache
   useEffect(() => {
-    let sId = roomStorage.getItem('ls_student_id');
+    let sId = assignedStudent?.id || roomStorage.getItem('ls_student_id');
     if (!sId) {
       sId = 'stu_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
       roomStorage.setItem('ls_student_id', sId);
     }
     setStudentId(sId);
 
-    const savedName = roomStorage.getItem(`ls_name_${roomId}`) || roomStorage.getItem('ls_student_name');
+    const savedName = assignedStudent?.name || roomStorage.getItem(`ls_name_${roomId}`) || roomStorage.getItem('ls_student_name');
     if (savedName) {
       setStudentName(savedName);
       setHasStarted(true);
@@ -268,22 +269,21 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
     setRoomStateReady(false);
     notepadDirtyRef.current = false;
     setRoomAnswers({});
-    const savedAnswers = roomStorage.getItem(roomDraftKey(roomMode, roomId, sId));
+    const savedAnswers = roomStorage.getItem(roomDraftKey(draftMode, roomId, sId));
     if (savedAnswers) {
       try {
         setRoomAnswers(JSON.parse(savedAnswers));
       } catch {}
     }
-  }, [roomId, roomMode]);
+  }, [roomId, roomMode, draftMode, assignedStudent?.id, assignedStudent?.name]);
 
   // Student Heartbeat
   useEffect(() => {
     if (isTeacher || !roomId || !studentId || !hasStarted || isHomeworkMode) return;
 
     const pingHeartbeat = () => {
-      fetch(`/api/rooms/${roomId}/heartbeat`, {
+      apiFetch(`/api/rooms/${roomId}/heartbeat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ studentId, studentName: studentName || 'Student' })
       }).catch(() => {});
     };
@@ -659,6 +659,7 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
         method: 'POST',
         body: JSON.stringify({
           lessonId: activeLesson?.id || roomId,
+          ...(assignmentId?{assignmentId}:{}),
           studentId,
           studentName: studentName || 'Student',
           answers: roomAnswers
@@ -925,13 +926,13 @@ export const RoomView = ({ activeLesson, roomId, isTeacher, mode, onExitRoom }) 
           </div>
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
-            <button
+            {!assignmentId&&<button
               type="button"
               onClick={() => { setIsCompleted(false); setCurrentSlideIdx(0); }}
               className="px-6 py-3 bg-slate-100 text-slate-700 font-bold rounded-2xl text-xs hover:bg-slate-200 transition cursor-pointer"
             >
               🔄 Просмотреть урок
-            </button>
+            </button>}
             <button
               type="button"
               onClick={onExitRoom}
