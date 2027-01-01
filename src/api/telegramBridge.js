@@ -22,7 +22,7 @@ const idText=value=>{
   return typeof id==='string'&&/^[1-9][0-9]{0,15}$/.test(id)&&Number.isSafeInteger(Number(id))?id:null;
 };
 const positiveId=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0;
-const safeName=v=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,120):'Telegram';
+const safeName=v=>typeof v==='string'?Array.from(v.replace(/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,' ').replace(/\s+/gu,' ').trim()).slice(0,120).join(''):'Telegram';
 const randomToken=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/g,'');
 const digest=async token=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
 const identity=p=>{const user=idText(p?.telegramUserId),chat=idText(p?.chatId??p?.telegramUserId);return user&&chat===user?{user,chat}:null;};
@@ -39,7 +39,8 @@ export async function ensureTelegramBridgeTables(env){
       id TEXT PRIMARY KEY,student_id TEXT NOT NULL UNIQUE,teacher_id TEXT NOT NULL,
       student_version INTEGER NOT NULL,token_hash TEXT UNIQUE,expires_at INTEGER NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('issued','claimed','consented')),
-      telegram_user_id TEXT,chat_id TEXT,display_name TEXT,approve_attempts INTEGER NOT NULL DEFAULT 0
+      telegram_user_id TEXT,chat_id TEXT,display_name TEXT,approve_attempts INTEGER NOT NULL DEFAULT 0,
+      approval_mode TEXT NOT NULL DEFAULT 'code' CHECK(approval_mode IN ('code','auto'))
     )`,
     `CREATE INDEX IF NOT EXISTS idx_telegram_pair_user ON telegram_pairings(telegram_user_id,expires_at)`,
     `CREATE TABLE IF NOT EXISTS telegram_links (
@@ -62,6 +63,11 @@ export async function ensureTelegramBridgeTables(env){
     )`,
     `CREATE INDEX IF NOT EXISTS idx_telegram_updates_expiry ON telegram_updates(expires_at)`
   ])await db.prepare(sql).run();
+  const hasMode=async()=>((await db.prepare('PRAGMA table_info(telegram_pairings)').all()).results||[]).some(c=>c.name==='approval_mode');
+  if(!await hasMode()){
+    try{await db.prepare("ALTER TABLE telegram_pairings ADD COLUMN approval_mode TEXT NOT NULL DEFAULT 'code' CHECK(approval_mode IN ('code','auto'))").run();}
+    catch(error){if(!await hasMode())throw error;}
+  }
 }
 
 const activeJoin=`FROM telegram_links l JOIN managed_students m
@@ -79,12 +85,12 @@ async function ownerStudent(db,owner,id){
 async function teacherStatus(db,owner,id){
   const m=await ownerStudent(db,owner,id);if(!m)return missing();
   const link=await db.prepare('SELECT display_name,student_version FROM telegram_links WHERE student_id=? AND teacher_id=?').bind(id,owner).first();
-  const pending=await db.prepare('SELECT id,state,display_name,expires_at,approve_attempts FROM telegram_pairings WHERE student_id=? AND teacher_id=? AND student_version=? AND expires_at>?').bind(id,owner,m.session_version,now()).first();
+  const pending=await db.prepare('SELECT id,state,display_name,expires_at,approve_attempts,approval_mode FROM telegram_pairings WHERE student_id=? AND teacher_id=? AND student_version=? AND expires_at>?').bind(id,owner,m.session_version,now()).first();
   // Never send Telegram numeric IDs, token hashes or consent codes to a
-  // teacher view. The learner supplies the six-digit verification code.
-  if(link)return success({state:m.archived_at||link.student_version!==m.session_version?'revoked':'linked',displayName:link.display_name});
+  // teacher view. Legacy pending requests may still use the old code mode.
+  if(link)return success({state:m.archived_at||link.student_version!==m.session_version?'revoked':'linked',displayName:safeName(link.display_name)});
   if(m.archived_at)return success({state:'archived'});
-  if(pending)return success({state:pending.state,pairId:pending.id,displayName:pending.display_name||'',expiresAt:pending.expires_at,locked:pending.approve_attempts>=5});
+  if(pending)return success({state:pending.state,pairId:pending.id,displayName:pending.display_name?safeName(pending.display_name):'',expiresAt:pending.expires_at,locked:pending.approval_mode==='code'&&pending.approve_attempts>=5,...(pending.state==='issued'?{}:{approvalMode:pending.approval_mode})});
   return success({state:'unlinked'});
 }
 async function issuePairing(env,owner,id){
@@ -94,27 +100,27 @@ async function issuePairing(env,owner,id){
   if(!m||m.archived_at)return missing();
   if(await db.prepare('SELECT id FROM telegram_links WHERE student_id=?').bind(id).first())return fail(409,'Сначала отключите прежнюю привязку Telegram.');
   const token=randomToken(),pairId='tgp_'+crypto.randomUUID(),expiresAt=now()+PAIR_TTL;
-  const r=await db.prepare(`INSERT INTO telegram_pairings (id,student_id,teacher_id,student_version,token_hash,expires_at,state)
-    SELECT ?,m.id,m.teacher_id,m.session_version,?,?,'issued' FROM managed_students m
+  const r=await db.prepare(`INSERT INTO telegram_pairings (id,student_id,teacher_id,student_version,token_hash,expires_at,state,approval_mode)
+    SELECT ?,m.id,m.teacher_id,m.session_version,?,?,'issued','auto' FROM managed_students m
     WHERE m.id=? AND m.teacher_id=? AND m.archived_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM telegram_links WHERE student_id=m.id)
     ON CONFLICT(student_id) DO UPDATE SET id=excluded.id,teacher_id=excluded.teacher_id,student_version=excluded.student_version,
-      token_hash=excluded.token_hash,expires_at=excluded.expires_at,state='issued',telegram_user_id=NULL,chat_id=NULL,display_name=NULL,approve_attempts=0`)
+      token_hash=excluded.token_hash,expires_at=excluded.expires_at,state='issued',telegram_user_id=NULL,chat_id=NULL,display_name=NULL,approve_attempts=0,approval_mode='auto'`)
     .bind(pairId,await digest(token),expiresAt,id,owner).run();
   if(!changed(r))return conflict();
   return success({url:'https://t.me/'+BOT+'?start='+token,expiresAt});
 }
 
 export async function claimPairing(env,p){
-  const who=identity(p);
+  const who=identity(p),mode=p?.approvalMode==='auto'?'auto':'code';
   if(!who||!tokenOk(p?.token)||!getJwtSecret(env))return fail(400,'Приглашение недействительно.');
   const row=await env.DB.prepare(`UPDATE telegram_pairings
-    SET state='claimed',token_hash=NULL,telegram_user_id=?,chat_id=?,display_name=?
+    SET state='claimed',token_hash=NULL,telegram_user_id=?,chat_id=?,display_name=?,approval_mode=CASE WHEN approval_mode='auto' AND ?='auto' THEN 'auto' ELSE 'code' END
     WHERE token_hash=? AND state='issued' AND expires_at>?
       AND EXISTS(SELECT 1 FROM managed_students m WHERE m.id=student_id AND m.teacher_id=telegram_pairings.teacher_id AND m.session_version=student_version AND m.archived_at IS NULL)
       AND NOT EXISTS(SELECT 1 FROM telegram_links WHERE telegram_user_id=? OR student_id=telegram_pairings.student_id)
-    RETURNING id`).bind(who.user,who.chat,safeName(p.displayName)||'Telegram',await digest(p.token),now(),who.user).first();
-  return row?success({pairId:row.id,message:'Подтвердите привязку Telegram к личному кабинету. Учитель проверит ваш код.'}):fail(409,'Приглашение истекло, уже использовано или аккаунт связан. Попросите новое.');
+    RETURNING id,approval_mode`).bind(who.user,who.chat,safeName(p.displayName)||'Telegram',mode,await digest(p.token),now(),who.user).first();
+  return row?success({pairId:row.id,approvalMode:row.approval_mode,message:row.approval_mode==='auto'?'Подключите личный кабинет.':'Подтвердите привязку Telegram к личному кабинету. Учитель проверит ваш код.'}):fail(409,'Приглашение истекло, уже использовано или аккаунт связан. Попросите новое.');
 }
 async function consentCode(env,pair){
   const secret=getJwtSecret(env);if(!secret)return null;
@@ -122,21 +128,60 @@ async function consentCode(env,pair){
   const sig=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('lesson-engine/telegram-pair-code/v1:'+pair.id+':'+pair.telegram_user_id));
   return String(new DataView(sig).getUint32(0)%1000000).padStart(6,'0');
 }
+// Automatic binding ONLY for invitations claimed by the new transport and
+// presented with its explicit auto-consent prompt. Legacy claimed requests
+// retain their code requirement, including during a staged rollout.
+async function autoConsent(env,p,who){
+  const db=env.DB;
+  // A pair ID is a random UUID, never an auth credential. Its deterministic
+  // link ID makes exact consent retries idempotent without extra stored data;
+  // a stale callback cannot accidentally confirm a different active link.
+  const linkId='tgl_'+p.pairId.slice(4),stamp=now();
+  const results=await db.batch([
+    db.prepare(`INSERT INTO telegram_links (id,student_id,teacher_id,student_version,telegram_user_id,chat_id,display_name,linked_at)
+      SELECT ?,p.student_id,p.teacher_id,p.student_version,p.telegram_user_id,p.chat_id,COALESCE(p.display_name,'Telegram'),?
+      FROM telegram_pairings p JOIN managed_students m ON m.id=p.student_id AND m.teacher_id=p.teacher_id AND m.session_version=p.student_version
+      WHERE p.id=? AND p.telegram_user_id=? AND p.chat_id=? AND p.approval_mode='auto' AND p.state='claimed'
+        AND p.expires_at>? AND m.archived_at IS NULL
+      ON CONFLICT DO NOTHING`).bind(linkId,stamp,p.pairId,who.user,who.chat,stamp),
+    db.prepare('DELETE FROM telegram_pairings WHERE id=? AND telegram_user_id=? AND chat_id=? AND EXISTS(SELECT 1 FROM telegram_links WHERE id=?)')
+      .bind(p.pairId,who.user,who.chat,linkId)
+  ]);
+  if(changed(results[0]))return success({linked:true,linkId});
+  // Only an exact, currently active record of THIS consent is a success.
+  const l=await activeLink(db,who);
+  return l?.id===linkId?success({linked:true,linkId}):conflict();
+}
 export async function consentPairing(env,p){
   const who=identity(p);if(!who||!pairOk(p?.pairId)||!getJwtSecret(env))return missing();
-  const r=await env.DB.prepare(`UPDATE telegram_pairings SET state='consented'
-    WHERE id=? AND telegram_user_id=? AND chat_id=? AND state IN ('claimed','consented') AND expires_at>?
+  const db=env.DB;
+  const pending=await db.prepare('SELECT approval_mode FROM telegram_pairings WHERE id=? AND telegram_user_id=? AND chat_id=?').bind(p.pairId,who.user,who.chat).first();
+  if(pending?.approval_mode==='auto'||!pending&&p?.approvalMode==='auto'){
+    if(p?.approvalMode!=='auto')return conflict();
+    return autoConsent(env,p,who);
+  }
+  // Existing code participants remain compatible; a newer client opening an
+  // OLD code prompt still receives the old code, never silently auto-links.
+  const r=await db.prepare(`UPDATE telegram_pairings SET state='consented'
+    WHERE id=? AND telegram_user_id=? AND chat_id=? AND approval_mode='code' AND state IN ('claimed','consented') AND expires_at>?
       AND EXISTS(SELECT 1 FROM managed_students m WHERE m.id=student_id AND m.teacher_id=telegram_pairings.teacher_id AND m.session_version=student_version AND m.archived_at IS NULL)
       AND NOT EXISTS(SELECT 1 FROM telegram_links WHERE telegram_user_id=? OR student_id=telegram_pairings.student_id)
     RETURNING id,telegram_user_id`).bind(p.pairId,who.user,who.chat,now(),who.user).first();
   return r?success({code:await consentCode(env,r),message:'Сообщите этот код преподавателю лично. После подтверждения откройте /menu.'}):conflict();
+}
+async function rejectPairing(env,owner,p){
+  if(!pairOk(p?.pairId)||!studentOk(p?.studentId))return fail(400,'Приглашение недействительно.');
+  const result=await env.DB.prepare(`DELETE FROM telegram_pairings WHERE id=? AND student_id=? AND teacher_id=?
+    AND EXISTS(SELECT 1 FROM managed_students m WHERE m.id=student_id AND m.teacher_id=telegram_pairings.teacher_id AND m.session_version=student_version AND m.archived_at IS NULL)`)
+    .bind(p.pairId,p.studentId,owner).run();
+  return changed(result)?success({revoked:true}):conflict();
 }
 async function approvePairing(env,owner,p){
   if(!pairOk(p?.pairId)||typeof p?.code!=='string'||!/^\d{6}$/.test(p.code)||!getJwtSecret(env))return fail(400,'Введите 6-значный код от ученика.');
   const db=env.DB;
   // Persist the attempt budget, independent of edge isolate or IP.
   const row=await db.prepare(`UPDATE telegram_pairings SET approve_attempts=approve_attempts+1
-    WHERE id=? AND teacher_id=? AND state='consented' AND expires_at>? AND approve_attempts<5
+    WHERE id=? AND teacher_id=? AND approval_mode='code' AND state='consented' AND expires_at>? AND approve_attempts<5
       AND EXISTS(SELECT 1 FROM managed_students m WHERE m.id=student_id AND m.teacher_id=telegram_pairings.teacher_id AND m.session_version=student_version AND m.archived_at IS NULL)
     RETURNING id,student_id,telegram_user_id,chat_id`).bind(p.pairId,owner,now()).first();
   if(!row)return conflict();
@@ -146,7 +191,7 @@ async function approvePairing(env,owner,p){
     db.prepare(`INSERT INTO telegram_links (id,student_id,teacher_id,student_version,telegram_user_id,chat_id,display_name,linked_at)
       SELECT ?,p.student_id,p.teacher_id,p.student_version,p.telegram_user_id,p.chat_id,COALESCE(p.display_name,'Telegram'),?
       FROM telegram_pairings p JOIN managed_students m ON m.id=p.student_id AND m.teacher_id=p.teacher_id AND m.session_version=p.student_version
-      WHERE p.id=? AND p.teacher_id=? AND p.state='consented' AND p.expires_at>? AND m.archived_at IS NULL
+      WHERE p.id=? AND p.teacher_id=? AND p.approval_mode='code' AND p.state='consented' AND p.expires_at>? AND m.archived_at IS NULL
       ON CONFLICT DO NOTHING`).bind(linkId,now(),p.pairId,owner,now()),
     db.prepare('DELETE FROM telegram_pairings WHERE id=? AND EXISTS(SELECT 1 FROM telegram_links WHERE id=?)').bind(p.pairId,linkId)
   ]);
@@ -179,6 +224,12 @@ async function unlink(env,{studentId,owner,who,expectedLinkId}){
   else if(owner){if(!await ownerStudent(db,owner,studentId))return missing();row=await db.prepare('SELECT id,student_id,telegram_user_id FROM telegram_links WHERE student_id=? AND teacher_id=?').bind(studentId,owner).first();}
   else row=await db.prepare('SELECT id,student_id,telegram_user_id FROM telegram_links WHERE student_id=?').bind(studentId).first();
   if(expectedLinkId&&row?.id!==expectedLinkId)return unlinked();
+  if(who&&!row){
+    // If consent races cancellation, either this removes the pending row
+    // before auto-bind, or the second read sees and revokes the fresh link.
+    await db.prepare("DELETE FROM telegram_pairings WHERE telegram_user_id=? AND chat_id=? AND state IN ('claimed','consented')").bind(who.user,who.chat).run();
+    row=await db.prepare('SELECT id,student_id,telegram_user_id FROM telegram_links WHERE telegram_user_id=? AND chat_id=?').bind(who.user,who.chat).first();
+  }
   if(!row){
     // Owner/student can cancel their outstanding pairing even before linking.
     if(studentOk(studentId))await db.prepare('DELETE FROM telegram_pairings WHERE student_id=?').bind(studentId).run();
@@ -219,9 +270,9 @@ export async function getCabinet(env,p){
   const who=identity(p);if(!who)return unlinked();
   const db=env.DB,link=await activeLink(db,who);
   if(!link){
-    const pending=await db.prepare(`SELECT p.id,p.state FROM telegram_pairings p JOIN managed_students m ON m.id=p.student_id AND m.session_version=p.student_version
+    const pending=await db.prepare(`SELECT p.id,p.state,p.approval_mode FROM telegram_pairings p JOIN managed_students m ON m.id=p.student_id AND m.teacher_id=p.teacher_id AND m.session_version=p.student_version
       WHERE p.telegram_user_id=? AND p.chat_id=? AND p.expires_at>? AND m.archived_at IS NULL`).bind(who.user,who.chat,now()).first();
-    return success({linked:false,pending:Boolean(pending),pairId:pending?.id||null,consented:pending?.state==='consented'});
+    return success({linked:false,pending:Boolean(pending),pairId:pending?.id||null,consented:pending?.state==='consented',...(pending?{approvalMode:pending.approval_mode}:{})});
   }
   const [assignments,vocab,hub,stats]=await Promise.all([
     getStudentAssignments(db,link.student_id,authGuard(link)),
@@ -233,7 +284,7 @@ export async function getCabinet(env,p){
   if((await activeLink(db,who))?.id!==link.id)return unlinked();
   // Only lesson locators and title/status, never submitted answers, teacher
   // identities or session IDs. Web handoffs are created on explicit action.
-  return success({linked:true,linkId:link.id,name:link.name,assignments:assignments.map(a=>({id:a.id,title:a.title,level:a.level,status:a.status})),
+  return success({linked:true,linkId:link.id,mediaPanels:true,name:link.name,assignments:assignments.map(a=>({id:a.id,title:a.title,level:a.level,status:a.status})),
     collections:vocab.data?.collections||[],stats:{assigned:Number(stats?.assigned||0),submitted:Number(stats?.submitted||0)},hub:hubView(hub)});
 }
 
@@ -265,7 +316,7 @@ export async function recordHub(env,p){
       .bind(who.user,link.id,p.lease).run();
     return success({});
   }
-  if(!positiveId(p.messageId)||!['widget','text'].includes(p.kind)||typeof p.screen!=='string'||p.screen.length>160||
+  if(!positiveId(p.messageId)||!['widget','text','photo','text_fallback'].includes(p.kind)||typeof p.screen!=='string'||p.screen.length>160||
      !Number.isSafeInteger(p.expectedRevision)||p.expectedRevision<0||
      !(p.expectedMessageId===null||positiveId(p.expectedMessageId)))return fail(400,'Некорректное состояние панели.');
   const row=await db.prepare(`UPDATE telegram_hubs SET message_id=?,kind=?,screen=?,revision=revision+1,lease=NULL,lease_until=NULL,updated_at=?
@@ -369,6 +420,7 @@ export async function telegramPlatformRoutes(request,env,path,user,readJson,repl
     const p=await readJson(request,4096);
     if(action==='pair')return out(await issuePairing(env,owner,p?.studentId));
     if(action==='approve')return out(await approvePairing(env,owner,p));
+    if(action==='reject')return out(await rejectPairing(env,owner,p));
     if(action==='unlink')return out(await unlink(env,{owner,studentId:p?.studentId}));
     if(action==='send')return out(await teacherSend(env,owner,p?.assignmentId,'assignment'));
     if(action==='collections')return out(await assignTelegramVocab(env,owner,p?.studentId,p?.lessonId));

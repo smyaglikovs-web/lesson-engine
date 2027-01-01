@@ -22,32 +22,36 @@ function signedInitData(stamp=Math.floor(Date.now()/1000),u=user,extra={}){
 }
 const question={id:'1:w-1:recognize',wordId:'w-1',mode:'recognize',prompt:'apple',options:[{id:'o-1',label:'яблоко'},{id:'o-2',label:'груша'}],expected:['hidden'],correctOption:'o-1'};
 function fixture(){
- let hub=null,rev=0,lease=null,next=100,linked=true,pending=false,questionData=question,sessionRevision=0;
- let nextEditMissing=false,nextSendFailure=false,nextSendRejected=false;const updates=new Set(),calls=[],rpc=[],claimed=new Set();
+ let hub=null,rev=0,lease=null,next=100,linked=true,pending=false,consented=false,questionData=question,sessionRevision=0;
+ let nextEditMissing=false,nextSendFailure=false,nextSendRejected=false,nextPhotoRejected=false,nextPhotoFailure=false;const updates=new Set(),calls=[],rpc=[],claimed=new Set();
  const collection={id:C,title:'Food',level:'A2',word_count:10,status:'in_progress',progress:{correct:2,incorrect:1,answered:3}};
  const result=()=>ok({collection,session:{id:S,revision:sessionRevision,question:questionData,summary:{roundNumber:1,roundCount:2,total:5,answered:sessionRevision},finished:false,canAdvance:false,canReview:false,seed:'private seed'},student_id:'private student id'});
  const LESSON={
   async claimUpdate(p){rpc.push(['claimUpdate',p]);if(updates.has(p.updateId))return {status:'done'};if(claimed.has(p.updateId))return {status:'busy'};claimed.add(p.updateId);return {status:'acquired',lease:'update-lease-'+p.updateId};},
   async finishUpdate(p){rpc.push(['finishUpdate',p]);assert.equal(p.lease,'update-lease-'+p.updateId);claimed.delete(p.updateId);if(p.success)updates.add(p.updateId);return {status:'done'};},
-  async getCabinet(p){rpc.push(['getCabinet',p]);if(p.telegramUserId!==String(user.id)||p.chatId!==String(user.id))return ok({linked:false});return ok({linked,pending,...(pending?{pairId:pair}:{}),...(linked?{linkId:'internal-link-a',name:'Learner',assignments:[{id:A,title:'An assigned lesson',level:'B1',status:'assigned'},{id:'asn_closed',title:'Completed',status:'submitted'}],collections:[collection],stats:{assigned:2,submitted:1},hub,telegram_user_id:'never-disclose',student_id:'private student id'}:{})});},
+  async getCabinet(p){rpc.push(['getCabinet',p]);if(p.telegramUserId!==String(user.id)||p.chatId!==String(user.id))return ok({linked:false});return ok({linked,pending,...(pending?{pairId:pair,consented,approvalMode:'auto'}:{}),...(linked?{linkId:'internal-link-a',mediaPanels:true,name:'Learner',assignments:[{id:A,title:'An assigned lesson',level:'B1',status:'assigned'},{id:'asn_closed',title:'Completed',status:'submitted'}],collections:[collection],stats:{assigned:2,submitted:1},hub,telegram_user_id:'never-disclose',student_id:'private student id'}:{})});},
   async reserveHub(p){rpc.push(['reserveHub',p]);if(lease)return ok({reserved:false,hub});lease='test-reservation';return ok({reserved:true,lease,hub});},
   async recordHub(p){rpc.push(['recordHub',p]);assert.equal(p.lease,lease);lease=null;if(p.release)return ok({});assert.equal(p.expectedMessageId,hub?.message_id??null);assert.equal(p.expectedRevision,hub?.revision??0);hub={message_id:p.messageId,kind:p.kind,screen:p.screen,revision:++rev};return ok({hub});},
-  async claimPairing(p){rpc.push(['claimPairing',p]);linked=false;pending=true;return ok({pairId:pair});},
-  async consentPairing(p){rpc.push(['consentPairing',p]);return ok({code:'123456'});},
+  async claimPairing(p){rpc.push(['claimPairing',p]);linked=false;pending=true;return ok({pairId:pair,approvalMode:'auto'});},
+  async consentPairing(p){rpc.push(['consentPairing',p]);consented=true;pending=false;linked=true;return ok({linked:true,linkId:'internal-link-a'});},
   async createWebHandoff(p){rpc.push(['createWebHandoff',p]);return ok({url:handoff,expiresAt:100});},
   async getOrStartVocab(p){rpc.push(['getOrStartVocab',p]);return result();},
   async answerVocab(p){rpc.push(['answerVocab',p]);assert.equal(p.revision,sessionRevision);assert.equal(p.questionId,questionData.id);sessionRevision++;questionData={...question,id:'1:w-2:recognize',prompt:'pear'};return {status:200,data:{...result().data,feedback:{correct:true,word:'apple',translation:'яблоко',expected:['яблоко']}}};},
   async advanceVocab(p){rpc.push(['advanceVocab',p]);return result();},
-  async unlinkTelegram(p){rpc.push(['unlinkTelegram',p]);linked=false;hub=null;return ok({unlinked:true});}
+  async unlinkTelegram(p){rpc.push(['unlinkTelegram',p]);linked=false;pending=false;hub=null;return ok({unlinked:true});}
  };
  const env={TELEGRAM_BOT_TOKEN:token,TELEGRAM_WEBHOOK_SECRET:secret,LESSON};
  const fetcher=async(url,opts)=>{
   assert.equal(new URL(url).origin,'https://api.telegram.org');assert.equal(opts.redirect,'manual');
-  const method=String(url).split('/').at(-1),body=JSON.parse(opts.body);calls.push({method,body});assert.equal(body.allow_paid_broadcast,undefined);
+  const method=String(url).split('/').at(-1);let body;
+  if(method==='sendPhoto'){assert.ok(opts.body instanceof FormData);assert.equal(opts.headers,undefined);const wire=new Request(url,{method:'POST',body:opts.body});assert.match(wire.headers.get('Content-Type'),/^multipart\/form-data; boundary=/);const form=await wire.formData(),photo=form.get('photo');assert.equal(photo.type,'image/jpeg');assert.equal(photo.name,'lesson-engine.jpg');body={...Object.fromEntries(form),photo:Buffer.from(await photo.arrayBuffer()),reply_markup:JSON.parse(form.get('reply_markup'))};assert.equal(body.disable_notification,'true');assert.equal(body.protect_content,'true');}
+  else body=JSON.parse(opts.body);calls.push({method,body});assert.equal(body.allow_paid_broadcast,undefined);
   if(method==='sendWidget'&&nextSendFailure){nextSendFailure=false;throw Error('uncertain');}
   if(method==='sendWidget'&&nextSendRejected){nextSendRejected=false;return Response.json({ok:false,error_code:400,description:'Bad Request: widget rejected'},{status:400});}
-  if((method==='editMessageWidgetData'||method==='editMessageText')&&nextEditMissing){nextEditMissing=false;return Response.json({ok:false,error_code:400,description:'Bad Request: message to edit not found'},{status:400});}
-  if(method==='sendWidget'||method==='sendMessage')return Response.json({ok:true,result:{message_id:++next}});
+  if(method==='sendPhoto'&&nextPhotoRejected){nextPhotoRejected=false;return Response.json({ok:false,error_code:400,description:'Bad Request: photo rejected'},{status:400});}
+  if(method==='sendPhoto'&&nextPhotoFailure){nextPhotoFailure=false;throw Error('uncertain');}
+  if((method==='editMessageWidgetData'||method==='editMessageText'||method==='editMessageCaption')&&nextEditMissing){nextEditMissing=false;return Response.json({ok:false,error_code:400,description:'Bad Request: message to edit not found'},{status:400});}
+  if(method==='sendWidget'||method==='sendMessage'||method==='sendPhoto')return Response.json({ok:true,result:{message_id:++next}});
   if(method==='getMe')return Response.json({ok:true,result:{id:123456789,is_bot:true,username:'lessonenginebot'}});
   if(method==='getWebhookInfo')return Response.json({ok:true,result:{url:origin+'/webhook',allowed_updates:['widget_query','message','callback_query'],max_connections:1,has_custom_certificate:false,pending_update_count:0}});
   return Response.json({ok:true,result:true});
@@ -58,7 +62,7 @@ function fixture(){
  const message=(id,text='/menu')=>({update_id:id,message:{message_id:id,from:user,chat,text}});
  const widget=(id,data,messageId=hub?.message_id)=>({update_id:id,widget_query:{id:'query-'+id,from:user,chat,message_id:messageId,type:{type:'data'},data}});
  const callback=(id,data,messageId=hub?.message_id)=>({update_id:id,callback_query:{id:'callback-'+id,from:user,message:{message_id:messageId,chat},data}});
- return {env,fetcher,worker,calls,rpc,post,webhook,message,widget,callback,hub:()=>hub,failSend:()=>{nextSendFailure=true;},rejectSend:()=>{nextSendRejected=true;},missingEdit:()=>{nextEditMissing=true;},unlink:()=>{linked=false;},setQuestion:q=>{questionData=q;},counts:method=>calls.filter(c=>c.method===method).length};
+ return {env,fetcher,worker,calls,rpc,post,webhook,message,widget,callback,hub:()=>hub,seedLegacyText:()=>{hub={message_id:++next,kind:'text',screen:'home',revision:++rev};},failSend:()=>{nextSendFailure=true;},rejectSend:()=>{nextSendRejected=true;},rejectPhoto:()=>{nextPhotoRejected=true;},failPhoto:()=>{nextPhotoFailure=true;},missingEdit:()=>{nextEditMissing=true;},unlink:()=>{linked=false;},setQuestion:q=>{questionData=q;},counts:method=>calls.filter(c=>c.method===method).length};
 }
 test('templates match raw HTML, Widget meets documented byte and compression limits; no provider credentials',()=>{
  assert.equal(widgetHtml,readFileSync(new URL('./telegram-worker/widget.html',import.meta.url),'utf8'));assert.equal(miniHtml,readFileSync(new URL('./telegram-worker/mini.html',import.meta.url),'utf8'));
@@ -81,11 +85,15 @@ test('webhook secret, private group gate, callback limits and dedupe are enforce
  assert.equal((await f.webhook(f.message(4))).status,200);assert.equal(f.counts('sendWidget'),1);assert.equal(f.counts('editMessageWidgetData'),1);
  assert.doesNotMatch(JSON.stringify(f.calls.find(c=>c.method==='sendWidget').body.chat_data),/private student|never-disclose|1234567|telegram-access/);
 });
-test('pairing requires explicit consent; learner code is visible only in its private chat, no token in outgoing messages',async()=>{
+test('pairing requires explicit consent, verified Telegram profile and automatic link without code',async()=>{
  const f=fixture(),t='a'.repeat(43);await f.webhook(f.message(11,'/start '+t));assert.equal(f.counts('sendWidget'),0);assert.equal(f.counts('sendMessage'),1);
- const p=f.calls[0].body;assert.equal(p.reply_markup.inline_keyboard[0][0].callback_data,'pair:'+pair);assert.doesNotMatch(JSON.stringify(p),new RegExp(t));assert.match(p.text,/добровольно.*18 лет/s);assert.match(p.text,/\/unlink/);
- assert.ok(f.rpc.some(([m,a])=>m==='claimPairing'&&a.token===t));await f.webhook(f.callback(12,'pair:'+pair,101));assert.equal(f.counts('answerCallbackQuery'),1);
- assert.match(f.calls.find(x=>x.method==='editMessageText').body.text,/123456/);assert.equal(f.counts('sendWidget'),0);
+ const p=f.calls[0].body;assert.equal(p.reply_markup.inline_keyboard[0][0].callback_data,'pair:'+pair);assert.equal(p.reply_markup.inline_keyboard[0][0].text,'Подключить');assert.doesNotMatch(JSON.stringify(p),new RegExp(t));assert.match(p.text,/добровольно.*18 лет/s);assert.match(p.text,/\/unlink/);
+ assert.ok(f.rpc.some(([m,a])=>m==='claimPairing'&&a.token===t&&a.approvalMode==='auto'&&a.username===undefined));const cb=f.callback(12,'pair:'+pair,101);cb.callback_query.from={...user,first_name:'Test\u0000Learner',last_name:'\u202e',username:'learner_123'};await f.webhook(cb);assert.equal(f.counts('answerCallbackQuery'),1);
+ assert.deepEqual(f.rpc.find(([name])=>name==='consentPairing')[1],{telegramUserId:String(user.id),chatId:String(user.id),pairId:pair,approvalMode:'auto'});
+ assert.match(f.calls.find(x=>x.method==='editMessageText').body.text,/Telegram подключён/);assert.doesNotMatch(f.calls.find(x=>x.method==='editMessageText').body.text,/код|123456/);assert.equal(f.counts('sendWidget'),1);assert.equal(f.counts('pinChatMessage'),1);
+ await f.webhook(f.message(13,'/menu'));assert.equal(f.calls.at(-1).method,'editMessageWidgetData');assert.equal(f.counts('sendWidget'),1);
+ const race=fixture();await race.webhook(race.message(16,'/start '+t));race.env.LESSON.consentPairing=async()=>ok({linked:true,linkId:'internal-link-a'});await race.webhook(race.callback(17,'pair:'+pair,101));assert.equal(race.counts('sendWidget'),0);assert.match(race.calls.at(-1).body.text,/Не удалось открыть кабинет/);
+ const legacy=fixture();await legacy.webhook(legacy.message(14,'/start '+t));legacy.env.LESSON.consentPairing=async args=>{assert.equal(args.username,undefined);return ok({code:'123456'});};const old=legacy.callback(15,'pair:'+pair,101);old.callback_query.from={...user,username:'bad@name'};await legacy.webhook(old);assert.match(legacy.calls.at(-1).body.text,/123456/);
 });
 test('Widget navigation answers before edit, only current message valid, handoff URL ephemeral',async()=>{
  const f=fixture();await f.webhook(f.message(21));const id=f.hub().message_id;
@@ -105,7 +113,7 @@ test('one hub lease serializes sends; definite missing replacement; ambiguous se
  const f=fixture();await Promise.all([f.webhook(f.message(41)),f.webhook(f.message(42))]);assert.equal(f.counts('sendWidget'),1);const old=f.hub().message_id;
  f.missingEdit();await f.webhook(f.message(43));assert.equal(f.counts('sendWidget'),2);assert.notEqual(f.hub().message_id,old);
  const u=fixture();u.failSend();await u.webhook(u.message(44));await u.webhook(u.message(44));assert.equal(u.counts('sendWidget'),1);assert.equal(u.counts('sendMessage'),0);
- const n=fixture();n.rejectSend();await n.webhook(n.message(45));assert.equal(n.counts('sendWidget'),1);assert.equal(n.counts('sendMessage'),1);assert.equal(n.hub().kind,'text');await n.webhook(n.message(46));assert.equal(n.counts('editMessageText'),1);
+ const n=fixture();n.rejectSend();await n.webhook(n.message(45));assert.equal(n.counts('sendWidget'),1);assert.equal(n.counts('sendPhoto'),1);assert.equal(n.counts('sendMessage'),0);assert.equal(n.hub().kind,'photo');await n.webhook(n.message(46));assert.equal(n.counts('editMessageCaption'),1);
 });
 test('Mini App API verifies signed identity, rejects cross-user assignments/collections, sanitizes output and private handoff',async()=>{
  const f=fixture(),initData=signedInitData();
@@ -129,7 +137,7 @@ test('configureWebhook is private RPC only, verified own bot, no token leak, red
 
 test('actual workerd loads named TelegramTransport/TelegramBridge RPC and intercepts all outbound Telegram calls',async()=>{
  const {Miniflare}=await import('miniflare');
- const modules=['entry.js','transport.js','auth.js','widget-template.js','mini-template.js'].map(path=>({type:'ESModule',path,contents:readFileSync(new URL('./telegram-worker/'+path,import.meta.url),'utf8')}));
+ const modules=['entry.js','transport.js','auth.js','widget-template.js','mini-template.js','banner.js'].map(path=>({type:'ESModule',path,contents:readFileSync(new URL('./telegram-worker/'+path,import.meta.url),'utf8')}));
  const compat=readFileSync(new URL('./wrangler.telegram.toml',import.meta.url),'utf8').match(/^compatibility_date\s*=\s*"([^"\n]+)"/m)[1];
  const calls=[];
  const bridgeSource=`import {WorkerEntrypoint} from 'cloudflare:workers';
@@ -166,4 +174,34 @@ test('setup preflight refuses foreign webhook/custom certificate and post-check 
 test('privacy public static page and private help/privacy commands contain no user data or token',async()=>{
  const f=fixture();const r=await f.worker.fetch(new Request(origin+'/privacy'),{});assert.equal(r.status,200);assert.match(r.headers.get('Content-Security-Policy'),/default-src 'none'/);const html=await r.text();assert.match(html,/15 минут/);assert.match(html,/2 минуты/);assert.match(html,/7 дней/);assert.doesNotMatch(html,/synthetic_|<script/);
  await f.webhook(f.message(809,'/help'));assert.match(f.calls.at(-1).body.text,/\/unlink/);assert.equal(f.calls.at(-1).body.reply_markup.inline_keyboard[0][0].url,origin+'/privacy');await f.webhook(f.message(810,'/privacy'));assert.equal(f.calls.at(-1).body.reply_markup.inline_keyboard[0][0].url,origin+'/privacy');assert.equal(f.rpc.filter(([name])=>name==='getCabinet').length,0);
+});
+
+test('photo fallback banner and migration are bounded; same caption panel updates and revokes',async()=>{
+ const f=fixture();f.seedLegacyText();let old=f.hub().message_id;
+ await f.webhook(f.callback(902,'nav:assign',old));assert.equal(f.counts('sendPhoto'),0);
+ await f.webhook(f.message(903,'/menu'));assert.equal(f.hub().kind,'photo');assert.notEqual(f.hub().message_id,old);assert.equal(f.counts('unpinChatMessage'),1);assert.equal(f.calls.at(-1).body.message_id,old);
+ const sent=f.calls.findLast(x=>x.method==='sendPhoto').body;assert.deepEqual(sent.photo,Buffer.from((await import('./telegram-worker/banner.js')).bannerBase64,'base64'));assert.match(sent.caption,/^Привет, Learner!/);assert.doesNotMatch(sent.caption,/Lesson Engine · личный кабинет/);assert.match(sent.caption,/Твои задания: 1/);assert.match(sent.caption,/Коллекции для тренировки: 1/);assert.equal(sent.parse_mode,undefined);assert.equal(sent.reply_markup.inline_keyboard[1][0].style,'success');assert.ok(!sent.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='nav:home'));
+ await f.webhook(f.message(904));assert.equal(f.counts('sendPhoto'),1);assert.equal(f.counts('editMessageCaption'),1);
+ await revokeHub(f.env,{telegramUserId:String(user.id),chatId:String(user.id),messageId:f.hub().message_id,kind:'photo'},f.fetcher);assert.equal(f.calls.at(-1).method,'editMessageCaption');assert.equal(f.calls.at(-1).body.caption,'Кабинет отключён.');
+ const r=await f.worker.fetch(new Request(origin+'/banner.jpg'),{});assert.equal(r.status,200);assert.equal(r.headers.get('Content-Type'),'image/jpeg');assert.deepEqual(Buffer.from(await r.arrayBuffer()),Buffer.from((await import('./telegram-worker/banner.js')).bannerBase64,'base64'));
+ const term=fixture();term.rejectSend();term.rejectPhoto();await term.webhook(term.message(906));assert.equal(term.hub().kind,'text_fallback');await term.webhook(term.message(907));assert.equal(term.counts('sendPhoto'),1);
+ const failMigration=fixture();failMigration.seedLegacyText();failMigration.rejectPhoto();await failMigration.webhook(failMigration.message(908));assert.equal(failMigration.hub().kind,'text_fallback');await failMigration.webhook(failMigration.message(909));assert.equal(failMigration.counts('sendPhoto'),1);assert.equal(failMigration.counts('sendMessage'),0);
+ const u=fixture();u.rejectSend();u.failPhoto();await u.webhook(u.message(905));assert.equal(u.counts('sendPhoto'),1);assert.equal(u.counts('sendMessage'),0);
+});
+
+test('widget diagnostic allowlists category and numeric status, never raw provider description',async()=>{
+ const f=fixture();
+ for(const [code,description,reason] of [[404,'Not Found','method_unavailable'],[400,'Bad Request: invalid reply_markup button','invalid_markup'],[400,'Bad Request: invalid widget HTML','invalid_widget_payload'],[400,'Bad Request: synthetic private details 123456','generic_rejected']]){
+   const r=await telegramCall(f.env,'sendWidget',{},async()=>Response.json({ok:false,error_code:code,description},{status:code}));
+   assert.equal(r.code,code);assert.equal(r.widgetReason,reason);assert.doesNotMatch(JSON.stringify(r),/private details|123456|Bad Request|Not Found/);
+ }
+});
+
+test('bot-first compatibility: old bridge supports native text but no photo creation/migration until advertised',async()=>{
+ const f=fixture(),original=f.env.LESSON.getCabinet;
+ f.env.LESSON.getCabinet=async p=>{const r=await original(p);delete r.data.mediaPanels;return r;};
+ f.rejectSend();await f.webhook(f.message(447));
+ assert.equal(f.counts('sendWidget'),1);assert.equal(f.counts('sendPhoto'),0);assert.equal(f.counts('sendMessage'),1);assert.equal(f.hub().kind,'text');
+ await f.webhook(f.message(448));
+ assert.equal(f.counts('sendPhoto'),0);assert.equal(f.counts('sendMessage'),1);assert.equal(f.hub().kind,'text');
 });

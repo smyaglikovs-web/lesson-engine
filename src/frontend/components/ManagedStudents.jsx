@@ -49,17 +49,19 @@ function AssignmentList({rows,teacher,onOpenAssignment}){
 const tgPath='/api/teacher/telegram';
 function TelegramPairingPanel({studentId}){
   const [state,setState]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[link,setLink]=useState(''),[code,setCode]=useState(''),[disconnect,setDisconnect]=useState(false);
-  const mounted=useRef(false),flight=useRef(false);
-  const load=async()=>{try{const data=await apiFetch(tgPath+'/status?studentId='+encodeURIComponent(studentId));if(mounted.current)setState(data);}catch(e){if(mounted.current)setError(e.message);}};
+  const mounted=useRef(false),flight=useRef(false),loadVersion=useRef(0);
+  const load=async()=>{const v=++loadVersion.current;try{const data=await apiFetch(tgPath+'/status?studentId='+encodeURIComponent(studentId));if(mounted.current&&v===loadVersion.current){setState(data);if(data?.state!=='issued')setLink('');}}catch(e){if(mounted.current&&v===loadVersion.current)setError(e.message);}};
   useEffect(()=>{mounted.current=true;load();return()=>{mounted.current=false;};},[studentId]);
+  useEffect(()=>{if(!['issued','claimed'].includes(state?.state))return;let attempts=0;const timer=setInterval(()=>{if(++attempts>15){clearInterval(timer);return;}if(!flight.current)load();},8000);return()=>clearInterval(timer);},[studentId,state?.state]);
   async function act(action,body){
-    if(flight.current)return;flight.current=true;setBusy(true);setError('');setNote('');
+    if(flight.current)return;flight.current=true;++loadVersion.current;setBusy(true);setError('');setNote('');
     try{
       const data=await apiFetch(tgPath+'/'+action,{method:'POST',body:JSON.stringify(body)});
       if(!data?.success)throw Error('Изменение не подтверждено.');
       if(mounted.current){
-        if(action==='pair'){setLink(data.url);setCode('');setNote('Ссылка действует 15 минут. Отправьте её только этому ученику.');}
+        if(action==='pair'){setLink(data.url);setCode('');setNote('Личная одноразовая ссылка действует 15 минут. Отправьте её только этому ученику; не пересылайте.');}
         if(action==='approve'){setCode('');setLink('');setNote(data.message||'Telegram связан.');}
+        if(action==='reject'){setCode('');setLink('');setNote('Приглашение отменено. Можно выдать новое.');}
         if(action==='unlink'){setLink('');setDisconnect(false);setNote('Telegram отключён. История обучения сохранена.');}
         await load();
       }
@@ -67,26 +69,27 @@ function TelegramPairingPanel({studentId}){
     finally{flight.current=false;if(mounted.current)setBusy(false);}
   }
   if(!state)return <div role="status">{error?<><p role="alert" className="paper-error">{error}</p><button className="paper-primary" type="button" onClick={load}>Повторить</button></>:'Проверяем привязку…'}</div>;
-  const linked=state.state==='linked',revoked=state.state==='revoked';
+  const linked=state.state==='linked',revoked=state.state==='revoked',legacy=state.state==='consented'&&state.approvalMode==='code';
   return <div className="ms-telegram-panel">
     <p>Telegram — дополнительный кабинет для совершеннолетних учеников с подходящим аккаунтом. Сайт работает и без Telegram. Учитель не получает пароль или телефон ученика.</p>
-    <p className="ms-muted">Статус: <strong>{linked?'Связан':revoked?'Привязка отключена новой сессией или архивом':state.state==='archived'?'В архиве':state.state==='consented'?'Ученик подтвердил согласие':state.state==='claimed'?'Ожидает согласия ученика':state.state==='issued'?'Приглашение выдано':'Не связан'}</strong></p>
-    {state.displayName&&<p>Профиль Telegram: <strong>{state.displayName}</strong></p>}
+    <p className="ms-muted">Статус: <strong>{linked?'Связан':revoked?'Привязка отключена новой сессией или архивом':state.state==='archived'?'В архиве':state.state==='consented'?'Прежнее приглашение: ожидает код':state.state==='claimed'?'Ожидает подключения ученика':state.state==='issued'?'Приглашение выдано':'Не связан'}</strong></p>
+    {state.displayName&&<p>Профиль Telegram: <strong><bdi>{state.displayName}</bdi></strong></p>}
     {note&&<p role="status">{note}</p>}
     {error&&<p role="alert" className="paper-error">{error}</p>}
     {link&&<CopyLink url={link} label="Одноразовая ссылка Telegram"/>}
     {(linked||revoked)?disconnect?<div className="ms-send-form"><p>Отвязать Telegram? Веб-кабинет, задания и словарные коллекции останутся.</p><button className="paper-primary" type="button" disabled={busy} onClick={()=>act('unlink',{studentId})}>Подтвердить отключение</button><button type="button" className="paper-control" onClick={()=>setDisconnect(false)}>Отмена</button></div>:
       <button className="paper-primary" type="button" disabled={busy} onClick={()=>setDisconnect(true)}>Отключить Telegram</button>:
       state.state!=='archived'&&<div className="ms-send-form">
-        {state.state==='consented'&&!state.locked&&<form className="ms-send-form" onSubmit={e=>{e.preventDefault();act('approve',{pairId:state.pairId,code});}}>
-          <label htmlFor="ms-tg-code">6-значный код от ученика</label>
-          <p>Попросите ученика назвать код лично, чтобы проверить, что приглашение получил именно он.</p>
+        {legacy&&!state.locked&&<form className="ms-send-form" onSubmit={e=>{e.preventDefault();act('approve',{pairId:state.pairId,code});}}>
+          <label htmlFor="ms-tg-code">Код от ученика (старое приглашение)</label>
+          <p>Для нового приглашения код не нужен. Вы можете выдать новую ссылку или завершить прежнюю привязку шестизначным кодом.</p>
           <input id="ms-tg-code" className="paper-control" value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,'').slice(0,6))} inputMode="numeric" autoComplete="off" maxLength={6} placeholder="000000"/>
           <button type="submit" className="paper-primary" disabled={busy||code.length!==6}>Подтвердить привязку</button>
         </form>}
-        {state.locked&&<p className="paper-error">Лимит попыток исчерпан. Выдайте новое приглашение.</p>}
+        {state.locked&&<p className="paper-error">Лимит попыток старого приглашения исчерпан. Выдайте новое.</p>}
+        <p>Личная одноразовая ссылка. Не пересылайте: тот, кто её получит и нажмёт «Подключить», получит доступ к этому кабинету. Учитель может отменить приглашение или отключить Telegram.</p>
         <button type="button" className="paper-primary" disabled={busy} onClick={()=>act('pair',{studentId})}><Link2 size={16}/> {state.state==='unlinked'?'Создать ссылку Telegram':'Выдать новое приглашение'}</button>
-        {state.state!=='unlinked'&&<small>Новая ссылка отменяет прежнее неподтверждённое приглашение.</small>}
+        {state.state!=='unlinked'&&<><small>Новая ссылка отменяет прежнее неподтверждённое приглашение.</small>{state.pairId&&<button type="button" className="paper-control" disabled={busy} onClick={()=>act('reject',{studentId,pairId:state.pairId})}>Отменить приглашение</button>}</>}
       </div>}
     <button className="paper-control" type="button" disabled={busy} onClick={load}>Обновить статус</button>
   </div>;

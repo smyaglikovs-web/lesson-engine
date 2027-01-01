@@ -1,3 +1,4 @@
+import {bannerBase64} from './banner.js';
 import {widgetHtml} from './widget-template.js';
 import {miniHtml} from './mini-template.js';
 import {byteLength,idString,opaqueId,botTokenOk,webhookSecretOk,timingEqual,shortDigest,verifyInitData,boundedJson} from './auth.js';
@@ -10,7 +11,7 @@ const PRIVACY_URL=APP_ORIGIN+'/privacy';
 const HOME_URL=SITE_ORIGIN+'/student';
 const GENERIC='Кабинет временно недоступен. Попробуйте позже.';
 const NOT_LINKED='Попросите преподавателя прислать персональную ссылку-приглашение.';
-const PENDING='Согласие получено. Дождитесь подтверждения преподавателя, затем нажмите /menu.';
+const PENDING='Согласие получено. Дождитесь завершения привязки. Затем нажмите /menu.';
 const allowedUpdates=['message','callback_query','widget_query'];
 const HTTP_JSON={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const reply=(status,data)=>new Response(JSON.stringify(data),{status,headers:HTTP_JSON});
@@ -24,12 +25,22 @@ const msgId=v=>Number.isSafeInteger(v)&&v>0?v:null;
 const privateIds=ids=>typeof ids?.telegramUserId==='string'&&/^[1-9]\d{0,15}$/.test(ids.telegramUserId)&&idString(Number(ids.telegramUserId))===ids.telegramUserId&&ids.telegramUserId===ids.chatId;
 const safeConfig=env=>botTokenOk(env?.TELEGRAM_BOT_TOKEN)&&webhookSecretOk(env?.TELEGRAM_WEBHOOK_SECRET)&&
   (!env.TELEGRAM_PUBLIC_ORIGIN||env.TELEGRAM_PUBLIC_ORIGIN===APP_ORIGIN)&&(!env.SITE_ORIGIN||env.SITE_ORIGIN===SITE_ORIGIN);
+// Only these coarse categories may leave the provider response parser.
+// Never carry the raw description, request/token, account or message data.
+function widgetRejectionReason(code,description){
+  if(code===404&&description.trim()==='not found'||/(?:unknown|unsupported) method|method (?:not found|not supported|unavailable)/.test(description))return 'method_unavailable';
+  if(/reply markup|reply_markup|keyboard|web_app|button/.test(description))return 'invalid_markup';
+  if(/widget|chat_data|chat data|html|compress|zlib|parse/.test(description))return 'invalid_widget_payload';
+  return 'generic_rejected';
+}
 // Never propagate upstream errors, bodies, request URL or token into logs or responses.
 export async function telegramCall(env,method,data,fetcher=globalThis.fetch){
-  if(!safeConfig(env)||!['sendWidget','sendMessage','editMessageWidgetData','editMessageText','answerWidgetQuery','answerCallbackQuery','pinChatMessage','setWebhook','getMe','getWebhookInfo','setChatMenuButton'].includes(method))return {ok:false,definite:true,code:0,kind:'config'};
+  if(!safeConfig(env)||!['sendWidget','sendPhoto','sendMessage','editMessageWidgetData','editMessageText','editMessageCaption','unpinChatMessage','answerWidgetQuery','answerCallbackQuery','pinChatMessage','setWebhook','getMe','getWebhookInfo','setChatMenuButton'].includes(method))return {ok:false,definite:true,code:0,kind:'config'};
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
   try{
-    const r=await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:'POST',redirect:'manual',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});
+    const multipart=method==='sendPhoto'&&data instanceof FormData;
+    if(method==='sendPhoto'&&!multipart)return {ok:false,definite:true,code:0,kind:'config'};
+    const r=await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:'POST',redirect:'manual',signal:controller.signal,...(multipart?{body:data}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})})});
     if(r.status>=300&&r.status<400)return {ok:false,definite:false,code:r.status,kind:'redirect'};
     if(r.status>=500||r.status===429)return {ok:false,definite:false,code:r.status,kind:'temporary'};
     let body;try{body=await r.json();}catch{return {ok:false,definite:false,code:r.status,kind:'invalid'};}
@@ -40,7 +51,7 @@ export async function telegramCall(env,method,data,fetcher=globalThis.fetch){
     const missing=code===400&&(/message to edit not found|message not found|message identifier is not specified/.test(description));
     const unchanged=code===400&&description.includes('message is not modified');
     const definite=code>=400&&code<500&&code!==429;
-    return {ok:false,code,definite,kind:missing?'missing':unchanged?'unchanged':definite?'rejected':'temporary'};
+    return {ok:false,code,definite,kind:missing?'missing':unchanged?'unchanged':definite?'rejected':'temporary',...(method==='sendWidget'&&[400,404].includes(code)?{widgetReason:widgetRejectionReason(code,description)}:{})};
   }catch{return {ok:false,definite:false,code:0,kind:'network'};}finally{clearTimeout(timer);}
 }
 function identity(from,chat){const telegramUserId=idString(from?.id),chatId=idString(chat?.id);return telegramUserId&&chatId===telegramUserId&&chat?.type==='private'&&from?.is_bot===false?{telegramUserId,chatId}:null;}
@@ -74,14 +85,24 @@ export function stateData(state){
   if(byteLength(value)>1024)value=JSON.stringify({s:'home',due:0,sets:0,site:HOME_URL,mini:MINI_LINK});
   return value;
 }
-const menuMarkup={inline_keyboard:[[{text:'Открыть кабинет',web_app:{url:MINI_URL}}],[{text:'Обновить',callback_data:'nav:home'}]]};
-function fallbackText(c,screen){
-  const base='Lesson Engine · личный кабинет';
-  if(screen==='assign')return base+'\n\n'+(assignmentRows(c).slice(0,5).map(a=>`${a.status==='submitted'?'✓':a.status==='unavailable'?'—':'•'} ${text(a.title,50)}`).join('\n')||'Заданий пока нет.');
-  if(screen==='words')return base+'\n\n'+(collectionRows(c).slice(0,5).map(p=>`• ${text(p.title,50)} · ${p.word_count} слов`).join('\n')||'Наборов пока нет.');
-  return `${base}\n\nЗадания: ${assignmentRows(c).filter(a=>a.status==='assigned').length}\nНаборы слов: ${collectionRows(c).length}`;
+const menuMarkup={inline_keyboard:[[{text:'Открыть кабинет',style:'success',web_app:{url:MINI_URL}}],[{text:'Обновить',style:'primary',callback_data:'nav:home'}]]};
+function fallbackText(c,screen,media=false){
+  const name=text(c.name,48).trim(),greeting=name?'Привет, '+name+'!':'Привет!';
+  const base=media?greeting:'Lesson Engine · личный кабинет\n'+greeting;
+  const assignments=assignmentRows(c),collections=collectionRows(c);
+  if(screen==='assign')return base+'\n\nТвои задания\n'+(assignments.slice(0,5).map(a=>(a.status==='submitted'?'Сдано: ':a.status==='unavailable'?'Недоступно: ':'- ')+text(a.title,50)).join('\n')||'Пока нет заданий. Преподаватель назначит урок.');
+  if(screen==='words')return base+'\n\nКоллекции для тренировки\n'+(collections.slice(0,5).map(p=>'- '+text(p.title,50)+' · '+p.word_count+' слов').join('\n')||'Пока нет коллекций. Попроси преподавателя назначить первый набор.');
+  const due=assignments.filter(a=>a.status==='assigned').length,sets=collections.length;
+  return `${base}\n\nТвои задания: ${due}${due?'':' — преподаватель ещё не назначил новое задание.'}\nКоллекции для тренировки: ${sets}${sets?'':' — попроси преподавателя назначить первый набор.'}`;
 }
-const fallbackMarkup={inline_keyboard:[[{text:'Задания',callback_data:'nav:assign'},{text:'Мои слова',callback_data:'nav:words'}],[{text:'Открыть Mini App',web_app:{url:MINI_URL}}],[{text:'Главная ↻',callback_data:'nav:home'}]]};
+const fallbackMarkup=screen=>({inline_keyboard:[[{text:'Задания',style:'primary',callback_data:'nav:assign'},{text:'Тренажёр слов',style:'primary',callback_data:'nav:words'}],[{text:'Открыть кабинет',style:'success',web_app:{url:MINI_URL}}],...(screen==='home'?[]:[[{text:'Главная',style:'primary',callback_data:'nav:home'}]])]});
+let cachedBanner;
+const bannerBytes=()=>{if(!cachedBanner){const raw=atob(bannerBase64),bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);cachedBanner=bytes;}return cachedBanner;};
+const photoSend=(env,who,cabinet,screen,fetcher)=>{
+  const form=new FormData();form.append('chat_id',who.chatId);form.append('photo',new Blob([bannerBytes()],{type:'image/jpeg'}),'lesson-engine.jpg');
+  form.append('caption',fallbackText(cabinet,screen,true));form.append('reply_markup',JSON.stringify(fallbackMarkup(screen)));form.append('disable_notification','true');form.append('protect_content','true');
+  return telegramCall(env,'sendPhoto',form,fetcher);
+};
 async function reserve(env,who,expectedLinkId){return bridge(env,'reserveHub',{...who,expectedLinkId});}
 function leaseArgs(who,lease,hub){return {...who,lease,expectedMessageId:hub?.message_id??null,expectedRevision:hub?.revision??0};}
 async function release(env,args){await bridge(env,'recordHub',{...args,release:true});}
@@ -91,22 +112,41 @@ async function sendNew(env,who,cabinet,screen,state,fetcher){
   // Explicit Telegram rejection means no message was created. Fall back only
   // on a definite bad-request/method rejection, never timeout/429/5xx/network.
   if(sent.definite&&[400,404].includes(sent.code)){
-    sent=await telegramCall(env,'sendMessage',{chat_id:who.chatId,text:fallbackText(cabinet,screen),reply_markup:fallbackMarkup,disable_notification:true,protect_content:true},fetcher);
-    return {sent,kind:'text'};
+    // Operational diagnostic only, accessible to the Worker owner. No raw
+    // provider text, IDs, title, URL, credentials or body is logged.
+    console.info(JSON.stringify({event:'telegram_widget_fallback',code:sent.code,reason:sent.widgetReason||'generic_rejected'}));
+    // Bot-first release: an older website bridge only knows widget/text.
+    // Wait for the private capability before sending or recording a photo.
+    if(cabinet.mediaPanels!==true){
+      sent=await telegramCall(env,'sendMessage',{chat_id:who.chatId,text:fallbackText(cabinet,screen),reply_markup:fallbackMarkup(screen),disable_notification:true,protect_content:true},fetcher);
+      return {sent,kind:'text'};
+    }
+    sent=await photoSend(env,who,cabinet,screen,fetcher);
+    if(sent.ok||!sent.definite||![400,404].includes(sent.code))return {sent,kind:'photo'};
+    sent=await telegramCall(env,'sendMessage',{chat_id:who.chatId,text:fallbackText(cabinet,screen),reply_markup:fallbackMarkup(screen),disable_notification:true,protect_content:true},fetcher);
+    return {sent,kind:'text_fallback'};
   }
   return {sent,kind:'widget'};
 }
 // All sends and edits are serialized by a D1 lease owned by the private bridge.
 // A missing-message replacement uses the same lease and CAS record. A timeout
 // is not proof of failure; never blindly create another message on that attempt.
-async function renderHub(env,who,cabinet,screen='home',card,fetcher=globalThis.fetch,preferredMessageId=null){
+async function renderHub(env,who,cabinet,screen='home',card,fetcher=globalThis.fetch,preferredMessageId=null,migrateText=false){
   if(cabinet?.linked!==true)return fail(403,NOT_LINKED);
   const reserved=await reserve(env,who,cabinet.linkId);if(!isOk(reserved)||reserved.data?.reserved!==true||typeof reserved.data.lease!=='string')return fail(409,'Кабинет обновляется. Повторите через мгновение.');
   const hub=reserved.data.hub,args=leaseArgs(who,reserved.data.lease,hub),state=stateFor(cabinet,screen,card),currentId=msgId(hub?.message_id);
   if(preferredMessageId!==null&&!sameId(currentId,preferredMessageId)){await release(env,args);return fail(409,'Это сообщение уже устарело. Откройте /menu.');}
-  let kind=hub?.kind==='text'?'text':'widget',newId=currentId,newlySent=false;
-  if(currentId){
-    const edit=kind==='widget'?await telegramCall(env,'editMessageWidgetData',{chat_id:who.chatId,message_id:currentId,chat_data:stateData(state)},fetcher):await telegramCall(env,'editMessageText',{chat_id:who.chatId,message_id:currentId,text:fallbackText(cabinet,screen),reply_markup:fallbackMarkup},fetcher);
+  let kind=['text','text_fallback','photo'].includes(hub?.kind)?hub.kind:'widget',newId=currentId,newlySent=false,replacedText=false;
+  if(cabinet.mediaPanels!==true&&['photo','text_fallback'].includes(kind)){await release(env,args);return fail(503);}
+  if(currentId&&kind==='text'&&migrateText&&cabinet.mediaPanels===true){
+    const sent=await photoSend(env,who,cabinet,screen,fetcher);
+    if(sent.ok&&msgId(sent.result?.message_id)){newId=sent.result.message_id;kind='photo';newlySent=true;replacedText=true;}
+    else if(!sent.definite||sent.ok)return fail(503); // ambiguous, retain lease and old message
+    else if([400,404].includes(sent.code))kind='text_fallback';
+    // Definite rejection: keep the current text panel, not another send.
+  }
+  if(currentId&&!replacedText){
+    const edit=kind==='widget'?await telegramCall(env,'editMessageWidgetData',{chat_id:who.chatId,message_id:currentId,chat_data:stateData(state)},fetcher):kind==='photo'?await telegramCall(env,'editMessageCaption',{chat_id:who.chatId,message_id:currentId,caption:fallbackText(cabinet,screen,true),reply_markup:fallbackMarkup(screen)},fetcher):await telegramCall(env,'editMessageText',{chat_id:who.chatId,message_id:currentId,text:fallbackText(cabinet,screen),reply_markup:fallbackMarkup(screen)},fetcher);
     if(!edit.ok&&edit.kind!=='unchanged'&&edit.kind!=='missing'){await release(env,args);return fail(503);}
     if(edit.kind==='missing')newId=null;
   }
@@ -122,38 +162,49 @@ async function renderHub(env,who,cabinet,screen='home',card,fetcher=globalThis.f
   }
   const recorded=await bridge(env,'recordHub',{...args,messageId:newId,kind,screen});
   if(!isOk(recorded)){
-    if(newlySent){const fresh=await getCabinet(env,who);if(isOk(fresh)&&(fresh.data.linked===false||fresh.data.linkId!==cabinet.linkId))await revokeHub(env,{...who,messageId:newId,kind},fetcher);}
-    return fail(409,'Кабинет обновится при следующем открытии.');
+    let recordedDespiteFailure=false;
+    if(newlySent){
+      const fresh=await getCabinet(env,who);
+      if(isOk(fresh)){
+        recordedDespiteFailure=fresh.data.linked===true&&fresh.data.linkId===cabinet.linkId&&sameId(fresh.data.hub?.message_id,newId)&&fresh.data.hub?.kind===kind;
+        // A definitely delivered but unrecorded new panel is an orphan;
+        // clear it, even if its owner still has the old panel active.
+        if(!recordedDespiteFailure)await revokeHub(env,{...who,messageId:newId,kind},fetcher);
+      }
+    }
+    if(!recordedDespiteFailure)return fail(409,'Кабинет обновится при следующем открытии.');
   }
   if(newlySent)await telegramCall(env,'pinChatMessage',{chat_id:who.chatId,message_id:newId,disable_notification:true},fetcher);
+  if(replacedText){await revokeHub(env,{...who,messageId:currentId,kind:'text'},fetcher);await telegramCall(env,'unpinChatMessage',{chat_id:who.chatId,message_id:currentId},fetcher);}
   return ok({state:JSON.parse(stateData(state))});
 }
 async function getCabinet(env,who){const data=await bridge(env,'getCabinet',who);return isOk(data)&&data?.data&&typeof data.data==='object'?data:fail();}
 function handoffUrl(data){try{const u=new URL(data?.url);return u.origin===SITE_ORIGIN&&u.pathname==='/'&&!u.search&&!u.username&&!u.password&&/^#telegram-access=[A-Za-z0-9_-]{43}$/.test(u.hash)&&byteLength(u.href)<=512?u.href:null;}catch{return null;}}
 async function createHandoff(env,who,assignmentId){const r=await bridge(env,'createWebHandoff',{telegramUserId:who.telegramUserId,...(assignmentId?{assignmentId}:{})});const url=isOk(r)?handoffUrl(r.data):null;return url?ok({url}):fail(403,'Не удалось подготовить безопасную ссылку.');}
-const pairingPrompt='Преподаватель приглашает подключить личный кабинет Lesson Engine. Это добровольно, только для пользователей, которым разрешено пользоваться Telegram (в ЕС — с 18 лет). Можно продолжать учиться на сайте без Telegram.\n\nСвязь нужна для идентификации аккаунта, ссылок и статуса заданий, личной тренировки слов. Пароли и выполненные на сайте уроки не передаются. Отключить связь можно командой /unlink или на сайте.\n\nСогласны? После подтверждения сообщите код преподавателю.';
+const telegramProfile=from=>({displayName:text([from?.first_name,from?.last_name].filter(x=>typeof x==='string').join(' '),80).trim()});
+const pairingPrompt='Подключите личный кабинет Lesson Engine добровольно, если вам разрешено пользоваться Telegram (в ЕС — с 18 лет); отключить связь можно командой /unlink или на сайте.';
+const legacyPairingPrompt='Подключение по прежнему приглашению требует дополнительного кода преподавателю; нажмите «Подключить», если согласны.';
 const privacyButton={text:'Конфиденциальность',url:PRIVACY_URL};
 const privacyMarkup={inline_keyboard:[[privacyButton]]};
-const pairingKeyboard=pairId=>({inline_keyboard:[[{text:'Согласен, связать',callback_data:'pair:'+pairId}],[privacyButton]]});
+const pairingKeyboard=pairId=>({inline_keyboard:[[{text:'Подключить',style:'success',callback_data:'pair:'+pairId}],[privacyButton]]});
 async function sendPrivateText(env,who,message,markup,fetcher){return telegramCall(env,'sendMessage',{chat_id:who.chatId,text:message,protect_content:true,disable_notification:true,...(markup?{reply_markup:markup}:{})},fetcher);}
 async function handleMessage(env,ctx,fetcher){
   const {who,m}=ctx,command=m.text.trim();
   if(!/^\/(?:start|menu|unlink|help|privacy)(?:@lessonenginebot)?(?:\s|$)/i.test(command))return;
   const start=command.match(/^\/start(?:@lessonenginebot)?\s+([A-Za-z0-9_-]{20,64})$/i);
   if(start){
-    const displayName=text([m.from?.first_name,m.from?.last_name].filter(x=>typeof x==='string').join(' '),80);
-    const result=await bridge(env,'claimPairing',{...who,token:start[1],displayName});
+    const result=await bridge(env,'claimPairing',{...who,token:start[1],approvalMode:'auto',...telegramProfile(m.from)});
     const pairId=isOk(result)?opaqueId(result.data?.pairId):null;
-    if(pairId){await sendPrivateText(env,who,pairingPrompt,pairingKeyboard(pairId),fetcher);return;}
+    if(pairId){await sendPrivateText(env,who,result.data.approvalMode==='auto'?pairingPrompt:legacyPairingPrompt,pairingKeyboard(pairId),fetcher);return;}
     await sendPrivateText(env,who,'Приглашение недействительно или уже использовано. Попросите преподавателя выдать новое.',null,fetcher);return;
   }
   if(command.split(/\s/).length!==1)return;
-  if(/^\/help(?:@lessonenginebot)?$/i.test(command)){await sendPrivateText(env,who,'Lesson Engine • помощь\n\n/start — открыть кабинет или принять приглашение преподавателя.\n/menu — обновить личный кабинет.\n/unlink — отключить Telegram (учебный кабинет останется на сайте).\n/privacy — данные и конфиденциальность.\n\nДля входа нужна персональная ссылка преподавателя, ваше согласие и подтверждение кода преподавателем. Telegram необязателен: можно продолжать обучение на сайте.',privacyMarkup,fetcher);return;}
+  if(/^\/help(?:@lessonenginebot)?$/i.test(command)){await sendPrivateText(env,who,'Lesson Engine • помощь\n\n/start — открыть кабинет или принять приглашение преподавателя.\n/menu — обновить личный кабинет.\n/unlink — отключить Telegram (учебный кабинет останется на сайте).\n/privacy — данные и конфиденциальность.\n\nДля входа нужна персональная ссылка преподавателя, ваше согласие. Telegram необязателен: можно продолжать обучение на сайте.',privacyMarkup,fetcher);return;}
   if(/^\/privacy(?:@lessonenginebot)?$/i.test(command)){await sendPrivateText(env,who,'Telegram подключается добровольно и используется только для привязки аккаунта, ссылок и статуса заданий, личной тренировки слов. Подробнее о данных, сроках хранения и отключении — по кнопке ниже.',privacyMarkup,fetcher);return;}
   const result=await getCabinet(env,who);if(!isOk(result))return;
-  if(/^\/unlink(?:@lessonenginebot)?$/i.test(command)){const current=result.data.hub;if(result.data.linked&&msgId(current?.message_id)&&Number.isSafeInteger(current.revision)){await sendPrivateText(env,who,'Отключить Telegram от личного кабинета?',{inline_keyboard:[[{text:'Отключить',callback_data:'unlink:'+current.message_id+':'+current.revision}]]},fetcher);}else await sendPrivateText(env,who,'Отключить связь можно в кабинете Lesson Engine.',null,fetcher);return;}
-  if(!result.data.linked){const pendingPair=result.data.pending?opaqueId(result.data.pairId):null;await sendPrivateText(env,who,pendingPair?pairingPrompt:result.data.pending?PENDING:NOT_LINKED,pendingPair?pairingKeyboard(pendingPair):null,fetcher);return;}
-  await renderHub(env,who,result.data,'home',null,fetcher);
+  if(/^\/unlink(?:@lessonenginebot)?$/i.test(command)){if(!result.data.linked&&result.data.pending){const cancelled=await bridge(env,'unlinkTelegram',who);await sendPrivateText(env,who,isOk(cancelled)?'Приглашение отменено. Для подключения попросите преподавателя выдать новое.':'Не удалось отменить приглашение. Повторите /unlink.',null,fetcher);return;}const current=result.data.hub;if(result.data.linked&&msgId(current?.message_id)&&Number.isSafeInteger(current.revision)){await sendPrivateText(env,who,'Отключить Telegram от личного кабинета?',{inline_keyboard:[[{text:'Отключить',callback_data:'unlink:'+current.message_id+':'+current.revision}]]},fetcher);}else await sendPrivateText(env,who,'Отключить связь можно в кабинете Lesson Engine.',null,fetcher);return;}
+  if(!result.data.linked){const pendingPair=result.data.pending&&!result.data.consented?opaqueId(result.data.pairId):null;await sendPrivateText(env,who,pendingPair?(result.data.approvalMode==='auto'?pairingPrompt:legacyPairingPrompt):result.data.pending?PENDING:NOT_LINKED,pendingPair?pairingKeyboard(pendingPair):null,fetcher);return;}
+  await renderHub(env,who,result.data,'home',null,fetcher,null,true);
 }
 async function handleCallback(env,ctx,fetcher){
   const {who,q}=ctx;
@@ -161,7 +212,14 @@ async function handleCallback(env,ctx,fetcher){
   await telegramCall(env,'answerCallbackQuery',{callback_query_id:q.id},fetcher);
   const pairing=q.data.match(/^pair:([A-Za-z0-9_-]{1,48})$/);
   if(pairing){
-    const r=await bridge(env,'consentPairing',{...who,pairId:pairing[1]});const code=isOk(r)&&/^\d{6}$/.test(String(r.data?.code||''))?String(r.data.code):null;
+    const r=await bridge(env,'consentPairing',{...who,pairId:pairing[1],approvalMode:'auto'});const linked=isOk(r)&&r.data?.linked===true;const code=!linked&&isOk(r)&&/^\d{6}$/.test(String(r.data?.code||''))?String(r.data.code):null;
+    if(linked){
+      const fresh=await getCabinet(env,who);
+      const active=isOk(fresh)&&fresh.data.linked===true&&typeof r.data.linkId==='string'&&fresh.data.linkId===r.data.linkId;
+      await telegramCall(env,'editMessageText',{chat_id:who.chatId,message_id:q.message.message_id,text:active?'Telegram подключён! Ваш личный кабинет готов.':'Не удалось открыть кабинет. Проверьте привязку на сайте или нажмите /menu.',reply_markup:{inline_keyboard:[]}},fetcher);
+      if(active)await renderHub(env,who,fresh.data,'home',null,fetcher);
+      return;
+    }
     await telegramCall(env,'editMessageText',{chat_id:who.chatId,message_id:q.message.message_id,text:code?`Согласие подтверждено. Код: ${code}\n\nСообщите этот код своему преподавателю. После подтверждения нажмите /menu.`:'Приглашение недействительно или уже обработано. Попросите преподавателя проверить его.',reply_markup:{inline_keyboard:[]}},fetcher);return;
   }
   const unlink=q.data.match(/^unlink:([0-9]{1,16}):([0-9]{1,16})$/);
@@ -284,11 +342,12 @@ async function miniApi(request,env,path){
   const safe=miniPayload(r);return reply(safe.status,safe.data);
 }
 const MINI_HEADERS={'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline' https://telegram.org; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'none'",'Permissions-Policy':'camera=(), microphone=(), geolocation=()'};
-const privacyHtml=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lesson Engine · Конфиденциальность Telegram</title><style>:root{color-scheme:light;--ink:#252d31;--paper:#fbf8ef;--accent:#29665b}*{box-sizing:border-box}body{margin:0;background:#eee8db;font:16px/1.6 system-ui,sans-serif;color:var(--ink)}main{max-width:720px;margin:24px auto;padding:clamp(20px,5vw,44px);background:var(--paper);border:1px solid #ddd7ca;border-radius:20px;box-shadow:0 6px 24px #423b2a12}h1{font-size:clamp(24px,6vw,36px);line-height:1.15;letter-spacing:-.03em}h2{font-size:1.08rem;margin-top:1.6em}small{color:var(--accent);font-weight:700;letter-spacing:.08em}p{margin:.5em 0;overflow-wrap:anywhere}a{color:var(--accent)}@media(max-width:740px){main{margin:12px}}</style></head><body><main><small>LESSON ENGINE · TELEGRAM</small><h1>Конфиденциальность</h1><p>Telegram — добровольное дополнение к личному кабинету Lesson Engine. Пользоваться ботом могут только те, кому разрешено использовать Telegram (в ЕС — с 18 лет). Обучаться на сайте можно без Telegram.</p><h2>Какие данные используются</h2><p>Идентификаторы Telegram-пользователя и личного чата, отображаемое имя при привязке; связь с существующей учебной учётной записью; назначенные вам ссылки на задания и их статус; личные наборы слов и результаты тренировки. Технические идентификаторы сообщения и обновлений нужны для работы и защиты от повторов. Пароли и выполненные на сайте уроки через бота не передаются. Бот не запрашивает контакты или местоположение, не продаёт данные и не отправляет их в AI-сервисы.</p><h2>Сроки и доступ</h2><p>Приглашение для привязки действует 15 минут; одноразовая ссылка входа на сайт — 2 минуты. Техническая запись о повторных обновлениях действительна 7 дней и очищается по мере работы сервиса. Привязка и данные виджета остаются до отключения; учебные записи хранятся на сайте как часть кабинета.</p><h2>Отключение и ваши данные</h2><p>Команда /unlink или отключение на сайте разрывают связь и удаляют данные привязки, неиспользованные ссылки и запись текущего виджета. Бот по возможности очищает старый виджет. История уже доставленных сообщений может остаться в Telegram — её можно удалить самостоятельно. Учебные записи и прогресс остаются на сайте.</p><p>Чтобы уточнить, исправить или удалить данные, обратитесь к преподавателю или владельцу Lesson Engine через сайт или к человеку, который прислал приглашение.</p><p><a href="${SITE_ORIGIN}">Открыть Lesson Engine</a></p></main></body></html>`;
+const privacyHtml=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lesson Engine · Конфиденциальность Telegram</title><style>:root{color-scheme:light;--ink:#252d31;--paper:#fbf8ef;--accent:#29665b}*{box-sizing:border-box}body{margin:0;background:#eee8db;font:16px/1.6 system-ui,sans-serif;color:var(--ink)}main{max-width:720px;margin:24px auto;padding:clamp(20px,5vw,44px);background:var(--paper);border:1px solid #ddd7ca;border-radius:20px;box-shadow:0 6px 24px #423b2a12}h1{font-size:clamp(24px,6vw,36px);line-height:1.15;letter-spacing:-.03em}h2{font-size:1.08rem;margin-top:1.6em}small{color:var(--accent);font-weight:700;letter-spacing:.08em}p{margin:.5em 0;overflow-wrap:anywhere}a{color:var(--accent)}@media(max-width:740px){main{margin:12px}}</style></head><body><main><small>LESSON ENGINE · TELEGRAM</small><h1>Конфиденциальность</h1><p>Telegram — добровольное дополнение к личному кабинету Lesson Engine. Пользоваться ботом могут только те, кому разрешено использовать Telegram (в ЕС — с 18 лет). Обучаться на сайте можно без Telegram.</p><h2>Какие данные используются</h2><p>Идентификаторы Telegram-пользователя и личного чата, отображаемое имя при привязке, доступное преподавателю; связь с существующей учебной учётной записью; назначенные вам ссылки на задания и их статус; личные наборы слов и результаты тренировки. Технические идентификаторы сообщения и обновлений нужны для работы и защиты от повторов. Пароли и выполненные на сайте уроки через бота не передаются. Бот не запрашивает контакты или местоположение, не продаёт данные и не отправляет их в AI-сервисы.</p><h2>Сроки и доступ</h2><p>Приглашение для привязки действует 15 минут; одноразовая ссылка входа на сайт — 2 минуты. Техническая запись о повторных обновлениях действительна 7 дней и очищается по мере работы сервиса. Привязка и данные виджета остаются до отключения; учебные записи хранятся на сайте как часть кабинета.</p><h2>Отключение и ваши данные</h2><p>Команда /unlink или отключение на сайте разрывают связь и удаляют данные привязки, неиспользованные ссылки и запись текущего виджета. Бот по возможности очищает старый виджет. История уже доставленных сообщений может остаться в Telegram — её можно удалить самостоятельно. Учебные записи и прогресс остаются на сайте.</p><p>Чтобы уточнить, исправить или удалить данные, обратитесь к преподавателю или владельцу Lesson Engine через сайт или к человеку, который прислал приглашение.</p><p><a href="${SITE_ORIGIN}">Открыть Lesson Engine</a></p></main></body></html>`;
 const PRIVACY_HEADERS={...MINI_HEADERS,'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
 export function createTransport(fetcher=globalThis.fetch){return {async fetch(request,env){
   try{const path=new URL(request.url).pathname;if(path==='/webhook'&&request.method==='POST')return await webhook(request,env,fetcher);
     if(path==='/mini'&&request.method==='GET')return new Response(miniHtml,{headers:MINI_HEADERS});
+    if(path==='/banner.jpg'&&request.method==='GET')return new Response(bannerBytes(),{headers:{'Content-Type':'image/jpeg','Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'}});
     if(path==='/privacy'&&request.method==='GET')return new Response(privacyHtml,{headers:PRIVACY_HEADERS});
     if(['/api/mini/cabinet','/api/mini/handoff','/api/mini/vocab/start','/api/mini/vocab/answer','/api/mini/vocab/advance'].includes(path)&&request.method==='POST')return await miniApi(request,env,path);
     return reply(404,{success:false,error:'Not found'});
@@ -303,8 +362,8 @@ export async function refreshStudent(env,ids,fetcher=globalThis.fetch){
 }
 // Best-effort clearing of an already delivered message, never creates a message.
 export async function revokeHub(env,ids,fetcher=globalThis.fetch){
-  if(!safeConfig(env)||!privateIds(ids)||!msgId(ids.messageId)||!['widget','text'].includes(ids.kind))return fail(400);
-  const r=ids.kind==='widget'?await telegramCall(env,'editMessageWidgetData',{chat_id:ids.chatId,message_id:ids.messageId,chat_data:JSON.stringify({s:'unlinked'})},fetcher):await telegramCall(env,'editMessageText',{chat_id:ids.chatId,message_id:ids.messageId,text:'Кабинет отключён.',reply_markup:{inline_keyboard:[]}},fetcher);
+  if(!safeConfig(env)||!privateIds(ids)||!msgId(ids.messageId)||!['widget','text','text_fallback','photo'].includes(ids.kind))return fail(400);
+  const r=ids.kind==='widget'?await telegramCall(env,'editMessageWidgetData',{chat_id:ids.chatId,message_id:ids.messageId,chat_data:JSON.stringify({s:'unlinked'})},fetcher):ids.kind==='photo'?await telegramCall(env,'editMessageCaption',{chat_id:ids.chatId,message_id:ids.messageId,caption:'Кабинет отключён.',reply_markup:{inline_keyboard:[]}},fetcher):await telegramCall(env,'editMessageText',{chat_id:ids.chatId,message_id:ids.messageId,text:'Кабинет отключён.',reply_markup:{inline_keyboard:[]}},fetcher);
   return r.ok||r.kind==='unchanged'||r.kind==='missing'?ok({revoked:true}):fail(503,'Не удалось очистить старое сообщение Telegram.');
 }
 export async function configureWebhook(env,fetcher=globalThis.fetch){
