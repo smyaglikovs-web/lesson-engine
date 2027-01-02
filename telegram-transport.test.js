@@ -205,3 +205,18 @@ test('bot-first compatibility: old bridge supports native text but no photo crea
  await f.webhook(f.message(448));
  assert.equal(f.counts('sendPhoto'),0);assert.equal(f.counts('sendMessage'),1);assert.equal(f.hub().kind,'text');
 });
+
+test('Native photo and text panels launch the right Mini App directly, including refresh of existing panel',async()=>{
+ const expected=[{text:'Задания',style:'primary',web_app:{url:origin+'/mini?section=assign'}},{text:'Тренажёр слов',style:'primary',web_app:{url:origin+'/mini?section=words'}}];
+ const f=fixture();f.rejectSend();await f.webhook(f.message(1001));
+ const sent=f.calls.find(c=>c.method==='sendPhoto').body.reply_markup.inline_keyboard;
+ assert.deepEqual(sent[0],expected);assert.deepEqual(sent[1],[{text:'Открыть кабинет',style:'success',web_app:{url:origin+'/mini'}}]);
+ await f.webhook(f.message(1002,'/menu'));assert.equal(f.counts('sendPhoto'),1);assert.deepEqual(f.calls.findLast(c=>c.method==='editMessageCaption').body.reply_markup.inline_keyboard[0],expected);
+ const t=fixture();t.rejectSend();t.rejectPhoto();await t.webhook(t.message(1003));
+ assert.deepEqual(t.calls.findLast(c=>c.method==='sendMessage').body.reply_markup.inline_keyboard[0],expected);
+ await t.webhook(t.message(1004,'/menu'));assert.deepEqual(t.calls.findLast(c=>c.method==='editMessageText').body.reply_markup.inline_keyboard[0],expected);
+ for(const row of sent)for(const button of row){if(button.web_app){assert.equal(button.callback_data,undefined);assert.equal(new URL(button.web_app.url).origin,origin);assert.doesNotMatch(button.web_app.url,/student|token|initData|1234567|telegram-access/);}}
+ // Stale legacy callback remains functional until the panel refreshes.
+ await f.webhook(f.callback(1005,'nav:assign',f.hub().message_id));assert.deepEqual(f.calls.findLast(c=>c.method==='editMessageCaption').body.reply_markup.inline_keyboard[0],expected);
+ const invalid=await f.post('/api/mini/cabinet',{initData:'synthetic invalid',section:'words'});assert.equal(invalid.status,401);
+});
