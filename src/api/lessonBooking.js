@@ -1,6 +1,7 @@
 import { checkRateLimit, telegramAccessGuard } from './auth.js';
+import {bookingZone,validBookingSlot,MAX_BOOKING_DAYS,MAX_BOOKING_SLOTS} from '../bookingGridTime.js';
 
-const now=()=>Math.floor(Date.now()/1000),DAY=86400,MAX_DAYS=90;
+const now=()=>Math.floor(Date.now()/1000),DAY=86400,MAX_DAYS=MAX_BOOKING_DAYS;
 const idOK=(id,prefix)=>typeof id==='string'&&new RegExp('^'+prefix+'_[a-f0-9-]{36}$').test(id);
 const teacherOf=u=>u?.isMaster||u?.role==='admin'?'master_owner':u?.role==='teacher'&&u.id;
 const managed=u=>u?.role==='student'&&u.managedStudent===true&&typeof u.id==='string'&&/^usr_managed_[a-f0-9-]{36}$/.test(u.id)&&Number.isSafeInteger(u.sessionVersion);
@@ -11,6 +12,7 @@ const conflict=(message='Расписание изменилось. Обнови
 const changed=r=>Number(r?.meta?.changes??r?.changes??0);
 const missing=()=>fail(404,'Не найдено или нет доступа.');
 const queries=[
+ `CREATE TABLE IF NOT EXISTS lesson_booking_preferences(teacher_id TEXT PRIMARY KEY,time_zone TEXT NOT NULL,created_at INTEGER NOT NULL)`,
  `CREATE TABLE IF NOT EXISTS lesson_booking_slots(
   id TEXT PRIMARY KEY,teacher_id TEXT NOT NULL,starts_at INTEGER NOT NULL,ends_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,closed_at INTEGER,CHECK(ends_at>starts_at))`,
@@ -36,6 +38,9 @@ async function activeStudent(db,user){if(!managed(user))return null;const auth=a
 const timeView=s=>({id:s.id,startsAt:Number(s.starts_at),endsAt:Number(s.ends_at)});
 const slotView=s=>({...timeView(s),available:Boolean(s.available),closed:Boolean(s.closed_at)});
 const nextFields='s.id,s.starts_at,s.ends_at';
+async function teacherZone(db,owner){const row=await db.prepare('SELECT time_zone FROM lesson_booking_preferences WHERE teacher_id=?').bind(owner).first();return bookingZone(row?.time_zone);}
+async function establishZone(db,owner,zone){await db.prepare('INSERT OR IGNORE INTO lesson_booking_preferences(teacher_id,time_zone,created_at) VALUES(?,?,?)').bind(owner,zone,now()).run();return await teacherZone(db,owner)===zone;}
+const validFutureSlot=(s,e,z,stamp=now())=>s>stamp&&e<=stamp+MAX_DAYS*DAY&&validBookingSlot(s,e,z);
 async function nextFor(db,user){const auth=authClause(user);const found=await db.prepare(`SELECT ${nextFields} FROM lesson_booking_requests r JOIN managed_students m ON m.id=r.student_id AND m.teacher_id=r.teacher_id JOIN lesson_booking_slots s ON s.id=r.confirmed_slot_id AND s.teacher_id=r.teacher_id WHERE ${auth.sql} AND r.status='confirmed' AND s.ends_at>? ORDER BY s.starts_at,s.id LIMIT 1`).bind(...auth.params,now()).first();return found?timeView(found):null;}
 const requestView=(r,choices)=>({id:r.id,status:r.status,createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),choices:choices.get(r.id)||[],confirmedSlotId:r.confirmed_slot_id||null});
 // One bounded D1 read for all offered alternatives; avoid a per-request fanout
@@ -55,24 +60,47 @@ export async function bookingStudentSummary(env,user){
 }
 export async function studentBooking(env,user){
   const db=env.DB,student=await activeStudent(db,user);if(!student)return fail(401,'Войдите в личный кабинет ученика.');
-  const [slots,rows,nextLesson,choices]=await Promise.all([
-    db.prepare(`SELECT s.id,s.starts_at,s.ends_at FROM lesson_booking_slots s WHERE s.teacher_id=? AND ${openSlot()} AND NOT EXISTS(SELECT 1 FROM lesson_booking_requests r JOIN lesson_booking_slots os ON os.id=r.confirmed_slot_id AND os.teacher_id=r.teacher_id WHERE r.student_id=? AND r.status='confirmed' AND os.starts_at<s.ends_at AND os.ends_at>s.starts_at) ORDER BY starts_at,id LIMIT 200`).bind(student.teacher_id,now(),student.id).all(),
+  const [slots,rows,nextLesson,choices,timeZone]=await Promise.all([
+    db.prepare(`SELECT s.id,s.starts_at,s.ends_at FROM lesson_booking_slots s WHERE s.teacher_id=? AND ${openSlot()} AND NOT EXISTS(SELECT 1 FROM lesson_booking_requests r JOIN lesson_booking_slots os ON os.id=r.confirmed_slot_id AND os.teacher_id=r.teacher_id WHERE r.student_id=? AND r.status='confirmed' AND os.starts_at<s.ends_at AND os.ends_at>s.starts_at) ORDER BY starts_at,id LIMIT ${MAX_BOOKING_SLOTS}`).bind(student.teacher_id,now(),student.id).all(),
     db.prepare('SELECT id,teacher_id,candidate_ids,status,confirmed_slot_id,created_at,updated_at FROM lesson_booking_requests WHERE student_id=? AND teacher_id=? ORDER BY status=\'pending\' DESC,updated_at DESC,id LIMIT 20').bind(student.id,student.teacher_id).all(),nextFor(db,user),
-    choicesFor(db,"student_id=? AND teacher_id=?","status='pending' DESC,updated_at DESC,id",20,[student.id,student.teacher_id])
+    choicesFor(db,"student_id=? AND teacher_id=?","status='pending' DESC,updated_at DESC,id",20,[student.id,student.teacher_id]),teacherZone(db,student.teacher_id)
   ]);
   const requests=(rows.results||[]).map(r=>requestView(r,choices));
   if(!await activeStudent(db,user))return fail(401,'Войдите в личный кабинет ученика.');
-  return ok({slots:(slots.results||[]).map(timeView),requests,nextLesson});
+  return ok({slots:(slots.results||[]).map(timeView),requests,nextLesson,timeZone});
 }
+// One conditional D1 statement per cell; batch executes in order atomically.
+function publishCell(db,owner,start,end,stamp,id){
+ return db.prepare(`INSERT INTO lesson_booking_slots(id,teacher_id,starts_at,ends_at,created_at)
+   SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM lesson_booking_slots WHERE teacher_id=? AND closed_at IS NULL AND starts_at<? AND ends_at>?) AND (SELECT COUNT(*) FROM lesson_booking_slots WHERE teacher_id=? AND closed_at IS NULL AND starts_at>?)<${MAX_BOOKING_SLOTS}`).bind(id,owner,start,end,stamp,owner,end,start,owner,stamp);
+}
+function closeCell(db,owner,id,stamp){
+ return db.prepare(`UPDATE lesson_booking_slots AS s SET closed_at=? WHERE id=? AND teacher_id=? AND closed_at IS NULL AND starts_at>? AND NOT ${occupied()}`).bind(stamp,id,owner,stamp);
+}
+const gridInvalid=()=>fail(400,'Выберите будущие окна Пн–Сб, с 08:00 до 20:00, по 50 минут, в пределах 90 дней.');
 async function publish(env,owner,p){
-  const db=env.DB,stamp=now(),start=p?.startsAt,end=p?.endsAt;
-  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<=stamp||start>stamp+MAX_DAYS*DAY||end>stamp+MAX_DAYS*DAY||end-start<900||end-start>14400||start%60||end%60)return fail(400,'Выберите будущий интервал от 15 минут до 4 часов в пределах 90 дней.');
-  const id='bks_'+crypto.randomUUID();
-  const r=await db.prepare(`INSERT INTO lesson_booking_slots(id,teacher_id,starts_at,ends_at,created_at)
-   SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM lesson_booking_slots WHERE teacher_id=? AND closed_at IS NULL AND starts_at<? AND ends_at>?) AND (SELECT COUNT(*) FROM lesson_booking_slots WHERE teacher_id=? AND closed_at IS NULL AND starts_at>?)<200`).bind(id,owner,start,end,stamp,owner,end,start,owner,stamp).run();
-  if(changed(r))return ok({id,reused:false});
-  const exact=await db.prepare('SELECT id FROM lesson_booking_slots WHERE teacher_id=? AND starts_at=? AND ends_at=? AND closed_at IS NULL').bind(owner,start,end).first();
-  return exact?ok({id:exact.id,reused:true}):conflict('Это время пересекается с опубликованным окном или достигнут лимит в 200 окон.');
+ const db=env.DB,stamp=now(),start=p?.startsAt,end=p?.endsAt,existingZone=await teacherZone(db,owner),zone=p?.timeZone===undefined?existingZone:bookingZone(p.timeZone);
+ if(!zone||!validFutureSlot(start,end,zone,stamp))return gridInvalid();
+ if(existingZone&&existingZone!==zone||!await establishZone(db,owner,zone))return conflict('Часовой пояс расписания изменился. Обновите страницу.');
+ const id='bks_'+crypto.randomUUID(),r=await publishCell(db,owner,start,end,stamp,id).run();
+ if(changed(r))return ok({id,reused:false});
+ const exact=await db.prepare('SELECT id FROM lesson_booking_slots WHERE teacher_id=? AND starts_at=? AND ends_at=? AND closed_at IS NULL').bind(owner,start,end).first();
+ return exact?ok({id:exact.id,reused:true}):conflict('Это время пересекается с опубликованным окном или достигнут лимит расписания.');
+}
+async function setAvailability(env,owner,p){
+ const db=env.DB,stamp=now(),zone=bookingZone(p?.timeZone),open=p?.open,close=p?.close;
+ if(!zone||!Array.isArray(open)||!Array.isArray(close)||open.length+close.length<1||open.length+close.length>78||!open.every(x=>x&&validFutureSlot(x.startsAt,x.endsAt,zone,stamp))||new Set(open.map(x=>x.startsAt)).size!==open.length||!close.every(id=>idOK(id,'bks'))||new Set(close).size!==close.length)return gridInvalid();
+ const savedZone=await teacherZone(db,owner);if(savedZone&&savedZone!==zone||!await establishZone(db,owner,zone))return conflict('Часовой пояс расписания изменился. Обновите страницу.');
+ // Expected slot IDs make closes safe against a concurrently reopened window;
+ // a confirmed lesson is never closed. Ignore already-applied actions on retry.
+ const additions=open.map(x=>({...x,id:'bks_'+crypto.randomUUID()}));
+ const ops=[...close.map(id=>closeCell(db,owner,id,stamp)),...additions.map(x=>publishCell(db,owner,x.startsAt,x.endsAt,stamp,x.id))];
+ const result=await db.batch(ops),closed=[],opened=[],conflicts=[];
+ // One read, only of teacher-owned rows, for already-applied repeated saves.
+ const done=(await db.prepare(`SELECT id,starts_at,ends_at,closed_at FROM lesson_booking_slots WHERE teacher_id=? AND (id IN (SELECT value FROM json_each(?)) OR (closed_at IS NULL AND starts_at IN (SELECT value FROM json_each(?))))`).bind(owner,JSON.stringify(close),JSON.stringify(additions.map(x=>x.startsAt))).all()).results||[];
+ for(let i=0;i<close.length;i++){const id=close[i];if(changed(result[i])||done.some(x=>x.id===id&&x.closed_at!==null))closed.push(id);else conflicts.push({action:'close',id});}
+ for(let i=0;i<additions.length;i++){const x=additions[i],same=done.find(row=>row.starts_at===x.startsAt&&row.ends_at===x.endsAt&&row.closed_at===null);if(changed(result[close.length+i])||same)opened.push({id:same?.id||x.id,startsAt:x.startsAt});else conflicts.push({action:'open',startsAt:x.startsAt});}
+ return ok({timeZone:zone,opened,closed,conflicts});
 }
 async function closeSlot(env,owner,id){
   if(!idOK(id,'bks'))return missing();const db=env.DB;
@@ -123,14 +151,14 @@ async function decide(env,owner,p,action){
 }
 async function teacherBooking(env,owner){
   const db=env.DB,stamp=now();
-  const [slots,pending,confirmed,choices]=await Promise.all([
-    db.prepare(`SELECT s.id,s.starts_at,s.ends_at,s.closed_at,(${openSlot()}) AS available FROM lesson_booking_slots s WHERE s.teacher_id=? AND s.ends_at>? AND s.closed_at IS NULL ORDER BY s.starts_at,s.id LIMIT 200`).bind(stamp,owner,stamp).all(),
+  const [slots,pending,confirmed,choices,timeZone]=await Promise.all([
+    db.prepare(`SELECT s.id,s.starts_at,s.ends_at,s.closed_at,(${openSlot()}) AS available FROM lesson_booking_slots s WHERE s.teacher_id=? AND s.ends_at>? AND s.closed_at IS NULL ORDER BY s.starts_at,s.id LIMIT ${MAX_BOOKING_SLOTS}`).bind(stamp,owner,stamp).all(),
     db.prepare(`SELECT r.id,r.teacher_id,r.candidate_ids,r.status,r.confirmed_slot_id,r.created_at,r.updated_at,m.name,m.archived_at FROM lesson_booking_requests r JOIN managed_students m ON m.id=r.student_id AND m.teacher_id=r.teacher_id WHERE r.teacher_id=? AND r.status='pending' ORDER BY r.created_at,r.id LIMIT 200`).bind(owner).all(),
-    db.prepare(`SELECT r.id,r.teacher_id,r.candidate_ids,r.status,r.confirmed_slot_id,r.created_at,r.updated_at,m.name,m.archived_at,s.starts_at,s.ends_at FROM lesson_booking_requests r JOIN managed_students m ON m.id=r.student_id AND m.teacher_id=r.teacher_id JOIN lesson_booking_slots s ON s.id=r.confirmed_slot_id AND s.teacher_id=r.teacher_id WHERE r.teacher_id=? AND r.status='confirmed' AND s.ends_at>? ORDER BY s.starts_at,s.id LIMIT 200`).bind(owner,stamp).all(),
-    choicesFor(db,"teacher_id=? AND status='pending'",'created_at,id',200,[owner])
+    db.prepare(`SELECT r.id,r.teacher_id,r.candidate_ids,r.status,r.confirmed_slot_id,r.created_at,r.updated_at,m.name,m.archived_at,s.starts_at,s.ends_at FROM lesson_booking_requests r JOIN managed_students m ON m.id=r.student_id AND m.teacher_id=r.teacher_id JOIN lesson_booking_slots s ON s.id=r.confirmed_slot_id AND s.teacher_id=r.teacher_id WHERE r.teacher_id=? AND r.status='confirmed' AND s.ends_at>? ORDER BY s.starts_at,s.id LIMIT ${MAX_BOOKING_SLOTS}`).bind(owner,stamp).all(),
+    choicesFor(db,"teacher_id=? AND status='pending'",'created_at,id',200,[owner]),teacherZone(db,owner)
   ]);
   const requests=(pending.results||[]).map(r=>({...requestView(r,choices),studentName:r.name,archived:Boolean(r.archived_at)}));
-  return ok({slots:(slots.results||[]).map(slotView),requests,confirmed:(confirmed.results||[]).map(r=>({id:r.id,studentName:r.name,archived:Boolean(r.archived_at),startsAt:Number(r.starts_at),endsAt:Number(r.ends_at)}))});
+  return ok({timeZone,slots:(slots.results||[]).map(slotView),requests,confirmed:(confirmed.results||[]).map(r=>({id:r.id,studentName:r.name,archived:Boolean(r.archived_at),startsAt:Number(r.starts_at),endsAt:Number(r.ends_at)}))});
 }
 export async function lessonBookingRoutes(request,env,path,user,readJson,reply){
   const teacher=path==='/api/teacher/booking'||path.startsWith('/api/teacher/booking/'),student=path==='/api/student/booking'||path.startsWith('/api/student/booking/');if(!teacher&&!student)return null;
@@ -141,9 +169,10 @@ export async function lessonBookingRoutes(request,env,path,user,readJson,reply){
   if(method==='GET'&&path==='/api/student/booking')return out(await studentBooking(env,user));
   if(method!=='POST')return out(fail(405,'Метод не поддерживается.'));
   if(!checkRateLimit('lesson_booking:'+user.id,30,60000).allowed)return out(fail(429,'Слишком много попыток. Попробуйте позже.'));
-  const p=await readJson(request,4096);
+  const p=await readJson(request,path==='/api/teacher/booking/availability'?16384:4096);
   if(teacher){
     if(path==='/api/teacher/booking/publish')return out(await publish(env,owner,p));
+    if(path==='/api/teacher/booking/availability')return out(await setAvailability(env,owner,p));
     if(path==='/api/teacher/booking/close')return out(await closeSlot(env,owner,p?.slotId));
     for(const action of ['confirm','decline','cancel'])if(path==='/api/teacher/booking/'+action)return out(await decide(env,owner,p,action));
   }else{
