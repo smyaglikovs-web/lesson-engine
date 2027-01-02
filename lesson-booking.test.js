@@ -7,7 +7,7 @@ const secret='synthetic-booking-secret-not-production';
 const teacher={id:'usr_booking_teacher',role:'teacher',name:'Teacher'};
 const other={id:'usr_other_teacher',role:'teacher',name:'Other'};
 const key=()=> 'bkr_'+randomUUID();
-const stamp=Math.ceil(Date.now()/60000)*60+3600;
+const future=new Date(Date.now()+7*86400000);future.setUTCHours(8,0,0,0);future.setUTCDate(future.getUTCDate()+(8-future.getUTCDay())%7);const stamp=future.getTime()/1000;
 const teacherPath='/api/teacher/booking',studentPath='/api/student/booking';
 
 test('booking: actual local Worker/D1, multi-choice, isolation, atomic race and safe retries',async t=>{
@@ -21,18 +21,21 @@ test('booking: actual local Worker/D1, multi-choice, isolation, atomic race and 
   await ok('/api/auth/me',A);
   const [a,b,c]=await Promise.all([student(A,'Same'),student(A,'Same'),student(B,'Other student')]);
   let first,second,third,external,requestA,requestB;
-  const pub=(token,start,end)=>ok(teacherPath+'/publish',token,{startsAt:start,endsAt:end});
+  const pub=(token,start,end)=>ok(teacherPath+'/publish',token,{startsAt:start,endsAt:end,timeZone:'UTC'});
   await t.test('role restrictions, bounds, duplicate and overlap publication atomically',async()=>{
    assert.equal((await route(teacherPath,null)).status,403);assert.equal((await route(teacherPath,a.token)).status,403);assert.equal((await route(studentPath,A)).status,401);
    assert.equal((await route(teacherPath+'/publish',A,{startsAt:stamp-8000,endsAt:stamp-4400})).status,400);
    assert.equal((await route(teacherPath+'/publish',A,{startsAt:stamp,endsAt:stamp+600})).status,400);
-   first=(await pub(A,stamp,stamp+3600)).id;
-   assert.equal((await pub(A,stamp,stamp+3600)).id,first);
-   assert.equal((await route(teacherPath+'/publish',A,{startsAt:stamp+1800,endsAt:stamp+5400})).status,409);
-   second=(await pub(A,stamp+3600,stamp+7200)).id;
-   external=(await pub(B,stamp,stamp+3600)).id;
-   const pair=await Promise.all([route(teacherPath+'/publish',A,{startsAt:stamp+7200,endsAt:stamp+10800}),route(teacherPath+'/publish',A,{startsAt:stamp+9000,endsAt:stamp+12600})]);
-   assert.deepEqual(pair.map(x=>x.status).sort(),[200,409]);third=pair.find(x=>x.status===200).data.id;
+   first=(await pub(A,stamp,stamp+3000)).id;
+   assert.equal((await pub(A,stamp,stamp+3000)).id,first);
+   assert.equal((await route(teacherPath+'/publish',A,{startsAt:stamp+1800,endsAt:stamp+5400,timeZone:'UTC'})).status,400);
+   second=(await pub(A,stamp+3600,stamp+6600)).id;
+   external=(await pub(B,stamp,stamp+3000)).id;
+   const pair=await Promise.all([route(teacherPath+'/publish',A,{startsAt:stamp+7200,endsAt:stamp+10200,timeZone:'UTC'}),route(teacherPath+'/publish',A,{startsAt:stamp+7200,endsAt:stamp+10200,timeZone:'UTC'})]);
+   assert.deepEqual(pair.map(x=>x.status),[200,200]);assert.equal(pair[0].data.id,pair[1].data.id);third=pair[0].data.id;
+   const legacy='bks_'+randomUUID();await sql('INSERT INTO lesson_booking_slots(id,teacher_id,starts_at,ends_at,created_at) VALUES(?,?,?,?,?)',legacy,teacher.id,stamp+12600,stamp+16200,stamp-10).run();
+   assert.equal((await route(teacherPath+'/publish',A,{startsAt:stamp+10800,endsAt:stamp+13800,timeZone:'UTC'})).status,409);
+   assert.ok((await ok(teacherPath,A)).slots.some(s=>s.id===legacy));await ok(teacherPath+'/close',A,{slotId:legacy});
    assert.equal((await route(teacherPath+'/close',B,{slotId:first})).status,404);
    assert.deepEqual((await ok(studentPath,a.token)).slots.map(s=>s.id),[first,second,third]);
    assert.deepEqual((await ok(studentPath,c.token)).slots.map(s=>s.id),[external]);
@@ -71,7 +74,7 @@ test('booking: actual local Worker/D1, multi-choice, isolation, atomic race and 
    const k=key();const r=await ok(studentPath+'/request',a.token,{slotIds:[first],clientKey:k});
    await ok(studentPath+'/withdraw',a.token,{requestId:r.id});assert.equal((await ok(studentPath+'/withdraw',a.token,{requestId:r.id})).success,true);
    await ok(teacherPath+'/close',A,{slotId:first});assert.equal((await route(studentPath+'/request',a.token,{slotIds:[first],clientKey:key()})).status,409);
-   const separate=(await pub(A,stamp+14400,stamp+18000)).id;
+   const separate=(await pub(A,stamp+14400,stamp+17400)).id;
    const pending=await ok(studentPath+'/request',a.token,{slotIds:[separate],clientKey:key()});
    await ok('/api/teacher/students/'+a.id+'/archive',A,{});
    assert.equal((await route(studentPath,a.token)).status,401);
@@ -101,12 +104,12 @@ test('booking summary crosses only private named RPC into a signed Telegram Mini
   const invite=await web('/api/teacher/students/'+id+'/invite',token,{}),redeem=await site.fetch(siteOrigin+'/api/auth/student-invite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:invite.token})});const pupilToken=(await redeem.json()).token;assert.ok(pupilToken);
   let row=await db.prepare('SELECT teacher_id,session_version FROM managed_students WHERE id=?').bind(id).first();
   await db.prepare('INSERT INTO telegram_links(id,student_id,teacher_id,student_version,telegram_user_id,chat_id,display_name,linked_at) VALUES (?,?,?,?,?,?,?,?)').bind('tgl_'+randomUUID(),id,row.teacher_id,row.session_version,String(tgId),String(tgId),'Synthetic',stamp).run();
-  const slot=(await web(teacherPath+'/publish',token,{startsAt:stamp,endsAt:stamp+3600})).id;
+  const slot=(await web(teacherPath+'/publish',token,{startsAt:stamp,endsAt:stamp+3000,timeZone:'UTC'})).id;
   assert.deepEqual((await mini()).data.booking,{nextLesson:null,pending:false});
   const req=(await web(studentPath+'/request',pupilToken,{clientKey:key(),slotIds:[slot]})).id;
   assert.deepEqual((await mini()).data.booking,{nextLesson:null,pending:true});
   await web(teacherPath+'/confirm',token,{requestId:req,slotId:slot});
-  const confirmed=await mini();assert.equal(confirmed.status,200);assert.deepEqual(confirmed.data.booking,{nextLesson:{startsAt:stamp,endsAt:stamp+3600},pending:false});assert.doesNotMatch(JSON.stringify(confirmed.data),/usr_managed_|bks_|bkq_|teacher_id|telegram_user_id/);
+  const confirmed=await mini();assert.equal(confirmed.status,200);assert.deepEqual(confirmed.data.booking,{nextLesson:{startsAt:stamp,endsAt:stamp+3000},pending:false});assert.doesNotMatch(JSON.stringify(confirmed.data),/usr_managed_|bks_|bkq_|teacher_id|telegram_user_id/);
   assert.equal((await mini(signed()+'x')).status,401);
   await web(teacherPath+'/cancel',token,{requestId:req});assert.equal((await mini()).data.booking.nextLesson,null);
  }finally{await mf.dispose();}
