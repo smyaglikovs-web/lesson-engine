@@ -3,6 +3,7 @@ import { Award, BookOpenCheck, GraduationCap, Search, Users } from 'lucide-react
 import { studentAccuracy, averageAccuracy, compareAccuracy } from '../utils/studentProgress.js';
 import { apiFetch } from '../utils/api.js';
 import { ManagedStudentCards } from './ManagedStudents.jsx';
+import { TeacherLessonBooking } from './LessonBooking.jsx';
 
 const count = n => Number(n) || 0;
 const dateNumber = value => {
@@ -56,6 +57,7 @@ export const StudentsView = ({user}) => {
         <p>Управляйте личными кабинетами. Журнал ниже включает и прежние гостевые работы.</p>
       </header>
       <ManagedStudentCards user={user}/>
+      <TeacherLessonBooking key={user?.id}/>
       {!error && <div className="paper-stats" aria-busy={loading}>
         {[
           {label:'Участников журнала',value:students.length,icon:Users,tone:'lavender'},

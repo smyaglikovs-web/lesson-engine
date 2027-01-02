@@ -5,6 +5,7 @@ import { apiFetch } from '../utils/api.js';
 import { StudentAssignments,TelegramStudentLink } from './ManagedStudents.jsx';
 import { AssignedVocabCollections } from './AssignedVocabCollections.jsx';
 import './student-design.css';
+import { StudentLessonBooking } from './LessonBooking.jsx';
 
 // D1 returns UTC timestamps without an offset. Count practice on the learner's local day.
 function submissionDate(raw) {
@@ -221,6 +222,7 @@ export const StudentDashboard = ({ user, onOpenLesson, onJoinRoom, onLaunchVocab
         </section>
       </div>}
 
+      {tab==='dashboard'&&user?.managedStudent&&<StudentLessonBooking key={studentId}/>}
       {(tab === 'dashboard'||tab==='assignments') && user?.managedStudent && <StudentAssignments studentId={studentId} onOpenAssignment={onOpenAssignment}/>}
       {tab==='dashboard'&&user?.managedStudent&&user?.telegramEnabled&&<><AssignedVocabCollections key={studentId} studentId={studentId}/><TelegramStudentLink studentId={studentId} telegramOrigin={user?.telegramOrigin===true}/></>}
       {tab==='assignments'?null:tab === 'dictionary'
