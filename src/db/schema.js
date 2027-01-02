@@ -1,3 +1,4 @@
+import {ensureLessonBookingTables} from '../api/lessonBooking.js';
 import {ensureTelegramBridgeTables} from '../api/telegramBridge.js';
 import {ensureTelegramVocabTables} from '../api/telegramVocab.js';
 let tablesInitialized = false;
@@ -193,6 +194,7 @@ export async function ensureTables(env) {
 
     await ensureTelegramBridgeTables(env);
     await ensureTelegramVocabTables(env);
+    await ensureLessonBookingTables(env);
 
     tablesInitialized = true;
   } catch (e) {

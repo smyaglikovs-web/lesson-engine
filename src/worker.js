@@ -1,3 +1,4 @@
+import {lessonBookingRoutes} from './api/lessonBooking.js';
 import {telegramPlatformRoutes,revokeStaleTelegramHub} from './api/telegramBridge.js';
 import { zaiDiagnostic } from './api/zaiDiagnostic.js';
 import { booksApi } from './api/books.js';
@@ -280,6 +281,8 @@ export default {
 
       const userContext = await getAuthenticatedUser(request, env);
       const telegramGuard=telegramAccessGuard(userContext);
+      const booking=await lessonBookingRoutes(request,env,path,userContext,readRouteJson,jsonResponse);
+      if(booking)return booking;
       if(path==='/api/auth/telegram-handoff'||path==='/api/owner/telegram/configure'||path.startsWith('/api/teacher/telegram/')||path.startsWith('/api/student/telegram/')||path==='/api/student/vocab-collections'||path.startsWith('/api/student/vocab-collections/')){
         const response=await telegramPlatformRoutes(request,env,path,userContext,readRouteJson,jsonResponse,clientIp);
         if(response)return response;

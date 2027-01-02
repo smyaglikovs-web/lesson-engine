@@ -1,3 +1,4 @@
+import {bookingStudentSummary} from './lessonBooking.js';
 import {checkRateLimit,getJwtSecret,getTelegramBrowserJwtSecret,signJWT,timingSafeEqual,telegramAccessGuard} from './auth.js';
 import {getStudentAssignment,getStudentAssignments} from './managedStudents.js';
 import {assignTelegramVocab,listTelegramVocabCollections,getOrStartTelegramVocab,answerTelegramVocab,advanceTelegramVocab} from './telegramVocab.js';
@@ -274,18 +275,19 @@ export async function getCabinet(env,p){
       WHERE p.telegram_user_id=? AND p.chat_id=? AND p.expires_at>? AND m.archived_at IS NULL`).bind(who.user,who.chat,now()).first();
     return success({linked:false,pending:Boolean(pending),pairId:pending?.id||null,consented:pending?.state==='consented',...(pending?{approvalMode:pending.approval_mode}:{})});
   }
-  const [assignments,vocab,hub,stats]=await Promise.all([
+  const [assignments,vocab,hub,stats,booking]=await Promise.all([
     getStudentAssignments(db,link.student_id,authGuard(link)),
     listTelegramVocabCollections(env,link.student_id,tgGuard(link)),
     db.prepare('SELECT message_id,kind,screen,revision FROM telegram_hubs WHERE link_id=? AND telegram_user_id=?').bind(link.id,who.user).first(),
     db.prepare(`SELECT COUNT(*) AS assigned,SUM(CASE WHEN submission_id IS NOT NULL THEN 1 ELSE 0 END) AS submitted
-      FROM student_assignments WHERE student_id=?`).bind(link.student_id).first()
+      FROM student_assignments WHERE student_id=?`).bind(link.student_id).first(),
+    bookingStudentSummary(env,{id:link.student_id,role:'student',managedStudent:true,sessionVersion:Number(link.student_version),telegramOrigin:true,telegramLinkId:link.id}).catch(()=>null)
   ]);
   if((await activeLink(db,who))?.id!==link.id)return unlinked();
   // Only lesson locators and title/status, never submitted answers, teacher
   // identities or session IDs. Web handoffs are created on explicit action.
   return success({linked:true,linkId:link.id,mediaPanels:true,name:link.name,assignments:assignments.map(a=>({id:a.id,title:a.title,level:a.level,status:a.status})),
-    collections:vocab.data?.collections||[],stats:{assigned:Number(stats?.assigned||0),submitted:Number(stats?.submitted||0)},hub:hubView(hub)});
+    collections:vocab.data?.collections||[],...(booking?.status===200?{booking:{nextLesson:booking.data.nextLesson,pending:booking.data.pending}}:{}),stats:{assigned:Number(stats?.assigned||0),submitted:Number(stats?.submitted||0)},hub:hubView(hub)});
 }
 
 export async function reserveHub(env,p){
